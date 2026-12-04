@@ -1,4 +1,5 @@
 const { logmc, getPrefix, debug } = require("../logger.js");
+const { isChat, legacyWindow } = require('./Compat.js');
 const { sendDiscord, stripItemName, nicerFinders, formatNumber, addCommasToNumber, onlyNumbers, betterOnce, sleep, IHATECLAIMINGTAXES, noColorCodes } = require('./Utils.js');
 const { config } = require('../config.js');
 const { webhookFormat, blockUselessMessages, useItemImage } = config;
@@ -45,7 +46,7 @@ class MessageHandler {
         let oldBuyspeed = null;
 
         this.bot.on('message', async (message, type) => {
-            if (type !== 'chat') return;
+            if (!isChat(type)) return;
             let sentMessage = false;
             let text = message.getText(null);
             if (text.trim() === '') sentMessage = true;
@@ -365,7 +366,7 @@ class MessageHandler {
     sendInventory = () => {
         this.coflSocket.send(JSON.stringify({
             type: 'uploadInventory',
-            data: JSON.stringify(this.bot.inventory)
+            data: JSON.stringify(legacyWindow(this.bot.inventory))
         }), false);
     };
 

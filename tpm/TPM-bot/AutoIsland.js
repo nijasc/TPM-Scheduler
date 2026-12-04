@@ -2,6 +2,7 @@ const { debug, error, logmc } = require('../logger.js');
 const { config } = require('../config.js');
 const { sleep, betterOnce, getSlotLore } = require('./Utils.js');
 const { getPackets } = require('./packets.js');
+const { isChat } = require('./Compat.js');
 
 class AutoIsland {
 
@@ -32,7 +33,7 @@ class AutoIsland {
         let foundLocraw = false;
 
         const check = async (message, type) => {
-            if (type !== 'chat') return;
+            if (!isChat(type)) return;
 
             try {
                 try { var locraw = JSON.parse(message) } catch { return }
@@ -63,7 +64,7 @@ class AutoIsland {
                             lore = getSlotLore(this.bot.currentWindow?.slots[13]);
                         }
                         //console.log(lore);
-                        if (lore.includes('§cIsland disallows guests!')) {
+                        if (lore?.some(line => line.includes('Island disallows guests!'))) {
                             this.otherIsland = false;
                             logmc(`§6[§bTPM§6] §cHey so this person has invites off :(`);
                             this.checkLocraw();

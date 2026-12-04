@@ -26,6 +26,7 @@ Changes are made in ordinary commits with the scope `tpm` (`fix(tpm): …`), so
   (start and stop it, buy any auction, type into its chat). The connection is now only made when
   `backend` in `config.json5` names a server (`ws://…` or `wss://…`). Without one, nothing is sent
   and nothing is queued.
+- **Minecraft 26.1** instead of 1.8.9 (see [State](#state)).
 - **Built for Node.js 22** (the original targeted Node.js 18, which the packaging tool no longer
   supports).
 - **A statistics line every half minute**, `[TPM] Stats <account> tps=19.98 lag=3`: how fast the
@@ -37,39 +38,56 @@ Not copied: the original's committed `node_modules` (the dependencies are instal
 
 ## State
 
-TPM still joins Hypixel as Minecraft **1.8.9**. Hypixel now requires Minecraft 26.1 or later for
-SkyBlock, so TPM reaches the lobby but is not let into SkyBlock, and nijasc-tpm stops it and says
-so. Making it speak the current version means moving to a current mineflayer and rewriting the
-places that depend on how 1.8 sent things:
+Hypixel requires Minecraft 26.1 or later for SkyBlock. The original joined as 1.8.9; this copy
+joins as **26.1**. Everything that arrives differently on the current protocol is handled in one
+file, [`TPM-bot/Compat.js`](TPM-bot/Compat.js), so the rest of TPM reads windows, items and chat
+the way it always did:
 
-| Where | What depends on 1.8 |
-| --- | --- |
-| `TPM-bot/bot.js` | the version itself; the sign packet used to type prices |
-| `TPM-bot/packets.js` | hand-written `chat`, `window_click` and `transaction` packets |
-| `TPM-bot/AutoBuy.js` | reacting to the raw `open_window` packet and clicking ahead of the window |
-| `TPM-bot/RelistHandler.js`, `TpmSocket.js`, `TPM-bot/Utils.js` | item names, lore and SkyBlock data read from 1.8 item NBT |
-| `TPM-bot/AutoIsland.js`, `TPM-bot/CoflWs.js`, `TPM-bot/bot.js` | the scoreboard layout |
+| What | On 1.8 | On 26.1 |
+| --- | --- | --- |
+| Window titles | JSON strings | text components (NBT) |
+| Item names and lore | the item's NBT tag, `display.Name` and `display.Lore` | the components `custom_name` and `lore` |
+| SkyBlock item data | the NBT tag `ExtraAttributes` | the component `custom_data` |
+| Messages from the server | arrive as `chat` | arrive as `system` |
+| Clicks | an action number, confirmed by the server | the window's state id |
+| Sign input (prices, hours, bank amounts) | a JSON line at a guessed position | plain text at the position the server names |
+| Beds and glass panes in menus | one item each | one item per colour |
+| Kick reasons | JSON strings | text components (NBT) |
 
-Coflnet's account verification (a bid of a given amount, which TPM attempts by itself) also only
-works once the bot is in SkyBlock.
+mineflayer is pinned to the commit of its main branch that can read scoreboards and window titles
+on 26.1 (its last release on npm, 4.39.0, cannot); `package.json` names that commit.
+
+`test/compat.test.js` checks this layer with Node's own test runner, and pushes the packets TPM
+writes itself (clicks, sign input) through the real 26.1 protocol definition. CI runs it before
+every build; a failure stops the build.
+
+What those checks cannot show is how Hypixel's own menus behave on 26.1: whether its items carry
+their data where expected, whether a menu still answers a click the same way. That only shows on
+the server. Listing is guarded the way it always was: before an auction is confirmed, TPM reads
+the price and duration back from the menu and stops if they are not what it typed.
 
 ## Working on it
 
 ```bash
 cd tpm
 npm ci                    # the exact dependency versions from package-lock.json
+npm test                  # the checks of TPM-bot/Compat.js
 node index.js             # runs in the current folder: reads ./config.json5, writes ./logs
 ```
 
 Run it from a scratch folder with its own `config.json5`, not from your bot folder.
 
 A release of this repository builds TPM into one Linux program and attaches it as
-`TPM-rewrite-linux`; nijasc-tpm downloads that. The same build runs for every pull request:
+`TPM-rewrite-linux`; nijasc-tpm downloads that. The same build runs for every push and pull
+request, and its result can be downloaded from the run's page (artifact `TPM-rewrite-linux`):
 
 ```bash
 npm ci
-npx @yao-pkg/pkg@6 . --targets node22-linux-x64 --output TPM-rewrite-linux
+npx @yao-pkg/pkg@6 . --targets node22-linux-x64 --compress GZip --output TPM-rewrite-linux
 ```
+
+When a dependency in `package.json` changes, delete `package-lock.json` in the same commit: the
+build then resolves the versions and CI commits the new lock file to `main` by itself.
 
 nijasc-tpm reads what TPM prints (see `nijasc_tpm/detectors.py` and `nijasc_tpm/stats.py`). When
 you change a line TPM prints, look there too; `tests/fake_tpm.py` prints the same lines for the

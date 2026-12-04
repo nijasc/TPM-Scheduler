@@ -11,6 +11,7 @@ const AutoBuy = require('./AutoBuy.js');
 const RelistHandler = require('./RelistHandler.js');
 const BankHandler = require("./BankHandler.js");
 const { startTelemetry } = require('./Telemetry.js');
+const { reasonText } = require('./Compat.js');
 const { webhookFormat, useItemImage } = config;
 
 
@@ -75,9 +76,7 @@ class AhBot {
         bot.on('kicked', (reason) => {
             coflSocket.closeSocket();
             state.set(null);
-            try {
-                reason = JSON.parse(reason).extra.map((element) => { return element.text });
-            } catch { }
+            reason = reasonText(reason);
             logmc(`§6[§bTPM§6] §c${ign} kicked because ${reason} :(`);
             sendDiscord({
                 title: 'Bot kicked!',

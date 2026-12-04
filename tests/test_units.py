@@ -993,6 +993,43 @@ class TpmSourceTests(unittest.TestCase):
                      "What's your minecraft name (caps matter): ", "There was an error: TypeError: x"]:
             self.assertIsNotNone(detectors.detect(line), line)
 
+    def test_speaks_the_current_protocol(self):
+        compat = (self.TPM / "TPM-bot" / "Compat.js").read_text(encoding="utf-8")
+        self.assertIn("const MINECRAFT_VERSION = '26.1';", compat)
+        bot = (self.TPM / "TPM-bot" / "bot.js").read_text(encoding="utf-8")
+        self.assertNotIn("1.8", bot)
+        self.assertEqual(bot.count("version: MINECRAFT_VERSION,"), 2)            # both ways of logging in
+        # Everything that depends on the protocol goes through Compat.js: nothing else writes
+        # packets, reads item tags or compares the old JSON window titles.
+        others = "\n".join(path.read_text(encoding="utf-8") for path in self.sources()
+                           if path.name != "Compat.js" and "test" not in path.parts)
+        for old in ["_client.write(", "_client.chat(", "'transaction'", '"blockId"', '{"italic":false',
+                    "type !== 'chat'", "type === 'chat'", "update_sign", "window_click"]:
+            self.assertNotIn(old, others, old)
+        self.assertNotRegex(others, r"\.nbt\b")
+        self.assertNotRegex(others, r"\bclickWindow\(")
+        self.assertNotRegex(others, r"JSON\.parse\(window\.title\)")
+        for helper in ("windowTitle", "isChat", "itemKind", "nbtOf", "legacyWindow", "reasonText", "clickSlot",
+                       "writeSign", "sendChat", "setup"):
+            self.assertRegex(compat, r"function %s\(" % helper)
+            self.assertIn(helper, others, helper)                                 # and each of them is used
+        package = json.loads((self.TPM / "package.json").read_text())
+        # the mineflayer commit that can read scoreboards and window titles on 26.1, as a plain archive
+        self.assertRegex(package["dependencies"]["mineflayer"],
+                         r"^https://github\.com/PrismarineJS/mineflayer/archive/[0-9a-f]{40}\.tar\.gz$")
+        self.assertIn("prismarine-chat", package["dependencies"])
+
+    def test_node_checks_run_before_every_build(self):
+        checks = (self.TPM / "test" / "compat.test.js").read_text(encoding="utf-8")
+        for needed in ["require('node:test')", "createSerializer", "'window_click'", "'update_sign'",
+                       "compat.nbtOf", "compat.windowTitle", "compat.itemKind", "compat.reasonText"]:
+            self.assertIn(needed, checks, needed)
+        build = (support.REPO / ".github" / "actions" / "build-tpm" / "action.yml").read_text()
+        self.assertLess(build.index("node --test"), build.index("@yao-pkg/pkg"))   # a failing check stops the build
+        package = json.loads((self.TPM / "package.json").read_text())
+        for name in ("minecraft-protocol", "prismarine-registry"):
+            self.assertIn(name, package["devDependencies"])
+
     def test_statistics_line_is_the_one_the_scheduler_reads(self):
         import re
 
@@ -1024,8 +1061,9 @@ class TpmSourceTests(unittest.TestCase):
     def test_folder_is_what_gets_built(self):
         package = json.loads((self.TPM / "package.json").read_text())
         self.assertEqual((package["bin"], package["pkg"]["targets"]), ("index.js", ["node22-linux-x64"]))
-        lock = json.loads((self.TPM / "package-lock.json").read_text())
-        self.assertEqual(lock["packages"][""]["dependencies"], package["dependencies"])   # `npm ci` needs them in step
+        lock = self.TPM / "package-lock.json"
+        if lock.exists():       # absent right after package.json changed; CI writes it again
+            self.assertEqual(json.loads(lock.read_text())["packages"][""]["dependencies"], package["dependencies"])
         self.assertIn("GNU AFFERO GENERAL PUBLIC LICENSE", (self.TPM / "LICENSE").read_text()[:200])
         self.assertFalse((self.TPM / "node_modules").exists())
         ignore = (self.TPM / ".gitignore").read_text()

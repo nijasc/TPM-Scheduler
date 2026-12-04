@@ -2,6 +2,7 @@ const { createBot } = require("mineflayer");
 const { logmc, customIGNColor, debug } = require("../logger.js");
 const { getPackets, makePackets } = require("./packets.js");
 const { getTokenInfo } = require('./TokenHandler.js');
+const { MINECRAFT_VERSION, setup, clickSlot, writeSign } = require('./Compat.js');
 const axios = require('axios');
 
 async function makeBot(ign, safeIgn) {
@@ -15,7 +16,7 @@ async function makeBot(ign, safeIgn) {
             bot = createBot({
                 host: 'play.hypixel.net',
                 port: 25565,
-                version: '1.8.9',
+                version: MINECRAFT_VERSION,
                 username: username,
                 session: {
                     accessToken: ign,
@@ -35,24 +36,25 @@ async function makeBot(ign, safeIgn) {
             bot = createBot({
                 username: ign,
                 auth: 'microsoft',
-                version: '1.8.9',
+                version: MINECRAFT_VERSION,
                 host: 'play.hypixel.net',
             });
         }
+
+        setup(bot);//nijasc-tpm: window state and sign position for clicks and sign input (Compat.js)
+
+        // nijasc-tpm: a server may offer its resource pack while the bot is already playing;
+        // mineflayer only answers during the login phase. Accepting changes nothing for a bot.
+        bot.on('resourcePack', () => {
+            try { if (bot._client.state === 'play') bot.acceptResourcePack() } catch { };
+        });
 
         bot.betterClick = function (slot, mode1 = 0, mode2 = 0) {
             if (!bot.currentWindow) {
                 debug(`No window found for clicking ${slot}`);
                 return;
             }
-            let packets = getPackets(ign);
-            if (!packets) {
-                debug(`Packets weren't made for betterclick`);
-                return;
-            }
-            packets.bump();
-            bot.currentWindow.requiresConfirmation = false;
-            bot.clickWindow(slot, mode1, mode2);
+            clickSlot(bot, slot, mode1, mode2);
         };
 
         bot.betterWindowClose = function () {
@@ -67,13 +69,7 @@ async function makeBot(ign, safeIgn) {
         };
 
         bot.editSign = function (line) {
-            bot._client.write('update_sign', {
-                location: bot.entity.position.offset(-1, 0, 0),
-                text1: line,
-                text2: '{"italic":false,"extra":["^^^^^^^^^^^^^^^"],"text":""}',
-                text3: '{"italic":false,"extra":["    Auction    "],"text":""}',
-                text4: '{"italic":false,"extra":["     hours     "],"text":""}'
-            });
+            writeSign(bot, line);
         };
 
         bot.recentPurse = null;
@@ -100,7 +96,7 @@ async function makeBot(ign, safeIgn) {
             return pursey;
         }
 
-        makePackets(ign, bot._client);
+        makePackets(ign, bot);
 
         bot.setMaxListeners(20);
 

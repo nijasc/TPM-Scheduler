@@ -1,4 +1,5 @@
 const { getPackets } = require('./packets.js');
+const { windowTitle, itemKind } = require('./Compat.js');
 const { config } = require('../config.js');
 const { stripItemName, IHATETAXES, normalizeDate, getWindowName, isSkin, sleep, normalNumber, normalTime, getSlotLore, noColorCodes, sendDiscord, formatNumber, nicerFinders, betterOnce } = require('./Utils.js');
 const { logmc, debug, removeIgn, error } = require('../logger.js');
@@ -46,10 +47,10 @@ class AutoBuy {
         bot._client.on('open_window', async (window) => {
             const windowID = window.windowId;
             const nextWindowID = windowID === 100 ? 1 : windowID + 1;
-            const windowName = window.windowTitle;
+            const windowName = windowTitle(window.windowTitle);
             debug(`Got new window ${windowName}, ${windowID} ${this.fromCoflSocket}`);
             packets.confirmClick(windowID);
-            if (windowName === '{"italic":false,"extra":[{"text":"BIN Auction View"}],"text":""}' && state.get() !== 'listing') {
+            if (windowName === 'BIN Auction View' && state.get() !== 'listing') {
                 const finderCheck = this.recentFinder === "USER" && skipUser;
                 const skinCheck = isSkin(this.recentName) && skipSkins;
                 const profitCheck = this.recentProfit > skipMinProfit;
@@ -60,7 +61,7 @@ class AutoBuy {
                 debug(`Set from cofl socket to false`);
                 firstGui = Date.now();
                 webhook.setBuySpeed(firstGui);
-                let item = (await this.itemLoad(31))?.name;
+                let item = itemKind(await this.itemLoad(31));
                 if (item === 'gold_nugget') {
                     packets.click(31, windowID, 371);
                     bot.betterClick(31, 0, 0);
@@ -99,7 +100,7 @@ class AutoBuy {
                         state.setAction(firstGui);
                         break;
                     case "feather":
-                        const secondItem = (await this.itemLoad(31, true))?.name;
+                        const secondItem = itemKind(await this.itemLoad(31, true));
                         if (secondItem === 'potato') {
                             logmc(`§6[§bTPM§6]§c Potatoed :(`)
                             bot.betterWindowClose();
@@ -203,7 +204,7 @@ class AutoBuy {
                         break;
                 }
 
-            } else if (windowName === '{"italic":false,"extra":[{"text":"Confirm Purchase"}],"text":""}') {
+            } else if (windowName === 'Confirm Purchase') {
                 let confirmAt = Date.now() - firstGui;
                 state.setAction(firstGui);
                 logmc(`§6[§bTPM§6] §3Confirm at ${confirmAt}ms`);
@@ -214,8 +215,8 @@ class AutoBuy {
                     await bot.waitForTicks(5);
                 }
                 state.set(null);
-            } else if (windowName === '{"italic":false,"extra":[{"text":"Auction View"}],"text":""}') {//failsafe if they have normal auctions turned on
-                let item = (await this.itemLoad(29))?.name;
+            } else if (windowName === 'Auction View') {//failsafe if they have normal auctions turned on
+                let item = itemKind(await this.itemLoad(29));
                 if (item === "gold_nugget" && state.get() == 'expired') {
                     bot.betterClick(29);
                     this.relist.declineSoldAuction();
@@ -237,7 +238,7 @@ class AutoBuy {
             const windowCheck = !bot.currentWindow;
             const ready = windowCheck && lastUpdated && stateCheck;
             let auctionID = data.id;
-            if (ready) bot._client.chat(`/viewauction ${auctionID}`);//Put this earlier so that it doesn't get slowed down (but it's kinda ugly :( )
+            if (ready) bot.chat(`/viewauction ${auctionID}`);//Put this earlier so that it doesn't get slowed down (but it's kinda ugly :( )
             const { finder, vol, purchaseAt, target, startingBid, tag, itemName, profitPerc } = data;//I hate this :(
             let weirdItemName = stripItemName(itemName);
             let profit = IHATETAXES(target) - startingBid;
@@ -390,7 +391,7 @@ class AutoBuy {
         let undefinedCount = 0;
         const bedSpam = setInterval(() => {
             const window = this.bot.currentWindow;
-            const item = window?.slots[31]?.name;
+            const item = itemKind(window?.slots[31]);
             if (item == undefined) {
                 undefinedCount++
                 if (undefinedCount == 5) {

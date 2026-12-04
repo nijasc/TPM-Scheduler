@@ -1,4 +1,5 @@
 const { config } = require('../config.js');
+const { nbtOf, clickSlot } = require('./Compat.js');
 const { sleep, betterOnce, getWindowName, noColorCodes, normalTime, getSlotLore, sendDiscord, onlyNumbers, addCommasToNumber, normalNumber, isSkinned, formatNumber } = require('./Utils.js');
 const { logmc, error, debug } = require('../logger.js');
 let { useCookie, relist, percentOfTarget, listHours, doNotRelist, useItemImage, autoCookie, roundTo, angryCoopPrevention } = config;
@@ -173,7 +174,7 @@ class RelistHandler {
 
                     soldAuctions.forEach(auction => {
                         const lore = getSlotLore(auction);
-                        const itemName = noColorCodes(auction.nbt.value.display.value.Name.value);
+                        const itemName = noColorCodes(nbtOf(auction).value.display.value.Name.value);
                         const soldLine = noColorCodes(lore.find(line => line.includes('Sold for:')));
                         const soldFor = onlyNumbers(soldLine);
                         totalSold += soldFor;
@@ -184,7 +185,7 @@ class RelistHandler {
 
                     expiredAuctons.forEach(auction => {
                         const lore = getSlotLore(auction);
-                        const itemName = noColorCodes(auction.nbt.value.display.value.Name.value);
+                        const itemName = noColorCodes(nbtOf(auction).value.display.value.Name.value);
                         const priceLine = noColorCodes(lore.find(line => line.includes('Buy it now') || line.includes('Starting bid')));
                         const price = onlyNumbers(priceLine);
                         webhookMessage += `Claimed \`${itemName}\` because it expired (It cost \`${formatNumber(price)}\` coins)`
@@ -322,7 +323,7 @@ class RelistHandler {
                 debug("inv listing item", JSON.stringify(item));
                 var itemUuid = inventory;
                 var itemCount = item.count;
-                var nbt = item.nbt.value;
+                var nbt = nbtOf(item).value;
             }
 
             bot.chat('/ah');
@@ -330,7 +331,7 @@ class RelistHandler {
             await sleep(500);
             const uuids = [];//item not found debugging
             for (const slot of bot.currentWindow.slots) {
-                if (!slot || !slot.nbt) continue; // Skip empty or invalid slots
+                if (!slot || !nbtOf(slot)) continue; // Skip empty or invalid slots
                 const uuid = this.getItemUuid(slot);
                 const count = slot.count;
                 if (uuid === itemUuid) {
@@ -341,9 +342,9 @@ class RelistHandler {
                         price = pricePerItem * count; // Adjust price for stacked items
                         logmc(`§6[§bTPM§6]§c ${weirdItemName} had ${itemCount} in slot but combined with another item so there's now ${count}. Listing price is now ${price}`);
                     }
-                    if (this.checkDrillParts(slot.nbt.value) && drillWithParts) {
+                    if (this.checkDrillParts(nbtOf(slot).value) && drillWithParts) {
                         bot.betterWindowClose();
-                        this.removeDrillParts(auctionID, uuid, slot.nbt.value);
+                        this.removeDrillParts(auctionID, uuid, nbtOf(slot).value);
                         logmc(`§6[§bTPM§6]§c ${weirdItemName} has drill parts! Removing them!!!`);
                         return;
                     }
@@ -362,7 +363,7 @@ class RelistHandler {
                 logmc(`§6[§bTPM§6] §cItem likely in slot already :(`);
                 bot.betterClick(15);
                 await betterOnce(bot, 'windowOpen');
-                let createSlot = bot.currentWindow.slots.find(obj => obj?.nbt?.value?.display?.value?.Name?.value?.includes('Create Auction'));
+                let createSlot = bot.currentWindow.slots.find(obj => nbtOf(obj)?.value?.display?.value?.Name?.value?.includes('Create Auction'));
                 createSlot = createSlot.slot;
                 debug(`Found create slot ${createSlot}`);
                 if (!createSlot) {
@@ -399,8 +400,8 @@ class RelistHandler {
             bot.editSign(listingTime.toString());
             await betterOnce(bot, 'windowOpen');
 
-            const priceSlot = bot.currentWindow.slots[31]?.nbt?.value?.display?.value?.Name?.value;
-            const timeSlot = bot.currentWindow.slots[33]?.nbt?.value?.display?.value?.Name?.value;
+            const priceSlot = nbtOf(bot.currentWindow.slots[31])?.value?.display?.value?.Name?.value;
+            const timeSlot = nbtOf(bot.currentWindow.slots[33])?.value?.display?.value?.Name?.value;
 
             if (!priceSlot.includes(addCommasToNumber(listPrice)) || !timeSlot.includes(currentVisual)) {//acts as a window dectector too!
                 throw new Error(`Incorrect pricing or time ${priceSlot} ${timeSlot} not having ${addCommasToNumber(listPrice)} or ${currentVisual}`);
@@ -444,10 +445,10 @@ class RelistHandler {
     }
 
     getItemUuid(slot, message = false) {
-        let uuid = slot?.nbt?.value?.ExtraAttributes?.value?.uuid?.value;
+        let uuid = nbtOf(slot)?.value?.ExtraAttributes?.value?.uuid?.value;
         if (!uuid) {
             if (message) logmc(`§6[§bTPM§6]§c Failed to get item uuid :( Resorting to item tag`);
-            uuid = this.getName(slot?.nbt?.value?.ExtraAttributes?.value);
+            uuid = this.getName(nbtOf(slot)?.value?.ExtraAttributes?.value);
         }
         return uuid;
     }
@@ -687,7 +688,7 @@ class RelistHandler {
     }
 
     getExtraAttribute(slotNum) {
-        return this.bot.currentWindow?.slots?.[slotNum]?.nbt?.value?.ExtraAttributes?.value;
+        return nbtOf(this.bot.currentWindow?.slots?.[slotNum])?.value?.ExtraAttributes?.value;
     }
 
     async removeDrillParts(auctionID, uuid) {
@@ -698,14 +699,14 @@ class RelistHandler {
                 await this.getItemAndMove("ABIPHONE");
                 debug(`Moved item maybe`);
                 await betterOnce(bot, "windowOpen");
-                let Jotraeline = (bot.currentWindow?.slots?.find(slot => slot?.nbt?.value?.display?.value?.Name?.value?.includes("Jotraeline Greatforge")))?.slot;
+                let Jotraeline = (bot.currentWindow?.slots?.find(slot => nbtOf(slot)?.value?.display?.value?.Name?.value?.includes("Jotraeline Greatforge")))?.slot;
                 if (!Jotraeline) throw new Error(`No slot found for clicking Jotraeline`);
                 bot.betterClick(Jotraeline);
                 await betterOnce(bot, "windowOpen", null, 20_000);//Give big timespan so that window can open
                 let drillNbt = (bot.currentWindow.slots.find(slot => this.getItemUuid(slot) == uuid))
                 let drillSlot = drillNbt.slot;
                 debug("Drill nbt", JSON.stringify(drillSlot));
-                const drillName = drillNbt?.nbt?.value?.display?.value?.Name?.value;
+                const drillName = nbtOf(drillNbt)?.value?.display?.value?.Name?.value;
                 bot.betterClick(drillSlot, 0, 1);//Shift click!
                 debug(`Put drill into menu`);
                 debug('Drill slot', bot.currentWindow?.slots?.[29]);
@@ -786,7 +787,7 @@ class RelistHandler {
                 await betterOnce(bot, 'windowOpen');
                 let itemUuid = this.getItemUuid(bot.currentWindow.slots[13], true);
                 let itemCount = bot.currentWindow.slots[13]?.count;
-                let nbt = bot.currentWindow.slots[13].nbt.value;
+                let nbt = nbtOf(bot.currentWindow.slots[13]).value;
                 if (!itemUuid) {
                     debug(`Failed to get item uuid :( ${itemUuid} ${JSON.stringify(bot.currentWindow.slots[13])}`);
                 }
@@ -810,16 +811,16 @@ class RelistHandler {
             const { bot } = this;
             try {
                 bot.betterWindowClose();
-                let slot = (bot.inventory.slots.find(slot => this.getName(slot?.nbt?.value?.ExtraAttributes?.value)?.includes(itemName)))?.slot;
+                let slot = (bot.inventory.slots.find(slot => this.getName(nbtOf(slot)?.value?.ExtraAttributes?.value)?.includes(itemName)))?.slot;
                 debug(`Got ${itemName} slot ${slot}`);
                 if (!slot) {
                     reject(`No ${itemName} found`);
                     // debug(JSON.stringify(bot.inventory.slots));
                 } else {
                     if (slot < 36) {//not in hotbar. It would auto go to hotbar so that mean it's full
-                        bot.clickWindow(slot, 0, 2);//can't use betterclick because it has failsafe for no window open and we don't want one open!
+                        clickSlot(bot, slot, 0, 2);//can't use betterclick because it has failsafe for no window open and we don't want one open!
                         await sleep(500);
-                        slot = (bot.inventory.slots.find(slot => this.getName(slot?.nbt?.value?.ExtraAttributes?.value)?.includes(itemName)))?.slot;
+                        slot = (bot.inventory.slots.find(slot => this.getName(nbtOf(slot)?.value?.ExtraAttributes?.value)?.includes(itemName)))?.slot;
                         debug(`Moved it maybe?`, slot);
                     }
                 }
@@ -917,7 +918,7 @@ class RelistHandler {
                 const uuid = this.getItemUuid(slot, false);
                 if (uuid == itemUuid) {
                     const tag = this.getName(this.getExtraAttribute(slot.slot));
-                    const name = noColorCodes(slot?.nbt?.value?.display?.value?.Name?.value);
+                    const name = noColorCodes(nbtOf(slot)?.value?.display?.value?.Name?.value);
                     const lore = getSlotLore(slot);
                     const priceLine = noColorCodes(lore.find(line => line.includes('Buy it now') || line.includes('Starting bid')));
                     const price = onlyNumbers(priceLine);
@@ -1037,7 +1038,7 @@ class RelistHandler {
                 const bidData = this.savedData.bidData[uuid];
                 const slot = slots[uuid];
                 const lore = getSlotLore(slot);
-                const itemName = slot?.nbt?.value?.display?.value?.Name?.value;
+                const itemName = nbtOf(slot)?.value?.display?.value?.Name?.value;
                 if (!bidData) {
                     data.bids.push({
                         time: "Unknown",

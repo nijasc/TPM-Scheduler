@@ -17,10 +17,38 @@ runs:
         cache: npm
         cache-dependency-path: tpm/package-lock.json
 
-    - name: Install the dependencies exactly as locked
+    # With a lock file: exactly the versions it names. Without one (after the
+    # dependencies in package.json were changed): resolve them now; CI then commits
+    # the lock file it gets, so every later build is the same again.
+    - name: Install the dependencies
       shell: bash
       working-directory: tpm
-      run: npm ci
+      run: |
+        set -euo pipefail
+        if [ -f package-lock.json ]; then
+          npm ci
+        else
+          npm install --no-audit --no-fund
+        fi
+        npm ls --depth=0 || true
+
+    # The code that talks to the server is checked against the real protocol definition
+    # before anything is built. Run from an empty folder: TPM's logger creates ./logs
+    # wherever it is loaded, and the packaging step below would pick that folder up.
+    - name: Test
+      shell: bash
+      run: |
+        set -uo pipefail
+        work="$(mktemp -d)"
+        cd "$work"
+        if ! node --test --test-force-exit "$GITHUB_WORKSPACE/tpm/test/compat.test.js" > "$work/test.log" 2>&1; then
+          cat "$work/test.log"
+          # Also as an annotation, so that the reason shows on the commit's check.
+          summary="$(grep -E "not ok|Error|expected|actual|at .*Compat|at .*compat.test" "$work/test.log" | head -40 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          echo "::error title=TPM tests failed::${summary}"
+          exit 1
+        fi
+        tail -15 "$work/test.log"
 
     - name: Package
       id: build
@@ -28,7 +56,8 @@ runs:
       working-directory: tpm
       run: |
         set -euo pipefail
-        npx --yes @yao-pkg/pkg@6 . --targets node22-linux-x64 --output "$GITHUB_WORKSPACE/TPM-rewrite-linux"
+        # Compressed: uncompressed the program is about 335 MB, and every scheduler downloads it.
+        npx --yes @yao-pkg/pkg@6 . --targets node22-linux-x64 --compress GZip --output "$GITHUB_WORKSPACE/TPM-rewrite-linux"
         ls -l "$GITHUB_WORKSPACE/TPM-rewrite-linux"
         echo "path=$GITHUB_WORKSPACE/TPM-rewrite-linux" >> "$GITHUB_OUTPUT"
 
@@ -43,3 +72,9 @@ runs:
         printf '{ "igns": ["nijasc_ci_smoke"] }\n' > config.json5
         timeout 45 "$GITHUB_WORKSPACE/TPM-rewrite-linux" > out.log 2>&1 < /dev/null || true
         grep -F "Trying to log into nijasc_ci_smoke" out.log || { cat out.log; exit 1; }
+        # Creating the bot for the current Minecraft version must not fail either.
+        if grep -F "There was an error" out.log; then
+          cat out.log
+          echo "::error title=TPM does not start::$(grep -A3 -F 'There was an error' out.log | head -8 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          exit 1
+        fi

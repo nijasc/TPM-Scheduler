@@ -28,9 +28,24 @@ jobs:
   tpm:
     name: Build TPM
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write     # only for the lock file below
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/build-tpm
+      # package.json was changed and the lock file removed with it: keep the versions
+      # this build resolved (and proved to start), so that later builds use the same.
+      - name: Commit the lock file if this build created it
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          set -euo pipefail
+          if [ -n "$(git status --porcelain tpm/package-lock.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add tpm/package-lock.json
+            git commit -m "build(tpm): lock the dependency versions"
+            git push
+          fi
       # The program built from this very commit, to try a change before it is released.
       - uses: actions/upload-artifact@v7
         with:

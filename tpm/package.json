@@ -4,7 +4,8 @@
     "main": "index.js",
     "bin": "index.js",
     "scripts": {
-        "start": "node index.js"
+        "start": "node index.js",
+        "test": "node --test --test-force-exit test/compat.test.js"
     },
     "pkg": {
         "scripts": [
@@ -26,11 +27,16 @@
         "fs": "^0.0.1-security",
         "golden-fleece": "^1.0.9",
         "json5": "^2.2.3",
-        "mineflayer": "^4.25.0",
+        "mineflayer": "https://github.com/PrismarineJS/mineflayer/archive/5a252e6d258882b042e60e21c37d552cdf3b3380.tar.gz",
         "path": "^0.12.7",
+        "prismarine-chat": "^1.7.1",
         "prompt-sync": "^4.2.0",
         "readline": "^1.3.0",
         "winston": "^3.17.0",
         "ws": "^8.18.0"
+    },
+    "devDependencies": {
+        "minecraft-protocol": "^1.67.0",
+        "prismarine-registry": "^1.10.0"
     }
 }

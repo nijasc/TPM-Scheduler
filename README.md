@@ -7,7 +7,8 @@ watch and control everything.
 
 TPM itself lives in this repository too, in [`tpm/`](tpm/). It started as
 [IcyHenryT/TPM-rewrite](https://github.com/IcyHenryT/TPM-rewrite), which is no longer updated,
-and is maintained and released here.
+and is maintained and released here. The original joins Hypixel as Minecraft 1.8.9, which
+SkyBlock no longer accepts; the TPM built here joins as 26.1.
 
 One command installs it and walks you through the rest.
 

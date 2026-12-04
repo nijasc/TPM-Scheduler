@@ -1,6 +1,7 @@
 const { logmc, debug, error, startTracker, getIgns } = require('./logger.js');
 const { sleep, normalNumber, sendDiscord, sendLatestLog, formatNumber, nicerFinders, normalTime, noColorCodes, getSlotLore, addCommasToNumber } = require('./TPM-bot/Utils.js');
 const { config } = require('./config.js');
+const { nbtOf } = require('./TPM-bot/Compat.js');
 const axios = require('axios');
 let { igns, webhook, discordID, allowedIDs, pingOnUpdate } = config;
 
@@ -507,7 +508,7 @@ class TpmSocket {
                     if (!slot) return null;
                     const uuid = bot.relist.getItemUuid(slot);
                     const lore = getSlotLore(slot);
-                    const itemName = slot?.nbt?.value?.display?.value?.Name?.value;
+                    const itemName = nbtOf(slot)?.value?.display?.value?.Name?.value;
                     let priceData = pricingData[slot?.slot];
                     if (!priceData) {
                         priceData = {

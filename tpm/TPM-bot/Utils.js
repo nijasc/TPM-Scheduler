@@ -1,4 +1,5 @@
 const { config } = require('../config.js');
+const { windowTitle, nbtOf, isChat } = require('./Compat.js');
 const { debug, error, getLatestLog } = require('../logger.js');
 const { webhook, sendAllFlips: flipsWebhook, useItemImage } = config;
 const axios = require('axios');
@@ -113,11 +114,7 @@ function normalizeDate(dateString) {
 
 function getWindowName(window) {
     if (!window) return null;
-    try {
-        return JSON.parse(window.title).extra[0].text;
-    } catch (e) {
-        return null;
-    }
+    return windowTitle(window.title);
 }
 
 function isSkin(item) {
@@ -187,7 +184,7 @@ function nicerFinders(finder) {
 }
 
 function getSlotLore(slot) {
-    return slot?.nbt?.value?.display?.value?.Lore?.value?.value;
+    return nbtOf(slot)?.value?.display?.value?.Lore?.value?.value;
 }
 
 function onlyNumbers(text) {
@@ -240,7 +237,7 @@ async function checkHypixelPing(bot) {
         const badAtGame = /You do not have a high enough Social Skill to use this!/;
         const listen = (message, type) => {
             let text = noColorCodes(message.getText(null));
-            if (type === 'chat') {
+            if (isChat(type)) {
 
                 const match = text.match(pingwarsRegex);
                 if (match) {

@@ -1,34 +1,24 @@
 const { error } = require('../logger.js');
+const { clickSlot, sendChat } = require('./Compat.js');
 
 let packetsObject = {};
 
-function makePackets(ign, client) {
+// nijasc-tpm: on Minecraft 1.8 these wrote packets by hand, with an action number that
+// had to be counted and confirmed. Current versions have neither (see Compat.js), so
+// the same names now go through there.
+function makePackets(ign, bot) {
     packetsObject[ign] = {
         sendMessage: function (text) {
-            client.write('chat', {
-                message: text
-            })
+            sendChat(bot, text);
         },
+        // id is the window to click in: the open one, or the one the server opens next
+        // (clicking ahead of it is what "skip" does). itemID was needed on 1.8 only.
         click: function (slot, id, itemID) {
-            client.write('window_click', {
-                windowId: id,
-                slot: slot,
-                mouseButton: 2,
-                mode: 3,
-                item: { "blockId": itemID },
-                action: this.actionID
-            })
-            this.actionID++;
+            clickSlot(bot, slot, 0, 0, id);
         },
         bump: function () {
-            this.actionID++;
         },
         confirmClick: function (windowID) {
-            client.write('transaction', {
-                windowId: windowID,
-                action: this.actionID,
-                accepted: true
-            })
         },
         actionID: 1
     }
