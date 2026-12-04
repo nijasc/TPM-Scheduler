@@ -843,7 +843,7 @@ class Supervisor:
             return False
         try:
             release = await self._loop.run_in_executor(None, functools.partial(
-                updater.fetch_latest, self.paths.release_cache, force=True))
+                updater.latest_tpm, self.paths.release_cache, force=True))
             newer = updater.version_key(release.version) > updater.version_key(str(info["tpm"]))
         except (updater.UpdateError, ValueError) as exc:
             log.debug("could not look for a new TPM release: %s", exc)

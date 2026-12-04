@@ -1,0 +1,45 @@
+# Builds TPM (the tpm/ folder) into one Linux program and makes sure it starts.
+# Used by CI for every push and pull request, and by the release workflow.
+name: Build TPM
+description: Package tpm/ into the single program TPM-rewrite-linux and smoke-test it
+
+outputs:
+  path:
+    description: Where the program was written
+    value: ${{ steps.build.outputs.path }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 22
+        cache: npm
+        cache-dependency-path: tpm/package-lock.json
+
+    - name: Install the dependencies exactly as locked
+      shell: bash
+      working-directory: tpm
+      run: npm ci
+
+    - name: Package
+      id: build
+      shell: bash
+      working-directory: tpm
+      run: |
+        set -euo pipefail
+        npx --yes @yao-pkg/pkg@6 . --targets node22-linux-x64 --output "$GITHUB_WORKSPACE/TPM-rewrite-linux"
+        ls -l "$GITHUB_WORKSPACE/TPM-rewrite-linux"
+        echo "path=$GITHUB_WORKSPACE/TPM-rewrite-linux" >> "$GITHUB_OUTPUT"
+
+    - name: The program starts and gets as far as logging in
+      shell: bash
+      run: |
+        set -euo pipefail
+        # A made-up account in an empty folder: TPM reads its config, loads everything
+        # and asks Microsoft for a sign-in code. Nothing ever joins a server.
+        work="$(mktemp -d)"
+        cd "$work"
+        printf '{ "igns": ["nijasc_ci_smoke"] }\n' > config.json5
+        timeout 45 "$GITHUB_WORKSPACE/TPM-rewrite-linux" > out.log 2>&1 < /dev/null || true
+        grep -F "Trying to log into nijasc_ci_smoke" out.log || { cat out.log; exit 1; }

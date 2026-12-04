@@ -25,6 +25,19 @@ jobs:
       - name: Run the test-suite (standard library only, no network)
         run: python -m unittest discover -s tests
 
+  tpm:
+    name: Build TPM
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/build-tpm
+      # The program built from this very commit, to try a change before it is released.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: TPM-rewrite-linux
+          path: TPM-rewrite-linux
+          retention-days: 14
+
   commits:
     name: Commit messages
     runs-on: ubuntu-24.04

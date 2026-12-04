@@ -10,3 +10,7 @@ __pycache__/
 # Local test output
 /build/
 /dist/
+
+# TPM's dependencies (tpm/) and builds
+node_modules/
+/TPM-rewrite-linux

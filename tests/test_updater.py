@@ -168,8 +168,63 @@ class UpdaterTests(unittest.TestCase):
         with support.env(NIJASC_TPM_RELEASE_API=None):
             with self.assertRaises(updater.UpdateError):
                 updater._check_release(release, updater.TPM)
-            good = updater.Release("1.0.0", "https://github.com/IcyHenryT/TPM-rewrite/releases/download/1.0.0/TPM-rewrite-linux", 10)
-            updater._check_release(good, updater.TPM)
+            ours = updater.Release("2.1.0", "https://github.com/nijasc/TPM-Scheduler/releases/download/v2.1.0/TPM-rewrite-linux", 10)
+            updater._check_release(ours, updater.TPM)
+            original = updater.Release("0.9.0", "https://github.com/IcyHenryT/TPM-rewrite/releases/download/0.9.0/TPM-rewrite-linux", 10)
+            updater._check_release(original, updater.TPM_UPSTREAM)
+            for release, source in ((ours, updater.TPM_UPSTREAM), (original, updater.TPM)):   # never mixed up
+                with self.assertRaises(updater.UpdateError):
+                    updater._check_release(release, source)
+
+    def test_tpm_comes_from_this_repository(self):
+        from nijasc_tpm import REPO, TPM_REPO, TPM_UPSTREAM_REPO
+
+        self.assertEqual((TPM_REPO, TPM_UPSTREAM_REPO), (REPO, "IcyHenryT/TPM-rewrite"))
+        with support.env(NIJASC_TPM_RELEASE_API=None):
+            self.assertEqual(updater.TPM.api, "https://api.github.com/repos/nijasc/TPM-Scheduler/releases/latest")
+        self.assertEqual(updater.TPM.asset, "TPM-rewrite-linux")
+        workflow = (support.REPO / ".github" / "workflows" / "release.yml").read_text()
+        self.assertIn("gh release upload \"$TAG\" TPM-rewrite-linux", workflow)   # what the release attaches
+
+    def test_original_is_used_while_no_build_is_published_here(self):
+        upstream = support.FakeGitHub()
+        upstream.version = "0.9.0"
+        self.addCleanup(upstream.close)
+        with support.env(NIJASC_TPM_UPSTREAM_API=upstream.api):
+            self.github.api_status = 404                                  # no release here yet
+            result = self.ensure()
+            self.assertEqual((result.version, result.updated), ("0.9.0", True))
+            self.assertEqual(upstream.downloads, 1)
+            self.github.api_status = 200                                  # a release, but without the program
+            self.github.asset_name = "nijasc-tpm.tar.gz"
+            self.assertEqual(self.ensure(force=True).version, "0.9.0")
+            self.assertEqual(upstream.downloads, 1)                       # already here, not fetched twice
+            # as soon as a build is published here, it replaces the original
+            self.github.asset_name = "TPM-rewrite-linux"
+            self.github.version = "2.1.0"
+            result = self.ensure(force=True)
+            self.assertEqual((result.version, result.previous), ("2.1.0", "0.9.0"))
+            self.assertEqual((self.github.downloads, upstream.downloads), (1, 1))
+            self.assertEqual(sorted(path.name for path in self.home.glob("TPM-*-linux")), ["TPM-2.1.0-linux"])
+            # trouble reaching GitHub is not "no build": the original is not asked instead
+            calls = upstream.api_calls
+            self.github.api_status = 503
+            result = self.ensure(force=True)
+            self.assertEqual(result.version, "2.1.0")
+            self.assertIn("could not check for TPM updates", result.warning)
+            self.assertEqual(upstream.api_calls, calls)
+
+    def test_nothing_anywhere_is_an_error(self):
+        upstream = support.FakeGitHub()
+        upstream.api_status = 404
+        self.addCleanup(upstream.close)
+        self.github.api_status = 404
+        with self.assertRaises(updater.NoBuild):
+            self.ensure()                                                 # the tests never ask the real GitHub
+        with support.env(NIJASC_TPM_UPSTREAM_API=upstream.api):
+            with self.assertRaises(updater.NoBuild) as caught:
+                self.ensure()
+        self.assertIn("no release", str(caught.exception))
 
     def test_version_ordering(self):
         self.assertLess(updater.version_key("0.9.0"), updater.version_key("0.10.0"))

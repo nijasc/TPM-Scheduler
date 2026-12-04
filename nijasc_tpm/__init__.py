@@ -1,4 +1,4 @@
-"""nijasc-tpm: keeps TPM (IcyHenryT/TPM-rewrite) running, updated and reported on."""
+"""nijasc-tpm: keeps TPM running, updated and reported on."""
 
 __version__ = "2.0.0"  # x-release-please-version
 
@@ -8,7 +8,11 @@ APP_NAME = "nijasc-tpm"
 REPO = "nijasc/TPM-Scheduler"
 REPO_URL = "https://github.com/" + REPO
 
-# The program being supervised.
-TPM_REPO = "IcyHenryT/TPM-rewrite"
+# The program being supervised. Its source lives in this repository (tpm/) and every
+# release here carries a build of it. The original is where it came from, and what
+# is downloaded as long as no release here has a build.
+TPM_REPO = REPO
+TPM_SOURCE_URL = REPO_URL + "/tree/main/tpm"
+TPM_UPSTREAM_REPO = "IcyHenryT/TPM-rewrite"
 
 MIN_PYTHON = (3, 9)

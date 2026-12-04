@@ -33,7 +33,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any, AsyncIterator, Deque, Dict, List, Optional, Tuple, Union
 
-from . import REPO_URL, TPM_REPO, __version__, json5, settings as settings_mod, tpmconfig
+from . import REPO_URL, TPM_SOURCE_URL, __version__, json5, settings as settings_mod, tpmconfig
 from . import tunnel as tunnel_mod
 from .fsutil import atomic_write, mask_webhook
 from .httpd import BadRequest, EventStream, Request, Response
@@ -414,7 +414,7 @@ class WebApp:
             links.append({"group": name, "label": "NameMC", "url": "https://namemc.com/profile/%s" % name})
         links += [
             {"group": "More", "label": "Hypixel status", "url": "https://status.hypixel.net"},
-            {"group": "More", "label": "TPM on GitHub", "url": "https://github.com/%s" % TPM_REPO},
+            {"group": "More", "label": "TPM's source", "url": TPM_SOURCE_URL},
             {"group": "More", "label": "nijasc-tpm docs", "url": REPO_URL},
         ]
         return links

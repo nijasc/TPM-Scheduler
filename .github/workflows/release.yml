@@ -5,9 +5,11 @@
 # Commits: fix -> patch, feat -> minor, a breaking change -> major) and writes
 # CHANGELOG.md. Merging that PR tags the release and publishes it on GitHub.
 #
-# The second half attaches the program as one archive. GitHub reports that
-# file's SHA-256, which is what `nijasc-tpm self-update`, the dashboard's
-# "Update now" button and install.sh check a download against.
+# The second half attaches two files to the release. GitHub reports their
+# SHA-256, which is what every download is checked against:
+#   nijasc-tpm.tar.gz   the scheduler: `nijasc-tpm self-update`, the dashboard's
+#                       "Update now" button and install.sh
+#   TPM-rewrite-linux   TPM, built from tpm/: downloaded by the scheduler
 name: Release
 
 on:
@@ -49,3 +51,16 @@ jobs:
           tar -xzf nijasc-tpm.tar.gz
           python3 -I "nijasc-tpm-${TAG#v}/nijasc-tpm" --version | grep -F "${TAG#v}"
           gh release upload "$TAG" nijasc-tpm.tar.gz --clobber
+
+      - name: Build TPM
+        if: ${{ steps.release.outputs.release_created }}
+        uses: ./.github/actions/build-tpm
+
+      # Schedulers pick this up by themselves before the next start of TPM. Until it is
+      # attached (or if the build fails) they keep the TPM they have.
+      - name: Attach TPM
+        if: ${{ steps.release.outputs.release_created }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag_name }}
+        run: gh release upload "$TAG" TPM-rewrite-linux --clobber

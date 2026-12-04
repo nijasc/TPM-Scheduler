@@ -721,6 +721,36 @@ class ReleaseToolingTests(unittest.TestCase):
             found = check.problems(bad)
             self.assertTrue(found and why in " ".join(found), (bad, found))
 
+    def test_workflows_hang_together(self):
+        # No YAML library here: check what a slip of the hand usually breaks.
+        import re
+
+        files = sorted((support.REPO / ".github").rglob("*.yml"))
+        self.assertEqual([path.name for path in files], ["action.yml", "ci.yml", "release.yml"])
+        for path in files:
+            text = path.read_text()
+            self.assertNotIn("\t", text, path.name)
+            self.assertEqual(text.count("${{"), text.count("}}"), path.name)
+            for used in re.findall(r"uses: (\S+)", text):
+                if used.startswith("./"):
+                    self.assertTrue((support.REPO / used / "action.yml").is_file(), used)
+                else:
+                    self.assertRegex(used, r"^[\w.-]+/[\w.-]+@v\d+$", used)      # a released major version
+        release = (support.REPO / ".github" / "workflows" / "release.yml").read_text()
+        for needed in ["contents: write", "pull-requests: write", "googleapis/release-please-action@v5",
+                       "steps.release.outputs.release_created", "uses: ./.github/actions/build-tpm"]:
+            self.assertIn(needed, release, needed)
+        # TPM is attached after the scheduler's archive, so a failed TPM build cannot hold that back.
+        self.assertLess(release.index("nijasc-tpm.tar.gz --clobber"), release.index("TPM-rewrite-linux --clobber"))
+        build = (support.REPO / ".github" / "actions" / "build-tpm" / "action.yml").read_text()
+        for needed in ["working-directory: tpm", "npm ci", "--targets node22-linux-x64", "TPM-rewrite-linux",
+                       "Trying to log into nijasc_ci_smoke"]:
+            self.assertIn(needed, build, needed)
+        ci = (support.REPO / ".github" / "workflows" / "ci.yml").read_text()
+        for needed in ['python: ["3.9", "3.13"]', "python -m unittest discover -s tests",
+                       "tools/check_commit.py --range", "uses: ./.github/actions/build-tpm"]:
+            self.assertIn(needed, ci, needed)
+
     def test_hook_runs_the_same_check(self):
         hook = support.REPO / ".githooks" / "commit-msg"
         self.assertTrue(os.access(str(hook), os.X_OK))

@@ -1,9 +1,11 @@
 """Downloading TPM and keeping it up to date.
 
-TPM publishes a self-contained Linux program on GitHub Releases
-(IcyHenryT/TPM-rewrite, asset "TPM-rewrite-linux"). This module finds the
-newest release, downloads it next to the config, verifies it and removes old
-copies. If GitHub cannot be reached, the copy already on disk keeps being used.
+TPM is built from the tpm/ folder of this repository; every release carries it
+as one self-contained Linux program (asset "TPM-rewrite-linux"). This module
+finds the newest release, downloads the program next to the config, verifies it
+and removes old copies. If GitHub cannot be reached, the copy already on disk
+keeps being used. As long as no release here has a build, the last release of
+the original (IcyHenryT/TPM-rewrite) is used instead.
 """
 
 from __future__ import annotations
@@ -20,11 +22,12 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from . import TPM_REPO
+from . import TPM_REPO, TPM_UPSTREAM_REPO
 from .fsutil import atomic_write, format_bytes, free_space
 from .webhook import USER_AGENT
 
 ENV_API = "NIJASC_TPM_RELEASE_API"  # test-suite only
+ENV_UPSTREAM_API = "NIJASC_TPM_UPSTREAM_API"  # test-suite only
 
 
 class Source:
@@ -47,8 +50,7 @@ class Source:
 
 
 TPM = Source(TPM_REPO, "TPM-rewrite-linux", ENV_API)
-RELEASE_API = "https://api.github.com/repos/%s/releases/latest" % TPM_REPO
-ASSET_NAME = TPM.asset
+TPM_UPSTREAM = Source(TPM_UPSTREAM_REPO, "TPM-rewrite-linux", ENV_UPSTREAM_API)
 
 BINARY_RE = re.compile(r"^TPM-(\d{1,6}(?:\.\d{1,6}){0,3})-linux$")
 _VERSION_RE = re.compile(r"^v?(\d{1,6}(?:\.\d{1,6}){0,3})$")
@@ -63,6 +65,10 @@ Progress = Callable[[int, int], None]
 
 class UpdateError(Exception):
     pass
+
+
+class NoBuild(UpdateError):
+    """The place asked has nothing to download: no release yet, or one without the program."""
 
 
 class Release:
@@ -130,6 +136,8 @@ def _network_error(exc: BaseException) -> UpdateError:
         exc.close()
         if exc.code in (403, 429):
             return UpdateError("GitHub is rate limiting this server right now (HTTP %d)" % exc.code)
+        if exc.code == 404:
+            return NoBuild("no release has been published there yet (HTTP 404)")
         return UpdateError("GitHub answered with HTTP %d" % exc.code)
     reason = getattr(exc, "reason", exc)
     return UpdateError("cannot reach GitHub: %s" % reason)
@@ -228,12 +236,24 @@ def fetch_latest(cache: Path, *, force: bool = False, timeout: float = 20.0,
             digest[7:].lower() if digest.lower().startswith("sha256:") else "",
         )
     except StopIteration:
-        raise UpdateError("the newest release has no download called %s" % source.asset) from None
+        raise NoBuild("the newest release has no download called %s" % source.asset) from None
     except (ValueError, KeyError, TypeError) as exc:
         raise UpdateError("GitHub sent an unexpected answer (%s)" % exc) from None
     _check_release(release, source)
     _write_cache(cache, release, new_etag, source)
     return release
+
+
+def latest_tpm(cache: Path, *, force: bool = False) -> Release:
+    """The newest TPM: the build from this repository, or the original's last release
+    while there is no build here."""
+    try:
+        return fetch_latest(cache, force=force, source=TPM)
+    except NoBuild:
+        if TPM.test_mode and not TPM_UPSTREAM.test_mode:
+            raise  # the test-suite never talks to the real GitHub
+        fallback = Path(cache).with_name("upstream-" + Path(cache).name)
+        return fetch_latest(fallback, force=force, source=TPM_UPSTREAM)
 
 
 def _write_cache(cache: Path, release: Release, etag: str, source: Source = TPM) -> None:
@@ -257,7 +277,8 @@ def download(release: Release, home: Path, progress: Optional[Progress] = None,
     name = "TPM-%s-linux" % release.version.lstrip("v")
     if not BINARY_RE.match(name):
         raise UpdateError("unexpected TPM version name %r" % release.version)
-    return download_to(release, Path(home) / name, progress, timeout, TPM)
+    source = TPM_UPSTREAM if release.url.startswith(TPM_UPSTREAM.prefix) else TPM
+    return download_to(release, Path(home) / name, progress, timeout, source)
 
 
 def download_to(release: Release, dest: Path, progress: Optional[Progress] = None,
@@ -350,7 +371,7 @@ def ensure_binary(home: Path, cache: Path, *, auto_update: bool = True, force: b
     if local is not None and not auto_update and not force:
         return Result(local[1], local[0])
     try:
-        release = fetch_latest(cache, force=force)
+        release = latest_tpm(cache, force=force)
     except UpdateError as exc:
         if local is None:
             raise

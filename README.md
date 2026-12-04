@@ -1,9 +1,13 @@
 # nijasc-tpm
 
-Keeps [TPM](https://github.com/IcyHenryT/TPM-rewrite) running around the clock on a Linux server:
+Keeps TPM, a Hypixel SkyBlock auction flipper, running around the clock on a Linux server:
 it downloads and updates TPM, restarts it on a schedule, notices crashes, kicks, freezes and
 sign-in prompts the moment they happen, tells you on Discord, and gives you a web dashboard to
 watch and control everything.
+
+TPM itself lives in this repository too, in [`tpm/`](tpm/). It started as
+[IcyHenryT/TPM-rewrite](https://github.com/IcyHenryT/TPM-rewrite), which is no longer updated,
+and is maintained and released here.
 
 One command installs it and walks you through the rest.
 
@@ -39,8 +43,8 @@ No `curl`? Use `wget -qO- https://raw.githubusercontent.com/nijasc/TPM-Scheduler
   installs a suitable Python by itself (`dnf`, `yum`, `apt`, `zypper`, `pacman`).
 - **Guided setup** in the terminal or in the browser: account, Discord, schedule, service, first
   Microsoft sign-in.
-- **TPM is downloaded for you** from its GitHub releases, checksum-verified, and kept up to date.
-  If GitHub is unreachable, the copy on disk keeps running.
+- **TPM is downloaded for you** from this repository's releases (built from [`tpm/`](tpm/)),
+  checksum-verified, and kept up to date. If GitHub is unreachable, the copy on disk keeps running.
 - **Real crash detection.** TPM runs directly under nijasc-tpm (no `screen`), so its exit status
   and every line it prints are seen immediately. See [what it watches for](#what-it-watches-for).
 - **Discord alerts** that say what happened and what happens next, with times shown in your own
@@ -203,7 +207,7 @@ TPM only says what is going on through what it prints, so nijasc-tpm reads every
 | Coflnet not linked | Coflnet's own `Please click … to login` line | The link becomes a button on the dashboard. Only Coflnet's own sign-in page is ever offered |
 | TPM asks for a name | The prompt appears | Stop and point you to the setup, instead of hanging forever |
 | A second copy of TPM | Another process running the same program in the bot folder | It is stopped before TPM starts |
-| New TPM release | Checked before each start (at most every ten minutes) | Downloaded, verified, old version removed |
+| New TPM release | Checked before each start (at most every ten minutes). TPM is built from `tpm/` and attached to every release of this repository; until a release has such a build, the last release of the original TPM is used | Downloaded, verified, old version removed |
 
 Lines written by other players in chat cannot trigger any of this: every pattern only matches
 lines that TPM or its sign-in library print themselves.
@@ -320,8 +324,8 @@ the old service. What changed:
   Use `nijasc-tpm console` instead of `screen -r`.
 - No more PyInstaller build and no `pip install`.
 - `config.json` became `nijasc-tpm.json`; `cycle_duration` is now `restart_every`.
-- The official TPM loader is not needed: nijasc-tpm downloads the same release itself and, unlike
-  the loader, keeps going when GitHub cannot be reached.
+- The official TPM loader is not needed: nijasc-tpm downloads TPM itself and, unlike the loader,
+  keeps going when GitHub cannot be reached.
 
 ## Security
 
@@ -332,8 +336,13 @@ the old service. What changed:
 - **Downloads are verified**: HTTPS only, the release's SHA-256 from GitHub is checked, version
   names and addresses are validated before anything is written, and a failed update never
   replaces a working copy. This holds for TPM, `cloudflared` and nijasc-tpm's own updates. It
-  protects against damaged or tampered transfers; it cannot make TPM itself trustworthy. You are
-  running a third-party program.
+  protects against damaged or tampered transfers. What TPM does is in [`tpm/`](tpm/) for you to
+  read; it was written by a third party and is run as an unprivileged user for that reason.
+- **TPM talks to nobody you did not choose.** The original TPM connected, unencrypted, to its
+  author's server on every start; that server could control the bot and was sent your webhook.
+  In the TPM built here that connection only exists if you set `backend` in `config.json5`.
+  Left are Hypixel, Microsoft (sign-in), Coflnet, Mojang's and Hypixel's public APIs and your
+  Discord webhooks.
 - **Updates cannot be steered from the bot's side.** The dashboard (and so TPM, which runs as
   the same user) can only *ask* for an update of nijasc-tpm. On a system-wide install root does
   the work, reads nothing from the bot folder that decides what is installed, and touches the
@@ -409,8 +418,9 @@ through the `commit-msg` hook and in CI.
 Releasing: every push to `main` makes release-please open or update a pull request named
 *chore(main): release X.Y.Z* with the version bump (`version.txt`, `nijasc_tpm/__init__.py`,
 `.release-please-manifest.json`) and the changelog. Merging it tags `vX.Y.Z`, publishes the GitHub
-release and attaches `nijasc-tpm.tar.gz`, which is what installs and self-updates download. Do not
-edit the version by hand. For the pull requests to be created, enable *Allow GitHub Actions to
+release and attaches `nijasc-tpm.tar.gz`, which is what installs and self-updates download, and
+`TPM-rewrite-linux`, the TPM built from `tpm/`, which running schedulers fetch by themselves. Do
+not edit the version by hand. For the pull requests to be created, enable *Allow GitHub Actions to
 create and approve pull requests* under the repository's Settings > Actions > General.
 
 ```
@@ -424,13 +434,24 @@ nijasc_tpm/selfupdate   nijasc-tpm's own updates  service: systemd, the update h
 nijasc_tpm/wizard       guided setup (terminal)   web/: the page, with the browser wizard
 nijasc_tpm/webapp       dashboard API             httpd: its small HTTP server
 nijasc_tpm/cli          the command               control: socket between CLI and supervisor
-tools/check_commit.py   commit message check      .github/workflows: tests and releases
+tools/check_commit.py   commit message check      .github/: tests, TPM build, releases
+tpm/                    TPM itself (Node.js, AGPL-3.0); see tpm/README.md
 ```
+
+TPM is JavaScript and needs Node.js 22 to run or build (`cd tpm && npm ci && node index.js`); the
+scheduler and its tests do not. CI builds TPM for every push and pull request and keeps the
+program as a downloadable artifact, so a change to `tpm/` can be tried before it is released.
+Commits that touch it use the scope `tpm`, for example `fix(tpm): …`.
 
 ## Credits and licence
 
 nijasc-tpm started as a fork of [CoreClient TPM-Scheduler](https://github.com/CoreClientIO/TPM-Scheduler)
-by NonNull and was rewritten from there. TPM is made by [IcyHenryT](https://github.com/IcyHenryT/TPM-rewrite).
-This project is not affiliated with TPM, Coflnet, Cloudflare or Hypixel.
+by NonNull and was rewritten from there. TPM was made by [IcyHenryT](https://github.com/IcyHenryT/TPM-rewrite);
+the copy in [`tpm/`](tpm/) continues it (see [tpm/README.md](tpm/README.md) for what changed).
+This project is not affiliated with the original TPM, Coflnet, Cloudflare or Hypixel.
 
-MIT, see [LICENSE](LICENSE).
+Two licences apply:
+
+- **`tpm/`** (TPM): GNU Affero General Public License v3, see [tpm/LICENSE](tpm/LICENSE). The
+  `TPM-rewrite-linux` program attached to releases is built from exactly that folder.
+- **Everything else** (nijasc-tpm): MIT, see [LICENSE](LICENSE). It runs TPM as a separate program.
