@@ -186,6 +186,7 @@
     worth: { data: null, at: 0, loading: false, span: '2d', lines: { purse: false, auctions: false } },
     flip: { data: null, at: 0, loading: false, span: 'today' },     // flipping time and what it earned, for the period chosen
     screens: { data: null, at: 0, loading: false, shot: null, shown: 24 },   // the library of pictures, and the one that is looked at
+    plans: { data: null, loading: false },      // Coflnet's plans across accounts, once they were asked for
   };
   const now = () => Date.now() / 1000 + S.offset;
   const app = document.getElementById('app');
@@ -245,6 +246,7 @@
     S.worth.data = null; S.worth.at = 0; S.worth.loading = false;
     S.flip.data = null; S.flip.at = 0; S.flip.loading = false;
     S.screens = { data: null, at: 0, loading: false, shot: null, shown: 24 };
+    S.plans = { data: null, loading: false };
     S.lines = [];
     // Asked for by its id, not through scoped(): an account that was just added is not in
     // the list this page has yet.
@@ -828,6 +830,123 @@
     keyed(right, 'flipsettings', st.cofl_settings ? [st.cofl_settings.main, st.cofl_settings.whitelist, st.cofl_settings.blacklist, st.cofl_settings.account] : null,
       () => (st.cofl_settings ? coflSettingsCard(st.cofl_settings)
         : card('Flip settings', null, h('div', { class: 'empty', text: 'Coflnet sends them once an account is connected.' }))));
+    keyed(view, 'plans', [S.plans, stats.cofl.linked, stats.cofl.connected, instances().map((entry) => [entry.id, entry.label, entry.cofl && entry.cofl.tier])], plansCard);
+  }
+
+  // ------------------------------------------------------ Coflnet's plans
+  //
+  // A paid plan belongs to a Coflnet account and covers one Minecraft account: the "default"
+  // one. Further accounts get a plan through slots (or the older licenses), each assigned
+  // to one account. Coflnet has no page to move these around; it is done with commands in
+  // the game, which the bot sends from here. Buying stays on Coflnet's own page.
+
+  function redrawPlans() {
+    const view = document.getElementById('view');
+    if (view && S.tab === 'coflnet') mountCoflnet(view);
+  }
+
+  function askCoflnet(body, done) {
+    return run(api('/api/cofl', forAccount(Object.assign({ action: 'licenses' }, body))), done);
+  }
+
+  async function loadPlans() {
+    if (S.plans.loading) return;
+    const epoch = S.epoch;
+    S.plans.loading = true;
+    redrawPlans();
+    const list = await askCoflnet({ do: 'list' });
+    const slots = list ? await askCoflnet({ do: 'slots' }) : null;
+    if (epoch !== S.epoch) return;          // another account was chosen meanwhile
+    S.plans.loading = false;
+    if (list && slots) {
+      S.plans.data = { licenses: list.licenses, standard: list.default, slots: slots.slots, said: list.said.concat(slots.said) };
+    }
+    redrawPlans();
+  }
+
+  /* Change something, say what Coflnet answered, and read everything again. */
+  async function changePlans(question, body) {
+    if (!await confirmDialog(question)) return;
+    const answer = await askCoflnet(body);
+    if (!answer) return;
+    toast(answer.said[0] || 'Coflnet took it.');
+    loadPlans();
+  }
+
+  function planDate(until) {
+    const when = new Date(String(until).replace(' ', 'T') + 'Z');
+    return isNaN(when) ? String(until) : when.toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' });
+  }
+
+  function plansCard() {
+    const cofl = S.data.stats.cofl;
+    const data = S.plans.data;
+    const ready = cofl.connected && cofl.linked === true;
+    const load = button(data ? 'Read again' : 'Read from Coflnet', { variant: data ? 'outline sm' : 'sm', icon: 'refresh', disabled: !ready || S.plans.loading, onclick: loadPlans });
+    const about = 'A plan covers one Minecraft account. Slots give further accounts one.';
+    if (!data) {
+      const why = S.plans.loading ? 'Asking Coflnet\u2026'
+        : (ready ? 'The bot asks Coflnet which account has which plan. The questions show up in the console.'
+          : 'This needs a bot that is running and signed in to Coflnet.');
+      return card('Plans', about, h('div', { class: 'empty', text: why }), { action: load });
+    }
+    const same = (a, b) => String(a || '').toLowerCase() === String(b || '').toLowerCase();
+    const free = data.slots.filter((slot) => slot.own && slot.free);
+    const here = several() ? instances() : [current()].filter(Boolean);
+    const rows = here.map((entry) => {
+      const name = entry.label;
+      const slot = data.slots.find((candidate) => same(candidate.name, name));
+      const license = data.licenses.find((candidate) => !candidate.expired && same(candidate.name, name));
+      const standard = same(data.standard, name);
+      const how = [];
+      if (standard) how.push('Account plan');
+      if (slot) how.push('Slot ' + slot.id + ' \u00b7 ' + slot.tier + ' until ' + planDate(slot.until));
+      if (license) how.push('License ' + license.id + ' \u00b7 ' + license.tier + ', ' + license.left + ' left');
+      const tier = entry.cofl && entry.cofl.tier;
+      const actions = [];
+      if (!standard) {
+        actions.push(button('Use account plan', { variant: 'outline sm', label: 'Use the account plan on ' + name, onclick: () => changePlans({
+          title: 'Use the account plan on ' + name + '?', confirm: 'Move it',
+          text: (data.standard ? data.standard + ' loses it, unless a slot covers that account. ' : '') + 'It can be moved back at any time.' }, { do: 'default', name: name }) }));
+      }
+      if (slot) {
+        actions.push(button('Release slot', { variant: 'ghost sm', label: 'Release the slot of ' + name, onclick: () => changePlans({
+          title: 'Take slot ' + slot.id + ' away from ' + name + '?', confirm: 'Release', text: 'The slot is free for another account afterwards.' }, { do: 'release', number: slot.id }) }));
+      } else if (free.length) {
+        actions.push(button('Assign slot ' + free[0].id, { variant: 'outline sm', label: 'Assign slot ' + free[0].id + ' to ' + name, onclick: () => changePlans({
+          title: 'Assign slot ' + free[0].id + ' to ' + name + '?', confirm: 'Assign', text: free[0].tier + ' until ' + planDate(free[0].until) + '.' }, { do: 'assign', number: free[0].id, name: name }) }));
+      }
+      return h('div', { class: 'list-item account-row' },
+        h('div', { class: 'plan-who' }, face(entry, 'lg'),
+          h('span', { class: 'account-who' }, h('span', { class: 'account-name' }, h('span', { class: 'truncate', text: name }),
+            badge(tier || 'Unknown yet', /premium/i.test(tier || '') ? 'ok' : 'outline')),
+            h('span', { class: 'muted small', text: how.length ? how.join(' \u00b7 ') : 'Not covered by the account plan, a slot or a license' }))),
+        h('div', { class: 'account-actions' }, actions));
+    });
+    // what is not on one of the accounts here
+    const others = [];
+    for (const slot of data.slots) {
+      if (slot.name && here.some((entry) => same(entry.label, slot.name))) continue;
+      const what = (slot.own ? 'Slot ' + slot.id : 'A slot') + ' \u00b7 ' + slot.tier + ' until ' + planDate(slot.until);
+      const whose = !slot.own ? 'managed by another Coflnet account' : (slot.free ? 'free' : 'on ' + (slot.name || 'an account that is not run here'));
+      others.push(h('div', { class: 'list-item' }, h('span', { class: 'grow' }, what, h('span', { class: 'muted', text: ' \u00b7 ' + whose })),
+        slot.own && !slot.free ? button('Release', { variant: 'ghost sm', label: 'Release slot ' + slot.id, onclick: () => changePlans({
+          title: 'Release slot ' + slot.id + '?', confirm: 'Release', text: 'The slot is free for another account afterwards.' }, { do: 'release', number: slot.id }) }) : null));
+    }
+    for (const license of data.licenses) {
+      if (!license.expired && here.some((entry) => same(entry.label, license.name))) continue;
+      others.push(h('div', { class: 'list-item' }, h('span', { class: 'grow' + (license.expired ? ' muted' : '') },
+        (license.id ? 'License ' + license.id : 'A license') + ' \u00b7 ' + license.tier + ' \u00b7 ' + license.name,
+        h('span', { class: 'muted', text: ' \u00b7 ' + (license.expired ? 'expired' : license.left + ' left') }))));
+    }
+    const said = h('details', { class: 'said' }, h('summary', { text: 'What Coflnet answered' }),
+      h('div', { class: 'mono small' }, data.said.map((line) => h('div', { text: line }))));
+    const footer = [h('a', { class: 'btn outline sm', href: 'https://sky.coflnet.com/premium', target: '_blank', rel: 'noopener noreferrer' }, icon('external'), 'Buy or extend on Coflnet'),
+      button('Update end dates', { variant: 'ghost sm', disabled: !ready, title: 'Asks Coflnet to read the end dates of all licenses again', onclick: async () => { if (await askCoflnet({ do: 'refresh' }, 'Coflnet read the end dates again.')) loadPlans(); } })];
+    return card('Plans', about, h('div', { class: 'stack' },
+      h('div', { class: 'list' }, rows),
+      others.length ? h('div', null, h('div', { class: 'changelog-title', text: 'Not on an account here' }), h('div', { class: 'list' }, others)) : null,
+      said), { action: load, footer: footer });
   }
 
   function chartCard(days) {

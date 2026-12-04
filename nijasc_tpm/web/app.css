@@ -683,6 +683,13 @@ img.head { flex: none; }
 .flip-figures .stat-value { margin-top: 2px; }
 .flip-figures .stat-label { justify-content: flex-start; }
 
+/* ------------------------------------------------------- Coflnet's plans */
+
+.plan-who { display: flex; align-items: center; gap: 12px; flex: 1 1 260px; min-width: 0; }
+.plan-who + .account-actions { gap: 6px; flex-wrap: wrap; }
+details.said > summary { cursor: pointer; color: hsl(var(--muted-foreground)); font-size: 13px; }
+details.said > div { margin-top: 8px; padding: 10px 12px; border: 1px solid hsl(var(--border)); border-radius: var(--radius); overflow-wrap: anywhere; }
+
 /* ---------------------------------------------------------- danger zone */
 
 .card.danger { border-color: hsl(var(--destructive) / 0.5); }

@@ -177,7 +177,7 @@ const PAGES = [
     ['Settings', ['Scheduler settings', 'Reaching the dashboard', 'About nijasc-tpm']],
     ['Accounts', ['Every account is a bot of its own', 'Minecraft account', 'Coflnet account']],
     ['TPM config', ['Save and restart TPM']],
-    ['Coflnet', ['Flip settings', 'Premium Plus']],
+    ['Coflnet', ['Flip settings', 'Premium Plus', 'Plans', 'Read from Coflnet']],
     ['Danger zone', ['Reset data', 'Statistics', 'Worth and flipping time', 'Network measurements', 'Screenshots', 'Reset everything', 'Reset all data']],
 ];
 
@@ -294,6 +294,53 @@ test('a picture of the screen is drawn the way the game lays it out, and the lib
         await pause(60);
         assert.deepStrictEqual(dashboard.posted().map((request) => [request.path, request.body.action]), [['/api/screens', 'take']]);
         dashboard.says('Asked for');
+    });
+});
+
+test('the plans of Coflnet are read through the bot and moved between accounts', async () => {
+    // what the bot hands back of Coflnet's answers (the same for both questions here)
+    const told = { ok: true, default: 'Steve', uncovered: null,
+        licenses: [{ id: 1, name: 'Alex', tier: 'Premium', left: '3 days', expired: false }, { id: null, name: 'Herobrine', tier: 'Premium', left: '', expired: true }],
+        slots: [{ id: 12, tier: 'Premium Plus', until: '2027-01-01 21:08:00', own: true, assigned: 'a'.repeat(32), free: false, name: 'Notch' },
+            { id: 13, tier: 'Premium', until: '2026-12-24 10:00:00', own: true, assigned: null, free: true, name: null },
+            { id: null, tier: 'Premium', until: '2026-12-20 08:00:00', own: false, assigned: null, free: false, name: null }],
+        said: ['Your default account is Steve', 'Your tier slots:'] };
+    await withDashboard('two', { posts: { '/api/cofl': told } }, async (dashboard) => {
+        await dashboard.open('Settings');
+        await dashboard.open('Coflnet');
+        const card = () => Array.from(dashboard.document.querySelectorAll('.card')).find((entry) => entry.querySelector('.card-title') && entry.querySelector('.card-title').textContent === 'Plans');
+        assert.ok(card(), 'there is no Plans card');
+        await dashboard.press('Read from Coflnet', card());
+        await pause(80);
+        assert.deepStrictEqual(dashboard.posted().map((request) => [request.path, request.body.action, request.body.do]),
+            [['/api/cofl', 'licenses', 'list'], ['/api/cofl', 'licenses', 'slots']]);
+        // every account of this scheduler in a row, with how it is covered
+        const rows = Array.from(card().querySelectorAll('.account-row'));
+        assert.strictEqual(rows.length, 2);
+        assert.ok(rows[0].textContent.includes('Notch') && rows[0].textContent.includes('Slot 12'), rows[0].textContent);
+        assert.ok(rows[1].textContent.includes('Steve') && rows[1].textContent.includes('Account plan'), rows[1].textContent);
+        // what is on no account here: the free slot, the foreign one, the licenses
+        for (const words of ['Slot 13', 'free', 'managed by another Coflnet account', 'License 1', 'Alex', 'expired', 'What Coflnet answered', 'Your tier slots:']) {
+            assert.ok(card().textContent.includes(words), 'the Plans card does not say "' + words + '"');
+        }
+        // moving the account plan asks first, then tells the bot
+        dashboard.requests.length = 0;
+        card().querySelector('button[aria-label="Use the account plan on Notch"]').click();
+        await pause(30);
+        const dialog = dashboard.document.querySelector('.dialog');
+        assert.ok(dialog.textContent.includes('Steve loses it'), dialog.textContent);
+        assert.deepStrictEqual(dashboard.posted(), []);
+        await dashboard.press('Move it', dialog);
+        await pause(80);
+        const sent = dashboard.posted().map((request) => [request.body.do, request.body.name || request.body.number || '']);
+        assert.deepStrictEqual(sent, [['default', 'Notch'], ['list', ''], ['slots', '']]);
+        // a slot is released by its number
+        dashboard.requests.length = 0;
+        card().querySelector('button[aria-label="Release the slot of Notch"]').click();
+        await pause(30);
+        await dashboard.press('Release', dashboard.document.querySelector('.dialog'));
+        await pause(80);
+        assert.deepStrictEqual(dashboard.posted()[0].body, { action: 'licenses', do: 'release', number: 12, instance: dashboard.posted()[0].body.instance });
     });
 });
 
