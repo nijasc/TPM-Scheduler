@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.5.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.4.0...v2.5.0) (2026-12-04)
+
+
+### Features
+
+* **dashboard:** worth over time ([41c32d5](https://github.com/nijasc/TPM-Scheduler/commit/41c32d5e38e37908d4e649ee03e48211bcbfd4ce))
+* one command that updates everything and keeps the bot folder as it is ([4d49dcd](https://github.com/nijasc/TPM-Scheduler/commit/4d49dcddef1fc24051f8b91431e4ba8740e78659))
+
+
+### Bug Fixes
+
+* a new nijasc-tpm is noticed within half an hour, and at once when TPM is newer ([41c32d5](https://github.com/nijasc/TPM-Scheduler/commit/41c32d5e38e37908d4e649ee03e48211bcbfd4ce))
+
 ## [2.4.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.3.1...v2.4.0) (2026-12-04)
 
 
