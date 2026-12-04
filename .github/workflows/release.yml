@@ -1,0 +1,51 @@
+# Releases are cut by release-please (https://github.com/googleapis/release-please).
+#
+# Every push to main updates a "release PR" that collects what changed since the
+# last release, picks the next version from the commit messages (Conventional
+# Commits: fix -> patch, feat -> minor, a breaking change -> major) and writes
+# CHANGELOG.md. Merging that PR tags the release and publishes it on GitHub.
+#
+# The second half attaches the program as one archive. GitHub reports that
+# file's SHA-256, which is what `nijasc-tpm self-update`, the dashboard's
+# "Update now" button and install.sh check a download against.
+name: Release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: googleapis/release-please-action@v5
+        id: release
+
+      - uses: actions/checkout@v7
+        if: ${{ steps.release.outputs.release_created }}
+        with:
+          ref: ${{ steps.release.outputs.tag_name }}
+
+      - name: Attach the program archive
+        if: ${{ steps.release.outputs.release_created }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+          # Exactly what install.sh unpacks; the name is what selfupdate.py looks for.
+          git archive --format=tar.gz --prefix="nijasc-tpm-${TAG#v}/" -o nijasc-tpm.tar.gz HEAD \
+            nijasc_tpm nijasc-tpm LICENSE README.md install.sh
+          # The archive has to install and start before anybody is offered it.
+          tar -xzf nijasc-tpm.tar.gz
+          python3 -I "nijasc-tpm-${TAG#v}/nijasc-tpm" --version | grep -F "${TAG#v}"
+          gh release upload "$TAG" nijasc-tpm.tar.gz --clobber

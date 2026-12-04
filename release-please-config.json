@@ -1,0 +1,12 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "bootstrap-sha": "6cba7c7d1c97dc359049862739331fa7e57697aa",
+  "packages": {
+    ".": {
+      "release-type": "simple",
+      "package-name": "nijasc-tpm",
+      "include-component-in-tag": false,
+      "extra-files": ["nijasc_tpm/__init__.py"]
+    }
+  }
+}

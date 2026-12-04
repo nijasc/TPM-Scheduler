@@ -1,6 +1,6 @@
 """nijasc-tpm: keeps TPM (IcyHenryT/TPM-rewrite) running, updated and reported on."""
 
-__version__ = "2.0.0"
+__version__ = "2.0.0"  # x-release-please-version
 
 APP_NAME = "nijasc-tpm"
 
