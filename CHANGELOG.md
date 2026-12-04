@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.9.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.8.0...v2.9.0) (2026-12-04)
+
+
+### Features
+
+* **dashboard:** a much leaner dashboard ([c449f07](https://github.com/nijasc/TPM-Scheduler/commit/c449f071b0b94d145d46bc5e78b7ce24af60bbdb))
+* **dashboard:** made for phones, and installable as an app ([c449f07](https://github.com/nijasc/TPM-Scheduler/commit/c449f071b0b94d145d46bc5e78b7ce24af60bbdb))
+
 ## [2.8.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.7.1...v2.8.0) (2026-12-04)
 
 
