@@ -235,6 +235,7 @@ class AutoBuy {
         })
 
         ws.on('flip', (data) => {
+            if (state.hold) return;//nijasc-tpm: on hold nothing is bought (Hold.js). The flip is let go.
             let currentTime = Date.now();
             const currentState = state.get();
             const stateCheck = currentState === null;
@@ -430,6 +431,10 @@ class AutoBuy {
             if (!this.bot.currentWindow && currentTime > this.state.getTime() + delay && !this.state.get()) {
                 switch (current.state) {
                     case "buying": {
+                        if (this.state.hold) {//nijasc-tpm: queued before the hold came: let go
+                            this.state.queueRemove();
+                            return;
+                        }
                         const { finder, profit, itemName, auctionID, price } = current.action;
                         this.openExternalFlip(auctionID, profit, finder, itemName, null, price);
                         logmc(`§6[§bTPM§6] Opening ${itemName}§6 from queue (${formatNumber(profit)} profit)!`);
@@ -495,6 +500,10 @@ class AutoBuy {
                         break;
                     }
                     case "externalBuying": {
+                        if (this.state.hold) {//nijasc-tpm: on hold nothing is bought, whoever asks
+                            this.state.queueRemove();
+                            return;
+                        }
                         const { finder, profit, itemName, auctionID, startingBid, tag } = current.action;
                         this.openExternalFlip(auctionID, profit, finder, itemName, tag, startingBid);
                         current.state = 'buying';

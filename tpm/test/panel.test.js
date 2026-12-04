@@ -279,6 +279,38 @@ test("the rank is read off the account's own name tag, and is still known in the
     assert.strictEqual(panel(panelBot()).panel.data.rank, null);    // an account whose tag never showed one
 });
 
+test('the hold is switched from the dashboard, written down first, and said in the file it reads', async () => {
+    const { readHold } = require('../TPM-bot/Hold.js');
+    const made = panel(panelBot());
+    made.panel.tick();
+    assert.strictEqual(made.read().hold, false);
+    assert.strictEqual(await made.panel.command('hold on'), true);
+    assert.strictEqual(made.state.hold, true);                       // what the buying looks at (AutoBuy.js)
+    assert.strictEqual(readHold('Tester', made.folder), true);       // what the next start reads
+    assert.strictEqual(made.read().hold, true);
+    assert.ok(made.read().note.text.includes('buys nothing'), made.read().note.text);
+    made.panel.tick();
+    assert.strictEqual(made.read().hold, true);
+    assert.strictEqual(await made.panel.command('hold off'), true);
+    assert.strictEqual(made.state.hold, false);
+    assert.strictEqual(readHold('Tester', made.folder), false);
+    assert.strictEqual(made.read().hold, false);
+    // anything but "on" and "off" changes nothing
+    for (const words of ['hold', 'hold maybe', 'hold ON please']) {
+        made.state.hold = true;
+        const done = await made.panel.command(words);
+        assert.strictEqual(done, words === 'hold ON please', words);
+        assert.strictEqual(made.state.hold, true, words);
+    }
+    // a bot that was on hold when it was started says so from its first write
+    const state = fakeState();
+    state.hold = true;
+    const next = panel(panelBot(), { state: state });
+    assert.strictEqual(next.panel.data.hold, true);
+    next.panel.tick();
+    assert.strictEqual(next.read().hold, true);
+});
+
 test('purse, slots and inventory are written to the file the dashboard reads', async () => {
     const bot = panelBot({
         inventory: {

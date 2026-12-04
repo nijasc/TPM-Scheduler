@@ -1536,6 +1536,31 @@ class TpmSourceTests(unittest.TestCase):
         for needed in ("require('../TPM-bot/StateManager.js')", "trackFlipping(bot, 'Notch', state, cofl,", "'[TPM] Flipping Notch on'"):
             self.assertIn(needed, checks, needed)
 
+    def test_on_hold_nothing_is_bought(self):
+        # Selling out must not spend what it earns: on hold a flip is let go where it arrives,
+        # and where one was queued before. The hold is read before anything that could buy.
+        buy = (self.TPM / "TPM-bot" / "AutoBuy.js").read_text(encoding="utf-8")
+        arrives = buy.index("ws.on('flip', (data) => {")
+        self.assertEqual(buy[arrives:].split("\n")[1].strip(), "if (state.hold) return;//nijasc-tpm: on hold nothing is bought (Hold.js). The flip is let go.")
+        self.assertLess(buy.index("if (state.hold) return;"), buy.index("bot.chat(`/viewauction ${auctionID}`)"))
+        for queued in ('case "buying": {', 'case "externalBuying": {'):
+            after = buy[buy.index(queued):].split("\n")[1].strip()
+            self.assertTrue(after.startswith("if (this.state.hold) {"), (queued, after))
+        bot = (self.TPM / "TPM-bot" / "AhBot.js").read_text(encoding="utf-8")
+        self.assertIn("state.hold = readHold(bot.username || ign);", bot)
+        self.assertLess(bot.index("state.hold = readHold("), bot.index("new AutoBuy("))
+        self.assertLess(bot.index("state.hold = readHold("), bot.index("trackFlipping(bot, ign, state, coflSocket);"))
+        self.assertIn("this.panel = new Panel(bot, bot.username || ign, state, relist, coflSocket, island);", bot)     # the same name
+        hold = (self.TPM / "TPM-bot" / "Hold.js").read_text(encoding="utf-8")
+        for needed in ("return Boolean(data && data.hold === true);", "fs.renameSync(temporary, file);", ".replace(/[^A-Za-z0-9_]/g, '_')"):
+            self.assertIn(needed, hold, needed)
+        self.assertIn("if (state.hold) return false;", (self.TPM / "TPM-bot" / "Telemetry.js").read_text(encoding="utf-8"))
+        panel_js = (self.TPM / "TPM-bot" / "Panel.js").read_text(encoding="utf-8")
+        self.assertIn("if (action === 'hold') return this.hold(words);", panel_js)
+        self.assertLess(panel_js.index("if (!writeHold(this.name, on, this.holdFolder)) {"), panel_js.index("this.state.hold = on;"))
+        for name in ("hold.test.js", "panel.test.js"):
+            self.assertIn("readHold(", (self.TPM / "test" / name).read_text(encoding="utf-8"), name)
+
     def test_the_screen_only_reads(self):
         # What is on the bot's screen is written down for the dashboard's pictures. That part
         # of TPM must never touch the game: it does not click, type, open or close anything.

@@ -12,6 +12,7 @@ const RelistHandler = require('./RelistHandler.js');
 const BankHandler = require("./BankHandler.js");
 const { startTelemetry, trackFlipping } = require('./Telemetry.js');
 const { CoflVerifier } = require('./Verify.js');
+const { readHold } = require('./Hold.js');
 const { Panel } = require('./Panel.js');
 const { Ledger } = require('./Ledger.js');
 const { reasonText } = require('./Compat.js');
@@ -55,6 +56,9 @@ class AhBot {
 
         const state = new StateManager(bot);
         state.saveQueue()//This just makes the file if it doesn't exist
+        //nijasc-tpm: on hold the bot buys nothing (see Hold.js). Read before anything can buy.
+        state.hold = readHold(bot.username || ign);
+        if (state.hold) logmc(`§6[§bTPM§6] §e${bot.username || ign} is on hold: it sells and collects, and buys nothing.`);
 
         const coflSocket = new CoflWs(ign, bot);
         const ws = coflSocket.getWs();

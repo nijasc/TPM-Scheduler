@@ -84,6 +84,7 @@ const LOOK_EVERY = 1000;
 function canFlip(state, cofl) {
     const now = state && typeof state.get === 'function' ? state.get() : 'moving';
     if (NOT_FLIPPING.includes(now)) return false;
+    if (state.hold) return false;       // on hold it buys nothing (Hold.js): that is not flipping
     return Boolean(cofl && cofl.websocket && cofl.websocket.readyState === SOCKET_OPEN);
 }
 

@@ -8,6 +8,7 @@ const { sleep, betterOnce, getWindowName, getSlotLore, noColorCodes, normalTime 
 const { Recorder } = require('./Recorder.js');
 const { Screen } = require('./Screen.js');
 const { planCut } = require('./Ledger.js');
+const { writeHold } = require('./Hold.js');
 
 // nijasc-tpm: what the dashboard shows about an account, and what it can ask the bot to do.
 //
@@ -20,6 +21,7 @@ const { planCut } = require('./Ledger.js');
 //     cofl        the flip settings Coflnet uses for this connection
 //     note        what the last action asked for from the dashboard did
 //     rank        the account's Hypixel rank ("MVP+"), once its name tag has shown one
+//     hold        true while the bot is on hold: it buys nothing (see Hold.js)
 //
 // nijasc-tpm reads that file; nothing is printed for it. The dashboard's buttons arrive
 // as console commands:
@@ -30,6 +32,7 @@ const { planCut } = require('./Ledger.js');
 //     /nt sell 9:1a2b3c4d  list the item in slot 9, if it still is the one that was shown
 //     /nt cut 1a2b3c4d     take that auction back and list it again cheaper
 //     /nt screenshot       write down what is on the bot's screen right now (see Screen.js)
+//     /nt hold on|off      stop buying, or buy again (selling and collecting go on either way)
 //     /nt record ...       write menus down for the tests (see Recorder.js)
 //
 // Rules this file keeps:
@@ -287,8 +290,9 @@ class Panel {
         this.keep = Array.isArray(config.sellInventoryKeep) ? config.sellInventoryKeep : [];
         const base = options.folder || path.join(process.pkg ? path.dirname(process.execPath) : __dirname, 'SavedData');
         this.folder = base;
+        this.holdFolder = options.folder;       // where the hold is written down (Hold.js); TPM's own folder unless a test says otherwise
         this.file = path.join(base, `panel-${this.name.replace(/[^A-Za-z0-9_]/g, '_')}.json`);
-        this.data = { v: VERSION, name: this.name, at: 0, purse: null, slots: null, inventory: null, auctions: null, cofl: null, note: null, cuts: null, rank: null };
+        this.data = { v: VERSION, name: this.name, at: 0, purse: null, slots: null, inventory: null, auctions: null, cofl: null, note: null, cuts: null, rank: null, hold: Boolean(state && state.hold) };
         // The rank shows on the way through the lobby only. What an earlier run saw still holds.
         try {
             const before = JSON.parse(fs.readFileSync(this.file, 'utf8'));
@@ -381,10 +385,31 @@ class Panel {
         if (rank) this.data.rank = rank;
     }
 
+    /* "/nt hold on" and "/nt hold off": stop buying, or buy again. Written down first, so
+       that a restart does not undo it; only then does the bot act on it. */
+    hold(words) {
+        const wanted = String(words[0] || '').toLowerCase();
+        if (wanted !== 'on' && wanted !== 'off') {
+            this.note('Hold: say "on" or "off".', false);
+            return false;
+        }
+        const on = wanted === 'on';
+        if (!writeHold(this.name, on, this.holdFolder)) {
+            this.note('The hold could not be written down, so nothing was changed.', false);
+            return false;
+        }
+        this.state.hold = on;
+        this.data.hold = on;
+        this.note(on ? 'On hold: the bot buys nothing. It still sells and collects.' : 'The hold is off: the bot buys flips again.');
+        this.write();
+        return true;
+    }
+
     /* Purse, inventory and auction slots as they are right now. */
     look() {
         try {
             this.lookForRank();
+            this.data.hold = Boolean(this.state && this.state.hold);
             const purse = readPurse(this.bot);
             if (purse !== null) this.data.purse = purse;
             this.readInventory();
@@ -761,6 +786,7 @@ class Panel {
             if (action === 'relist') return await this.relistExpired();
             if (action === 'sell') return await this.sellInventory(words);
             if (action === 'cut') return await this.cutNow(words);
+            if (action === 'hold') return this.hold(words);
             if (action === 'screenshot') {
                 const shot = this.screen ? this.screen.write() : null;
                 this.note(shot ? 'Wrote down what is on the screen.' : 'What is on the screen could not be written down.', Boolean(shot));
@@ -771,7 +797,7 @@ class Panel {
                 this.note(answer.text, answer.ok);
                 return answer.ok;
             }
-            logmc(`§6[§bTPM§6] §c/nt knows: refresh, relist, sell all, sell <slot:id> ..., cut <id>, screenshot, record`);
+            logmc(`§6[§bTPM§6] §c/nt knows: refresh, relist, sell all, sell <slot:id> ..., cut <id>, hold on|off, screenshot, record`);
         } catch (e) {
             this.busy = false;
             this.note(`That did not work: ${e && e.message ? e.message : e}`, false);
