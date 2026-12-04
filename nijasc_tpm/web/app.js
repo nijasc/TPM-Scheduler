@@ -1668,7 +1668,7 @@
       return card(spec.title, spec.help, h('div', { class: 'stack' }, spec.above || null,
         h('div', { class: 'empty', text: spec.empty || 'Nothing measured for this yet.' })), { action: action });
     }
-    const W = 600, H = 190, left = 46, right = 12, top = 12, bottom = 26;
+    const W = 600, H = 190, right = 12, top = 12, bottom = 26;
     const t0 = samples[0].t, t1 = Math.max(samples[samples.length - 1].t, t0 + 1);
     const values = known.map((sample) => Number(sample[spec.key]));
     // Further lines (spec.extra: [{ key, cls }]) share the axis, so it has to hold their values too.
@@ -1686,6 +1686,10 @@
     const high = spec.floor === 'auto' ? most + pad : (spec.ceiling === undefined ? niceCeiling(most) : spec.ceiling);
     const span = Math.max(high - low, 1e-9);
     const round = (n) => Math.round(n * 10) / 10;
+    // The axis is as wide as its longest label ("351.0M" needs more room than "20"), so that none is cut off.
+    const ticks = [low, low + span / 2, high];
+    const tickTexts = ticks.map((tick) => (spec.tick ? spec.tick(tick) : Number(tick).toFixed(span < 10 ? 1 : 0)));
+    const left = Math.max(46, 14 + 7 * Math.max(...tickTexts.map((text) => String(text).length)));
     const px = (t) => round(left + (t - t0) / (t1 - t0) * (W - left - right));
     const py = (v) => round(top + (1 - (Math.min(Math.max(v, low), high) - low) / span) * (H - top - bottom));
     const base = py(low);
@@ -1714,11 +1718,10 @@
       return svgEl('path', { class: 'series-line ' + series.cls, d: path });
     });
 
-    const ticks = [low, low + span / 2, high];
     const grid = ticks.map((tick) => svgEl('line', { class: 'grid-line', x1: left, x2: W - right, y1: py(tick), y2: py(tick) }));
-    const labels = ticks.map((tick) => {
+    const labels = ticks.map((tick, index) => {
       const text = svgEl('text', { class: 'axis-text', x: left - 8, y: py(tick) + 4, 'text-anchor': 'end' });
-      text.textContent = spec.tick ? spec.tick(tick) : Number(tick).toFixed(span < 10 ? 1 : 0);
+      text.textContent = tickTexts[index];
       return text;
     });
     const startLabel = svgEl('text', { class: 'axis-text', x: left, y: H - 6, 'text-anchor': 'start' });

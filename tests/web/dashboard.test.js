@@ -248,6 +248,12 @@ test('the first page says how long the bot flipped and what an hour of it earned
         // the line of the worth, with its start and its end marked
         assert.ok(card.querySelector('svg.linechart path.series-line'), 'the flipping card has no line');
         assert.strictEqual(card.querySelectorAll('svg.linechart circle.dot').length >= 2, true);
+        // the labels of the axis end where the chart begins, with room for all of their letters
+        const labels = Array.from(card.querySelectorAll('svg.linechart text.axis-text')).filter((label) => label.getAttribute('text-anchor') === 'end').slice(0, 3);
+        assert.strictEqual(labels.length, 3);
+        for (const label of labels) {
+            assert.ok(Number(label.getAttribute('x')) - 7 * label.textContent.length >= 0, 'the label "' + label.textContent + '" is cut off');
+        }
         // another period is asked for and drawn
         dashboard.requests.length = 0;
         await dashboard.press('7 days', card);
