@@ -26,7 +26,7 @@ sys.path.insert(0, str(REPO))
 os.environ["NIJASC_TPM_TEST_MODE"] = "1"
 os.environ["NIJASC_TPM_ALLOW_LOCAL_WEBHOOK"] = "1"
 
-from nijasc_tpm import control, settings as settings_mod, supervisor as sup_mod, tpmconfig  # noqa: E402
+from nijasc_tpm import accounts, control, settings as settings_mod, supervisor as sup_mod, tpmconfig  # noqa: E402
 from nijasc_tpm.paths import Paths  # noqa: E402
 
 FAKE_TPM = REPO / "tests" / "fake_tpm.py"
@@ -92,6 +92,16 @@ def configure(home: Path, igns: Optional[List[str]] = None, settings: Optional[D
     values.update(settings or {})
     settings_mod.save(paths.settings, values)
     return paths
+
+
+def add_account(paths: Paths, name: str, *runs: str, tpm: Optional[Dict[str, Any]] = None) -> Paths:
+    """One more account next to the first: its folder, modelled on the first one's config, and
+    what its stand-in TPM does. Returns where it lives."""
+    template = tpmconfig.read_or_empty(paths.tpm_config)
+    template.update(tpm or {})
+    mine = accounts.account_paths(paths, accounts.create(paths, name, template))
+    write_scenario(mine.home, *(runs or ("try:%s; in:%s; chat" % (name, name),)))
+    return mine
 
 
 def free_port() -> int:

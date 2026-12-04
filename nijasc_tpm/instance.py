@@ -43,7 +43,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Deque, Dict, List, Optional, Set, Tuple
 
-from . import APP_NAME, detectors, messages, netstat, panel, tpmconfig, updater, worth
+from . import APP_NAME, accounts, detectors, messages, netstat, panel, tpmconfig, updater, worth
 from .durations import format_duration
 from .fsutil import redact
 from .notifier import Notifier, Target
@@ -815,7 +815,16 @@ class Instance:
                 self._notify(messages.updated(self._ctx(), old=result.previous, new=result.version))
         self.tpm_version = result.version
         self.sup._hint_self_update(result.version)
-        return [str(result.path)]
+        try:
+            # TPM writes next to its own program file: every account runs its own name for it.
+            program = await self._loop.run_in_executor(None, accounts.link_program, result.path, self.paths.home)
+        except OSError as exc:
+            self.failures += 1
+            delay = self._backoff()
+            self.log.error("the TPM program could not be put into %s: %s", self.paths.home, exc.strerror or exc)
+            await self._hold(WAITING, "could not prepare TPM; trying again", time.time() + delay)
+            return None
+        return [str(program)]
 
     def _backoff(self) -> float:
         exponent = max(0, min(self.failures - 1, 16))
@@ -1224,7 +1233,8 @@ class Instance:
             self.log.exception("could not update the statistics")
         if self.echo:
             with contextlib.suppress(Exception):
-                sys.stdout.write(safe + "\x1b[0m\n")
+                whose = "[%s] " % self.label if len(self.sup.instances) > 1 else ""
+                sys.stdout.write(whose + safe + "\x1b[0m\n")
                 sys.stdout.flush()
         try:
             self._on_line(clean)

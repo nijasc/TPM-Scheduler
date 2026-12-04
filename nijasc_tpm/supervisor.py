@@ -26,8 +26,8 @@ import sys
 import time
 from typing import Any, Awaitable, Dict, List, Optional, Set, Tuple
 
-from . import APP_NAME, REPO_URL, __version__, control, detectors, messages, netstat, sdnotify
-from . import selfupdate, updater
+from . import APP_NAME, REPO_URL, __version__, accounts, control, detectors, messages, netstat, sdnotify
+from . import selfupdate, tpmconfig, updater
 from .instance import (CRASH_LOOP_AT, HALTED, INIT, LOGIN, ONLINE, PAUSED, STARTING, STOPPED, STOPPING,  # noqa: F401
                        UPDATING, WAITING, Instance, Refused, RunEnd, _PrivateRotatingFileHandler)
 from .paths import Paths
@@ -40,7 +40,7 @@ log = logging.getLogger("nijasc_tpm")
 STABLE_AFTER = 600.0        # online this long = the run counts as healthy
 OUTDATED_CHECK_EVERY = 1800.0   # while TPM is too old for Hypixel: look for a new release this often
 BASE_BACKOFF = 5.0
-MAIN = "main"               # the account that lives in the bot folder itself
+MAIN = accounts.MAIN        # the account that lives in the bot folder itself
 
 
 class AlreadyRunning(Exception):
@@ -103,10 +103,12 @@ class Supervisor:
                 paths.tpm_update_wanted.unlink()
                 fetch_newest = True
 
-        # The accounts, in the order they are shown. There is always at least one.
+        # The accounts, in the order they are shown: the one in the bot folder itself, then
+        # those in accounts/ by name. There is always at least one, even before any is set up.
         self.instances: "collections.OrderedDict[str, Instance]" = collections.OrderedDict()
         self._instance_tasks: Dict[str, "asyncio.Task[None]"] = {}
-        self.instances[MAIN] = Instance(self, MAIN, paths)
+        for ident in accounts.all_ids(paths):
+            self.instances[ident] = Instance(self, ident, accounts.account_paths(paths, ident))
         for instance in self.instances.values():
             instance._force_update = fetch_newest
 
@@ -399,6 +401,84 @@ class Supervisor:
             if self.settings["check_for_updates"]:
                 await self.check_self_update()
             await asyncio.sleep(self.self_check_every)
+
+    # -- accounts come and go while the scheduler runs --------------------------
+
+    def add_account(self, name: str, like: Optional[Instance] = None) -> Instance:
+        """Set up one more account, which logs in as ``name``, and start its TPM.
+
+        It gets a folder, a TPM process and statistics of its own. ``like`` is the account
+        whose TPM settings it starts with (not its name, and not its Coflnet session).
+        """
+        if self._loop is None or self._shutdown:
+            raise Refused("The scheduler is not ready yet.")
+        name = name.strip()
+        if len(name) <= 16 and not tpmconfig.IGN_RE.match(name):
+            raise Refused("'%s' is not a Minecraft name." % name[:20])
+        for instance in self.instances.values():
+            if any(known.lower() == name.lower() for known in instance.expected + instance.logged_in):
+                raise Refused("%s is already set up." % (name if len(name) <= 16 else "That login"))
+        primary = self.primary
+        unreadable = bool(primary.tpm_config_error) and accounts.has_main(self.paths)
+        if primary.id == MAIN and not primary.expected and not unreadable:
+            raise Refused("Set up the first account before adding another.")
+        try:
+            ident = accounts.create(self.paths, name, like.tpm_config if like is not None else None)
+        except accounts.AccountError as exc:
+            raise Refused(str(exc)[0].upper() + str(exc)[1:] + ".") from None
+        except OSError as exc:
+            raise Refused("Could not create the account's folder: %s" % (exc.strerror or exc)) from None
+        instance = Instance(self, ident, accounts.account_paths(self.paths, ident))
+        self.instances[ident] = instance
+        self._sort_instances()
+        instance.open()
+        self._launch(instance)
+        log.info("added the account %s (folder %s)", instance.label, instance.paths.home)
+        return instance
+
+    async def remove_account(self, instance: Instance) -> None:
+        """Stop the account's TPM and delete everything that belongs to it: its settings,
+        its saved login, its statistics. The other accounts are not touched."""
+        if self.instances.get(instance.id) is not instance:
+            raise Refused("That account is not there any more.")
+        if instance._stop:
+            raise Refused("That account is being removed already.")
+        label = instance.label
+        instance.request_stop()
+        task = self._instance_tasks.pop(instance.id, None)
+        if task is not None:
+            try:
+                await asyncio.wait_for(asyncio.shield(task), self.settings.stop_timeout + 20)
+            except asyncio.TimeoutError:
+                task.cancel()
+                with contextlib.suppress(BaseException):
+                    await task
+            except Exception:
+                pass
+        with contextlib.suppress(Exception):
+            await instance.close()
+        del self.instances[instance.id]
+        try:
+            assert self._loop is not None
+            await self._loop.run_in_executor(None, accounts.remove, self.paths, instance.id)
+        except (accounts.AccountError, OSError) as exc:
+            log.error("the folder of %s could not be deleted: %s", label, exc)
+        log.info("removed the account %s", label)
+        if not self.instances:
+            # None left: back to how a fresh install starts, with one place to set up.
+            first = Instance(self, MAIN, self.paths)
+            self.instances[MAIN] = first
+            if not self._shutdown:
+                first.open()
+                self._launch(first)
+        self._last_status_text = ""
+        self._publish_status()
+
+    def _sort_instances(self) -> None:
+        """The order accounts are shown in: the same now as after the next start."""
+        order = sorted(self.instances, key=lambda ident: (ident != MAIN, ident))
+        for ident in order:
+            self.instances.move_to_end(ident)
 
     # -- what is asked of every account when none is named ----------------------
 

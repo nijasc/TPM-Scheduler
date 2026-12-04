@@ -1,5 +1,6 @@
 """Several accounts: each a bot folder, a TPM process and statistics of its own."""
 
+import asyncio
 import os
 import sys
 import unittest
@@ -8,9 +9,9 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import support  # noqa: E402,F401  (sets up sys.path and test-mode variables)
-from support import cleanup, configure, install_fake_tpm, make_home  # noqa: E402
+from support import RunningSupervisor, cleanup, configure, install_fake_tpm, make_home, wait_for  # noqa: E402
 
-from nijasc_tpm import accounts, tpmconfig, updater  # noqa: E402
+from nijasc_tpm import accounts, control, supervisor as sup_mod, tpmconfig, updater  # noqa: E402
 from nijasc_tpm.paths import Paths  # noqa: E402
 
 
@@ -181,6 +182,236 @@ class AccountFolderTests(unittest.TestCase):
         self.assertEqual(linked.read_bytes(), program.read_bytes())
         self.assertTrue(os.access(str(linked), os.X_OK))
         self.assertEqual(sorted(name for name in os.listdir(str(mine.home)) if "TPM" in name), ["TPM-1.0.0-linux"])
+
+
+def alive(pid):
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+class SeveralAccountsTests(unittest.IsolatedAsyncioTestCase):
+    """The supervisor with more than one account: side by side, and apart."""
+
+    def setUp(self):
+        self.home = make_home("accs")
+        install_fake_tpm(self.home)
+        self.discord = support.FakeDiscord()
+
+    def tearDown(self):
+        self.discord.close()
+        cleanup(self.home)
+
+    def configure(self, *runs, settings=None):
+        support.write_scenario(self.home, *(runs or ("try:Notch; in:Notch; chat",)))
+        return configure(self.home, settings=settings, tpm={"webhook": self.discord.url})
+
+    async def ask(self, paths, cmd, **args):
+        """What the command line does: one request through the control socket."""
+        return await asyncio.get_running_loop().run_in_executor(None, lambda: control.request(paths, cmd, **args))
+
+    async def online(self, *instances):
+        await wait_for(lambda: all(instance.state == sup_mod.ONLINE for instance in instances), 15,
+                       "everybody online (%s)" % [(i.id, i.state, i.state_detail) for i in instances])
+
+    async def test_each_account_has_its_own_tpm_folder_console_and_statistics(self):
+        paths = self.configure()
+        steve = support.add_account(paths, "Steve", "try:Steve; in:Steve; print:You purchased Hyperion for 900 coins!; chat")
+        with self.assertLogs("nijasc_tpm", "INFO") as logged:
+            await self.side_by_side(paths, steve)
+        # with several accounts every line of the scheduler's log says whose it is
+        lines = [record.getMessage() for record in logged.records]
+        self.assertIn("Steve: online as Steve after", " | ".join(lines))
+        self.assertIn("Notch: online as Notch after", " | ".join(lines))
+        self.assertTrue(all(line.startswith(("Notch: ", "Steve: ", "nijasc-tpm ", "shutting down", "stopped")) for line in lines), lines)
+
+    async def side_by_side(self, paths, steve):
+        async with RunningSupervisor(paths) as running:
+            sup = running.sup
+            self.assertEqual(list(sup.instances), ["main", "steve"])
+            first, second = sup.instances.values()
+            await self.online(first, second)
+            self.assertEqual((first.logged_in, second.logged_in), (["Notch"], ["Steve"]))
+            self.assertEqual((first.label, second.label), ("Notch", "Steve"))
+            reply = await self.ask(paths, "status")
+            self.assertEqual([(entry["id"], entry["state"], entry["logged_in"]) for entry in reply["instances"]],
+                             [("main", "online", ["Notch"]), ("steve", "online", ["Steve"])])
+            self.assertEqual((reply["state"], reply["logged_in"]), ("online", ["Notch"]))      # the first, where it always was
+            pids = [entry["tpm_pid"] for entry in reply["instances"]]
+            self.assertEqual(len(set(pids)), 2)
+            await wait_for(lambda: second.flips.total["bought"] == 1, 5, "Steve's purchase")
+            self.assertEqual(first.flips.total["bought"], 0)                                   # counted for him alone
+            self.assertIs(sup.find_instance("STEVE"), second)
+            self.assertIs(sup.find_instance("main"), first)
+            self.assertIsNone(sup.find_instance("nobody"))
+        # two TPMs, each in its own folder with that folder as its home
+        mine, his = support.runs(self.home), support.runs(steve.home)
+        self.assertEqual([(run["cwd"], run["home"]) for run in mine], [(str(self.home), str(self.home))])
+        self.assertEqual([(run["cwd"], run["home"]) for run in his], [(str(steve.home), str(steve.home))])
+        self.assertTrue(os.path.samefile(str(self.home / "TPM-0.0.1-linux"), str(steve.home / "TPM-0.0.1-linux")))
+        # nothing of one shows up with the other
+        self.assertIn("Notch logged in!", paths.console_log.read_text())
+        self.assertNotIn("Steve", paths.console_log.read_text())
+        self.assertIn("Steve logged in!", steve.console_log.read_text())
+        self.assertNotIn("Notch", steve.console_log.read_text())
+        self.assertTrue((steve.runtime / "stats.json").exists())
+        self.assertFalse((paths.runtime / "stats.json").exists())                              # the first bought nothing
+        # each reports for itself, and says who it is
+        titles = self.discord.titles()
+        self.assertEqual((titles.count("🟢 Online"), titles.count("🛑 Stopped")), (2, 2))
+        described = [body["embeds"][0]["description"] for body in self.discord.bodies() if body["embeds"][0]["title"] == "🟢 Online"]
+        self.assertEqual(sorted("Steve" in text for text in described), [False, True])
+
+    async def test_what_happens_to_one_account_does_not_touch_the_other(self):
+        paths = self.configure()
+        support.add_account(paths, "Steve", "try:Steve; in:Steve; sleep:0.3; crash:TypeError: boom",
+                            "try:Steve; in:Steve; sleep:0.2; kick:Steve:You were kicked; hang", "try:Steve; in:Steve; chat")
+        async with RunningSupervisor(paths) as running:
+            first, second = running.sup.instances.values()
+            await self.online(first)
+            pid = first.status()["tpm_pid"]
+            await wait_for(lambda: second.stats["starts"] >= 3, 20, "Steve's third start")
+            await self.online(first, second)
+            self.assertEqual((second.stats["crashes"], second.stats["kicks"]), (1, 1))
+            self.assertEqual(first.stats, {"starts": 1, "planned_restarts": 0, "crashes": 0, "kicks": 0})
+            self.assertEqual(first.status()["tpm_pid"], pid)                                   # never restarted
+            self.assertEqual(first.failures, 0)
+        self.assertEqual(len(support.runs(self.home)), 1)
+
+    async def test_a_command_names_an_account_or_means_all_of_them(self):
+        paths = self.configure()
+        support.add_account(paths, "Steve", "try:Steve; in:Steve; echo")
+        async with RunningSupervisor(paths) as running:
+            first, second = running.sup.instances.values()
+            await self.online(first, second)
+            await self.ask(paths, "pause", account="steve")
+            await wait_for(lambda: second.state == sup_mod.PAUSED, 10, "Steve paused")
+            self.assertEqual(first.state, sup_mod.ONLINE)
+            await self.ask(paths, "pause", seconds=600)                                        # nobody named: everybody
+            await wait_for(lambda: first.state == sup_mod.PAUSED, 10, "Notch paused")
+            await self.ask(paths, "resume")
+            await self.online(first, second)
+            self.assertEqual((first.stats["starts"], second.stats["starts"]), (2, 2))
+            await self.ask(paths, "restart", account="Notch")                                  # by Minecraft name
+            await wait_for(lambda: first.stats["starts"] == 3, 10, "the restart")
+            await self.online(first, second)
+            self.assertEqual(second.stats["starts"], 2)
+            # typing needs to know into whose console
+            with self.assertRaises(control.ControlError) as raised:
+                await self.ask(paths, "send", text="/stats")
+            self.assertIn("--account", str(raised.exception))
+            self.assertIn("Notch, Steve", str(raised.exception))
+            await self.ask(paths, "send", text="/stats", account="Steve")
+            await wait_for(lambda: any("got: /stats" in line for line in second.recent_lines()), 5, "the echo")
+            self.assertFalse(any("/stats" in line for line in first.recent_lines()))
+            with self.assertRaises(control.ControlError) as raised:
+                await self.ask(paths, "restart", account="Herobrine")
+            self.assertIn("there is no account 'Herobrine'", str(raised.exception))
+            # the console of one account
+            def attach(account):
+                sock, reader, hello = control.open_attach(paths) if account is None else self.attach(paths, account)
+                sock.close()
+                return hello
+            with self.assertRaises(control.ControlError):
+                await asyncio.get_running_loop().run_in_executor(None, attach, None)
+
+    @staticmethod
+    def attach(paths, account):
+        sock = control.connect(paths)
+        control.send_line(sock, {"cmd": "attach", "account": account})
+        reader = control.LineReader(sock)
+        return sock, reader, reader.read()
+
+    async def test_the_console_of_one_account(self):
+        paths = self.configure()
+        support.add_account(paths, "Steve", "try:Steve; in:Steve; echo")
+        async with RunningSupervisor(paths) as running:
+            first, second = running.sup.instances.values()
+            await self.online(first, second)
+
+            def talk():
+                sock, reader, hello = self.attach(paths, "steve")
+                try:
+                    control.send_line(sock, {"i": "hello there"})
+                    seen = []
+                    for _ in range(200):
+                        item = reader.read()
+                        if item is None:
+                            break
+                        seen.append(str(item.get("o", "")))
+                        if "got: hello there" in seen[-1]:
+                            break
+                    return hello, seen
+                finally:
+                    sock.close()
+
+            hello, seen = await asyncio.get_running_loop().run_in_executor(None, talk)
+            self.assertEqual((hello["ok"], hello["account"], hello["state"]), (True, "Steve", "online"))
+            self.assertTrue(any("Steve logged in!" in line for line in seen))
+            self.assertFalse(any("Notch" in line for line in seen))
+            self.assertTrue(any("got: hello there" in line for line in seen))
+            await wait_for(lambda: not second._clients, 5, "the console to be let go")
+
+    async def test_accounts_are_added_and_removed_while_the_others_keep_running(self):
+        paths = self.configure()
+        async with RunningSupervisor(paths) as running:
+            sup = running.sup
+            first = sup.primary
+            await self.online(first)
+            with self.assertRaises(sup_mod.Refused):
+                sup.add_account("not a name!")
+            with self.assertRaises(sup_mod.Refused) as raised:
+                sup.add_account("notch")                                                       # he is there already
+            self.assertIn("already set up", str(raised.exception))
+            second = sup.add_account("Steve", like=first)
+            support.write_scenario(second.paths.home, "try:Steve; in:Steve; chat")
+            self.assertEqual(list(sup.instances), ["main", "steve"])
+            self.assertEqual(tpmconfig.read(second.paths.tpm_config)["webhook"], self.discord.url)
+            await self.online(first, second)
+            self.assertEqual(second.logged_in, ["Steve"])
+            early = sup.add_account("Alex")                                                    # shown in the order of the next start
+            support.write_scenario(early.paths.home, "try:Alex; in:Alex; chat")
+            self.assertEqual(list(sup.instances), ["main", "alex", "steve"])
+            await self.online(early)
+
+            pid, folder = second.status()["tpm_pid"], second.paths.home
+            await sup.remove_account(second)
+            self.assertEqual(list(sup.instances), ["main", "alex"])
+            self.assertFalse(alive(pid))
+            self.assertFalse(folder.exists())
+            self.assertEqual(second.state, sup_mod.STOPPED)
+            with self.assertRaises(sup_mod.Refused):
+                await sup.remove_account(second)                                               # gone is gone
+            self.assertEqual((first.state, first.stats["starts"]), (sup_mod.ONLINE, 1))        # nobody else noticed
+            self.assertEqual((early.state, early.stats["starts"]), (sup_mod.ONLINE, 1))
+
+            # the first account can go as well; the next one is then the one meant by default
+            main_pid = first.status()["tpm_pid"]
+            await sup.remove_account(first)
+            self.assertEqual(list(sup.instances), ["alex"])
+            self.assertFalse(alive(main_pid))
+            self.assertFalse(paths.tpm_config.exists())
+            self.assertTrue(paths.settings.exists())
+            self.assertIs(sup.primary, early)
+            self.assertEqual(sup.status()["logged_in"], ["Alex"])
+            # and with the last one gone the bot folder is ready to be set up again
+            await sup.remove_account(early)
+            self.assertEqual(list(sup.instances), ["main"])
+            await wait_for(lambda: sup.primary.state == sup_mod.HALTED, 10, "the empty first account")
+            self.assertIn("No Minecraft account is configured yet", sup.primary.halted_reason)
+            self.assertFalse((self.home / "accounts").exists())
+
+    async def test_a_second_account_needs_a_first(self):
+        support.write_scenario(self.home, "try:Notch; in:Notch; chat")
+        paths = configure(self.home, igns=[])
+        async with RunningSupervisor(paths) as running:
+            await wait_for(lambda: running.sup.primary.state == sup_mod.HALTED, 10, "nothing to run")
+            with self.assertRaises(sup_mod.Refused) as raised:
+                running.sup.add_account("Steve")
+            self.assertIn("first account", str(raised.exception))
+        self.assertFalse((self.home / "accounts").exists())
 
 
 if __name__ == "__main__":
