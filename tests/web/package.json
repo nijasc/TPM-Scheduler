@@ -1,0 +1,11 @@
+{
+    "name": "nijasc-tpm-dashboard-checks",
+    "private": true,
+    "description": "Runs the dashboard's script in a stand-in for a browser. Used by CI only; nijasc-tpm itself needs no Node.",
+    "scripts": {
+        "test": "node --test dashboard.test.js"
+    },
+    "devDependencies": {
+        "jsdom": "^26.0.0"
+    }
+}

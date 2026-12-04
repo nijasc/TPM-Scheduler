@@ -14,3 +14,8 @@ __pycache__/
 # TPM's dependencies (tpm/) and builds
 node_modules/
 /TPM-rewrite-linux
+
+# The dashboard's script is run by Node in CI (tests/web)
+tests/web/node_modules/
+tests/web/package-lock.json
+tests/web/test.log

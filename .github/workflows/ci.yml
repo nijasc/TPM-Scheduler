@@ -61,6 +61,31 @@ jobs:
           path: TPM-rewrite-linux
           retention-days: 14
 
+  dashboard:
+    name: Dashboard (its script, run)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      # nijasc-tpm itself has no JavaScript runtime, so this is the one place the page's
+      # script is ever executed before a release: in jsdom, against answers recorded from
+      # the real API (tests/web/fixtures.json, kept honest by tests/test_dashboard_fixtures.py).
+      - name: Open every page of the dashboard in a stand-in for a browser
+        working-directory: tests/web
+        run: |
+          set -uo pipefail
+          npm install --no-audit --no-fund
+          if ! node --test dashboard.test.js > test.log 2>&1; then
+            cat test.log
+            # Also as an annotation: all that can be read of a run without signing in to GitHub.
+            summary="$(grep -A40 -E "^[[:space:]]*(not ok|✖)" test.log | grep -v -E "^[[:space:]]*(---|\.\.\.|duration_ms:|type:)" | head -120 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            echo "::error title=Dashboard tests failed::${summary}"
+            exit 1
+          fi
+          tail -20 test.log
+
   commits:
     name: Commit messages
     runs-on: ubuntu-24.04
