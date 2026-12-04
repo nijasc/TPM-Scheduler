@@ -1,5 +1,22 @@
 # Changelog
 
+## [2.4.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.3.1...v2.4.0) (2026-12-04)
+
+
+### Features
+
+* **dashboard:** Items tab with the inventory, the auctions and buttons to sell and relist ([2d62faf](https://github.com/nijasc/TPM-Scheduler/commit/2d62faffeea5017c6dba545926209b9a14e660f8))
+* **dashboard:** purse, auctions, inventory and total worth on the Overview ([2d62faf](https://github.com/nijasc/TPM-Scheduler/commit/2d62faffeea5017c6dba545926209b9a14e660f8))
+* **dashboard:** recent flips show the item's picture, target price and profit, and link to Coflnet ([2d62faf](https://github.com/nijasc/TPM-Scheduler/commit/2d62faffeea5017c6dba545926209b9a14e660f8))
+* **dashboard:** the flip settings Coflnet uses ([2d62faf](https://github.com/nijasc/TPM-Scheduler/commit/2d62faffeea5017c6dba545926209b9a14e660f8))
+* **dashboard:** the version in the header ([2d62faf](https://github.com/nijasc/TPM-Scheduler/commit/2d62faffeea5017c6dba545926209b9a14e660f8))
+* **tpm:** pets get their own picture on the dashboard ([2d62faf](https://github.com/nijasc/TPM-Scheduler/commit/2d62faffeea5017c6dba545926209b9a14e660f8))
+
+
+### Bug Fixes
+
+* a release without the TPM program is skipped instead of falling back to the original TPM ([2d62faf](https://github.com/nijasc/TPM-Scheduler/commit/2d62faffeea5017c6dba545926209b9a14e660f8))
+
 ## [2.3.1](https://github.com/nijasc/TPM-Scheduler/compare/v2.3.0...v2.3.1) (2026-12-04)
 
 
