@@ -708,6 +708,14 @@ class WebApp:
                 self.sup.start_self_update()
             except Refused as exc:
                 raise BadRequest(409, str(exc)) from None
+        elif action == "everything":
+            try:
+                result = await self.sup.update_everything()
+            except Refused as exc:
+                raise BadRequest(409, str(exc)) from None
+            view = self.sup.update_details()
+            view.update(ok=True, result=result)
+            return view
         else:
             raise BadRequest(400, "Unknown action.")
         view = self.sup.update_details()

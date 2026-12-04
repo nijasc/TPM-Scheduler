@@ -562,6 +562,8 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
 }
 
 .stat-value.compact { font-size: 22px; }
+.command { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.command code { flex: 1; min-width: 0; overflow-x: auto; white-space: nowrap; padding: 7px 10px; border-radius: 6px; background: hsl(var(--muted)); font-size: 12px; }
 .brand-version { font-size: 12px; font-weight: 500; letter-spacing: 0; color: hsl(var(--muted-foreground)); font-variant-numeric: tabular-nums; }
 
 /* ---------------------------------------------------------------- items */

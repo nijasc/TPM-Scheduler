@@ -168,10 +168,18 @@ class Supervisor:
         self._tunnel_setup: Optional[DomainSetup] = None
         self._tunnel_setup_task: Optional["asyncio.Task[None]"] = None
         self._force_update = False
+        with contextlib.suppress(OSError):
+            # Left by "update everything" before nijasc-tpm replaced itself: look for a
+            # newer TPM on this first start instead of trusting what was known before.
+            if paths.tpm_update_wanted.exists():
+                paths.tpm_update_wanted.unlink()
+                self._force_update = True
         # nijasc-tpm's own updates (see selfupdate.py). state: idle, running, restarting, failed.
         self.update: Dict[str, Any] = {
             "current": __version__, "latest": "", "available": False, "mode": "", "state": "idle",
-            "error": "", "checked_at": None, "check_error": "", "updated": None}
+            "error": "", "checked_at": None, "check_error": "", "updated": None,
+            # what to run on the server when the dashboard may not install a version itself
+            "command": selfupdate.UPDATE_COMMAND}
         self._update_info: Optional[selfupdate.Info] = None
         self._update_tasks: Set["asyncio.Task[None]"] = set()
         self.download_percent: Optional[int] = None
@@ -449,6 +457,35 @@ class Supervisor:
         log.info("updating %s to %s", APP_NAME, self.update["latest"])
         self.update.update(state="running", error="")
         self._keep(self._watch_self_update(started, mode))
+
+    async def update_everything(self) -> Dict[str, Any]:
+        """What update.sh does, asked for from the dashboard: install the newest
+        nijasc-tpm if there is one, and the newest TPM.
+
+        Returns what was started: {"scheduler": "updating" | "current" | "manual",
+        "tpm": "after the restart" | "restarting" | "custom", "latest": version}.
+        """
+        if self.update["state"] in ("running", "restarting"):
+            raise Refused("An update is already running.")
+        await self.check_self_update(force=True)
+        result = {"scheduler": "current", "tpm": "restarting", "latest": self.update["latest"],
+                  "check_error": self.update["check_error"]}
+        custom = bool(str(self.settings["command"]).strip())
+        if self.update["available"]:
+            if selfupdate.mode() in (selfupdate.HELPER, selfupdate.DIRECT):
+                # The new version restarts the scheduler; this note makes it fetch the
+                # newest TPM when it comes up, instead of at its next regular look.
+                with contextlib.suppress(OSError):
+                    self.paths.tpm_update_wanted.write_text("1\n", encoding="utf-8")
+                self.start_self_update()
+                result.update(scheduler="updating", tpm="custom" if custom else "after the restart")
+                return result
+            result["scheduler"] = "manual"      # no permission: the dashboard shows the command instead
+        if custom:
+            result["tpm"] = "custom"            # TPM is started by the user's own command
+        else:
+            self.request_update()
+        return result
 
     async def _watch_self_update(self, started: float, mode: str) -> None:
         """Follow an update through the result file the updater leaves behind."""

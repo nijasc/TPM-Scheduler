@@ -72,6 +72,7 @@
     chevron: [['path', { d: 'm6 9 6 6 6-6' }]],
     box: [['path', { d: 'M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z' }], ['path', { d: 'm3.3 7 8.7 5 8.7-5M12 22V12' }]],
     wallet: [['path', { d: 'M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1' }], ['path', { d: 'M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4' }]],
+    chart: [['path', { d: 'M3 3v18h18M18 17V9M13 17V5M8 17v-3' }]],
     tag: [['path', { d: 'M12.59 2.59A2 2 0 0 0 11.17 2H4a2 2 0 0 0-2 2v7.17a2 2 0 0 0 .59 1.42l8.7 8.7a2.43 2.43 0 0 0 3.42 0l6.58-6.58a2.43 2.43 0 0 0 0-3.42z' }], ['circle', { cx: 7.5, cy: 7.5, r: 0.5 }]],
   };
 
@@ -353,7 +354,7 @@
   // -------------------------------------------------------------------- shell
 
   const TABS = [
-    ['overview', 'Overview', 'grid'], ['items', 'Items', 'box'], ['network', 'Network', 'activity'], ['console', 'Console', 'terminal'],
+    ['overview', 'Overview', 'grid'], ['items', 'Items', 'box'], ['stats', 'Statistics', 'chart'], ['network', 'Network', 'activity'], ['console', 'Console', 'terminal'],
     ['accounts', 'Accounts', 'user'], ['config', 'TPM config', 'file'], ['settings', 'Settings', 'sliders'],
   ];
 
@@ -381,7 +382,7 @@
     main.append(h('div', { class: 'stack' }, banner, tabs, view));
     renderUpdateBanner(banner);
     S.forms = {};
-    ({ overview: mountOverview, items: mountItems, network: mountNetwork, console: mountConsole, accounts: mountAccounts, config: mountConfig, settings: mountSettings })[S.tab](view);
+    ({ overview: mountOverview, items: mountItems, stats: mountStats, network: mountNetwork, console: mountConsole, accounts: mountAccounts, config: mountConfig, settings: mountSettings })[S.tab](view);
   }
 
   function openTab(id) {
@@ -394,6 +395,7 @@
   function updateView() {
     const view = document.getElementById('view');
     if (view && S.tab === 'overview') mountOverview(view);
+    if (view && S.tab === 'stats') mountStats(view);
     if (view && S.tab === 'network' && Date.now() - S.net.at > 15000) loadNetwork();
     if (view && S.tab === 'items' && Date.now() - S.items.at > 10000) loadItems();
     const banner = document.getElementById('update-banner');
@@ -502,9 +504,7 @@
         button('Restart', { variant: 'outline', icon: 'refresh', onclick: async () => {
           if (await confirmDialog({ title: 'Restart TPM now?', text: 'The bot logs off and back on. This takes a few seconds.', confirm: 'Restart' })) act('restart', null, 'Restarting TPM');
         } }),
-        button('Update', { variant: 'ghost', icon: 'download', title: 'Look for a new TPM version and restart into it', onclick: async () => {
-          if (await confirmDialog({ title: 'Check for a TPM update?', text: 'TPM restarts so a newer version can be installed if there is one.', confirm: 'Check and restart' })) act('update', null, 'Checking for updates');
-        } }));
+        button('Update', { variant: 'ghost', icon: 'download', title: 'Install the newest nijasc-tpm and the newest TPM', onclick: updateEverything }));
       return h('section', { class: 'card' }, h('div', { class: 'card-content' }, h('div', { class: 'hero' },
         h('div', { class: 'avatar' }, head),
         h('div', { class: 'hero-text' }, h('div', { class: 'hero-name' }, names.length ? names.join(', ') : 'TPM', badge(label, kind, dot)), metaLine),
@@ -516,6 +516,49 @@
     keyed(view, 'money', st.money ? [st.money.purse, st.money.listed, st.money.listed_count, st.money.sold, st.money.expired, st.money.inventory, st.money.unpriced, st.money.total, st.money.per_account] : null,
       () => (st.money ? moneyTiles(st.money, true) : h('div', { hidden: true })));
 
+    // the inventory, the latest flips, and today in a few lines; everything else is on the Statistics tab
+    if (Date.now() - S.items.at > 10000) loadItems();
+    const columns = keyed(view, 'columns', 0, () => h('div', { class: 'grid main-side' }, h('div', { class: 'stack', dataset: { key: 'left' } }), h('div', { class: 'stack', dataset: { key: 'right' } })));
+    const [left, right] = columns.children;
+    const accounts = S.items.data ? S.items.data.accounts : [];
+    const running = Boolean(S.items.data && S.items.data.running);
+    keyed(left, 'inventory', [accounts.map((account) => [account.name, account.live, account.inventory && account.inventory.items]), running, Boolean(S.items.data)],
+      () => overviewInventory(accounts, running));
+    keyed(left, 'recent', stats.recent, () => recentCard(stats.recent));
+    keyed(right, 'today', [stats.today, stats.buy_speed, stats.profit && stats.profit.today, stats.cofl.connected, stats.cofl.tier], () => todayCard(stats));
+  }
+
+  /* The inventory of every account, right on the first page. */
+  function overviewInventory(accounts, running) {
+    if (!accounts.length) {
+      return card('Inventory', null, h('div', { class: 'empty', text: S.items.data
+        ? 'Shown once an account has joined SkyBlock, about a minute after it logged in. It needs a TPM newer than 2.3.0.'
+        : 'Loading\u2026' }));
+    }
+    return h('div', { class: 'stack' }, accounts.map((account) => inventoryCard(account, Boolean(account.live && running), accounts.length > 1)));
+  }
+
+  /* Today in a few lines. */
+  function todayCard(stats) {
+    const profit = stats.profit ? stats.profit.today : null;
+    const cofl = stats.cofl;
+    return card('Today', null, h('dl', { class: 'kv' },
+      h('dt', { text: 'Bought' }), h('dd', { text: fmt.int(stats.today.bought) + ' for ' + fmt.coins(stats.today.spent) }),
+      h('dt', { text: 'Sold' }), h('dd', { text: fmt.int(stats.today.sold) + ' for ' + fmt.coins(stats.today.earned) }),
+      h('dt', { text: 'Profit' }), h('dd', { text: profit && profit.sold ? signedCoins(profit.profit) + ' from ' + fmt.plural(profit.sold, 'sale') : '\u2013',
+        title: 'What today\'s sales earned after fees and cost' }),
+      h('dt', { text: 'Buy speed' }), h('dd', { text: stats.buy_speed === null ? '\u2013' : stats.buy_speed + ' ms' }),
+      h('dt', { text: 'Coflnet' }), h('dd', null, badge(cofl.connected ? (cofl.tier || 'Connected') : 'Not connected', cofl.connected ? 'ok' : 'warn', true))),
+      { footer: [button('Statistics', { variant: 'outline sm', icon: 'chart', onclick: () => openTab('stats') }),
+        button('Auctions', { variant: 'ghost sm', icon: 'tag', onclick: () => openTab('items') })] });
+  }
+
+  // --------------------------------------------------------------- statistics
+
+  /* Everything that is a number over time: counts, worth, profit, and what the bot is connected to. */
+  function mountStats(view) {
+    const d = S.data, st = d.status, stats = d.stats;
+    if (view.dataset.kind !== 'stats') { fill(view); view.dataset.kind = 'stats'; }
     keyed(view, 'tiles', [stats.today, stats.total, stats.buy_speed, st.stats, st.started_at], () => {
       const tile = statTile;
       return h('div', { class: 'grid cols-4' },
@@ -527,17 +570,12 @@
             h('span', { dataset: { since: st.started_at }, text: fmt.dur(now() - st.started_at) }))));
     });
 
-    // chart + side column
     const columns = keyed(view, 'columns', 0, () => h('div', { class: 'grid main-side' }, h('div', { class: 'stack', dataset: { key: 'left' } }), h('div', { class: 'stack', dataset: { key: 'right' } })));
     const [left, right] = columns.children;
     if (st.money && Date.now() - S.worth.at > 300000) loadWorth();
     keyed(left, 'worth', st.money ? [S.worth.at, S.worth.span] : null, () => (st.money ? worthCard() : h('div', { hidden: true })));
     keyed(left, 'profit', stats.profit, () => (stats.profit && (stats.profit.month.sold || st.money) ? profitCard(stats.profit) : h('div', { hidden: true })));
     keyed(left, 'chart', [stats.days, S.chartAsTable], () => chartCard(stats.days));
-    keyed(left, 'recent', stats.recent, () => recentCard(stats.recent));
-    keyed(left, 'peek', 0, () => card('Latest output', 'The last lines TPM printed.', h('div', { class: 'console mini', id: 'peek' }), {
-      action: button('Open console', { variant: 'outline sm', icon: 'terminal', onclick: () => { S.tab = 'console'; history.replaceState(null, '', '#console'); renderShell(); } }) }));
-    peekRender();
     keyed(right, 'cofl', [stats.cofl, st.state], () => coflCard(stats.cofl));
     keyed(right, 'flipsettings', st.cofl_settings ? [st.cofl_settings.main, st.cofl_settings.whitelist, st.cofl_settings.blacklist, st.cofl_settings.account] : null,
       () => (st.cofl_settings ? coflSettingsCard(st.cofl_settings) : h('div', { hidden: true })));
@@ -732,6 +770,7 @@
     S.items.loading = false;
     const view = document.getElementById('view');
     if (view && S.tab === 'items') renderItems(view);
+    if (view && S.tab === 'overview') mountOverview(view);
   }
 
   function mountItems(view) {
@@ -781,9 +820,12 @@
   /* Draw one account again although its data did not change (what is chosen did). */
   function redrawAccount(name) {
     const view = document.getElementById('view');
-    if (!view || S.tab !== 'items') return;
-    for (const child of view.children) if (child.dataset.key === 'account-' + name) child.dataset.sig = '';
-    renderItems(view);
+    if (!view) return;
+    for (const node of view.querySelectorAll('[data-key]')) {
+      if (node.dataset.key === 'account-' + name || node.dataset.key === 'inventory') node.dataset.sig = '';
+    }
+    if (S.tab === 'items') renderItems(view);
+    else if (S.tab === 'overview') mountOverview(view);
   }
 
   function accountSection(account, running) {
@@ -810,9 +852,10 @@
 
   /* The inventory the way the game lays it out: three rows, then the hotbar. Items that can
      be sold are buttons; pressing one chooses it. */
-  function inventoryCard(account, can) {
+  function inventoryCard(account, can, named) {
     const inventory = account.inventory;
-    if (!inventory) return card('Inventory', null, h('div', { class: 'empty', text: 'Not seen yet.' }));
+    const heading = named ? 'Inventory of ' + account.name : 'Inventory';
+    if (!inventory) return card(heading, null, h('div', { class: 'empty', text: 'Not seen yet.' }));
     const bySlot = {};
     for (const item of inventory.items) bySlot[item.slot] = item;
     const sellable = inventory.items.filter((item) => !item.keep && item.key);
@@ -858,7 +901,8 @@
       : (inventory.items.length ? 'Nothing in here can be sold from the dashboard.' : 'The inventory is empty.');
     const footer = [sellChosen,
       button('Sell everything (' + sellable.length + ')', { variant: 'outline sm', disabled: !can || !sellable.length, onclick: () => sellItems(account, sellable) })];
-    return card('Inventory', description, h('div', { class: 'stack' }, h('div', { class: 'inv', role: 'group', 'aria-label': 'Inventory of ' + account.name }, cells), detail), { footer });
+    return card(heading, description + (account.live ? '' : ' The account is not online: this is what it had when it was last seen.'),
+      h('div', { class: 'stack' }, h('div', { class: 'inv', role: 'group', 'aria-label': 'Inventory of ' + account.name }, cells), detail), { footer });
   }
 
   async function sellItems(account, items) {
@@ -1104,7 +1148,40 @@
 
   function updateHowTo(up) {
     if (up.mode === 'checkout') return 'This copy runs from a source folder. Update it there, for example with git pull.';
-    return h('span', null, 'Install it on the server with ', h('code', { text: 'sudo nijasc-tpm self-update' }), '.');
+    return h('div', { class: 'stack' }, 'This dashboard may not replace the program on this machine. Run this on the server; it updates nijasc-tpm and TPM and keeps your settings:',
+      commandBox(up.command || 'sudo nijasc-tpm self-update'));
+  }
+
+  /* A command for the server, with a button that copies it. */
+  function commandBox(command) {
+    const copy = button('Copy', { variant: 'outline sm', onclick: async () => {
+      try { await navigator.clipboard.writeText(command); toast('Copied.'); } catch (_) { toast('Could not copy. Select the command and copy it by hand.', 'bad'); }
+    } });
+    return h('div', { class: 'command' }, h('code', { class: 'mono', text: command }), copy);
+  }
+
+  /* What update.sh does, from here: the newest nijasc-tpm if there is one, and the newest TPM. */
+  async function updateEverything() {
+    const sure = await confirmDialog({ title: 'Update everything?', confirm: 'Update',
+      text: 'Looks for a newer nijasc-tpm and a newer TPM and installs what it finds. The bot is offline for about a minute. Settings, accounts, the login and statistics stay as they are.' });
+    if (!sure) return;
+    const data = await run(api('/api/update', { action: 'everything' }));
+    if (!data) return;
+    const result = data.result || {};
+    const status = data.status || {};
+    if (result.scheduler === 'updating') {
+      toast('Updating nijasc-tpm to ' + result.latest + '. The newest TPM follows when it restarts. This page reconnects by itself.');
+      return;
+    }
+    const tpm = result.tpm === 'custom' ? 'TPM is started by your own command and was left alone.' : 'Looking for a newer TPM and restarting it.';
+    if (result.scheduler === 'manual') {
+      await confirmDialog({ title: 'nijasc-tpm ' + result.latest + ' has to be installed on the server', confirm: 'Close', single: true,
+        body: h('div', { class: 'stack' },
+          h('p', { text: 'This dashboard may not replace the program on this machine. Run this on the server; it updates nijasc-tpm and TPM and keeps your settings:' }),
+          commandBox(status.command || 'sudo nijasc-tpm self-update'), h('p', { class: 'small', text: tpm })) });
+      return;
+    }
+    toast((result.check_error ? 'Could not look for a new nijasc-tpm (' + result.check_error + '). ' : 'nijasc-tpm ' + status.current + ' is the newest version. ') + tpm);
   }
 
   function renderUpdateBanner(box) {
@@ -1383,7 +1460,7 @@
     S.worth.at = Date.now();
     S.worth.loading = false;
     const view = document.getElementById('view');
-    if (view && S.tab === 'overview') mountOverview(view);
+    if (view && S.tab === 'stats') mountStats(view);
   }
 
   /* Total worth as a line. The axis does not start at zero: what matters is whether the
@@ -1921,7 +1998,8 @@
         } })),
       tunnelCard(tunnelInfo, view),
       card('About nijasc-tpm', 'This program. New versions are offered at the top of the page.', about, {
-        footer: [button('Look for updates now', { variant: 'outline sm', icon: 'refresh', onclick: async () => {
+        footer: [button('Update everything', { variant: 'sm', icon: 'download', onclick: updateEverything }),
+          button('Look for updates now', { variant: 'outline sm', icon: 'refresh', onclick: async () => {
           const result = await run(api('/api/update', { action: 'check' }));
           if (result) toast(result.status.available ? 'nijasc-tpm ' + result.status.latest + ' is available.' : 'You have the newest version.');
         } }), button('Release notes', { variant: 'ghost sm', onclick: () => showChangelog((S.data.status.update || {}).available ? 'pending' : 'recent') })] }),

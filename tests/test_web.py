@@ -607,7 +607,7 @@ class StaticFileTests(unittest.TestCase):
 
         text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
         tabs = re.findall(r"\['(\w+)', '[^']+', '\w+'\]", text[text.index("const TABS = ["):text.index("function renderShell")])
-        self.assertEqual(tabs, ["overview", "items", "network", "console", "accounts", "config", "settings"])
+        self.assertEqual(tabs, ["overview", "items", "stats", "network", "console", "accounts", "config", "settings"])
         for tab in tabs:
             self.assertRegex(text, r"\b%s: mount\w+" % tab)                    # opening it calls something
         for function in re.findall(r": (mount\w+)", text):
@@ -644,6 +644,33 @@ class StaticFileTests(unittest.TestCase):
         styles = (webapp.WEB_ROOT / "app.css").read_text(encoding="utf-8")
         for name in (".inv-cell", ".item-icon", ".inv-gap", ".item-line", ".section-title"):
             self.assertIn(name + " ", styles, name)
+
+    def test_overview_shows_what_matters_and_always_the_inventory(self):
+        text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
+        overview = text[text.index("function mountOverview(view)"):text.index("function overviewInventory(")]
+        for needed in ["keyed(view, 'alerts',", "keyed(view, 'hero',", "keyed(view, 'money',", "keyed(left, 'inventory',",
+                       "keyed(left, 'recent',", "keyed(right, 'today',", "if (Date.now() - S.items.at > 10000) loadItems();"]:
+            self.assertIn(needed, overview, needed)
+        moved = ["chartCard(", "worthCard(", "profitCard(", "accessCard(", "linksCard(", "coflSettingsCard(", "coflCard("]
+        for elsewhere in moved + ["'peek'", "keyed(view, 'tiles',"]:
+            self.assertNotIn(elsewhere, overview, elsewhere)
+        statistics = text[text.index("function mountStats(view)"):text.index("function chartCard(days)")]
+        for here in moved + ["keyed(view, 'tiles',"]:
+            self.assertIn(here, statistics, here)
+        # the inventory is drawn for every account, and loading the items redraws the page it is on
+        self.assertIn("accounts.map((account) => inventoryCard(account, Boolean(account.live && running), accounts.length > 1))", text)
+        self.assertIn("if (view && S.tab === 'overview') mountOverview(view);\n  }\n\n  function mountItems(view) {", text)
+
+    def test_update_everything_is_one_button(self):
+        text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
+        self.assertIn("const data = await run(api('/api/update', { action: 'everything' }));", text)
+        self.assertEqual(text.count("onclick: updateEverything"), 2)             # next to the account, and under Settings
+        # where the dashboard may not install a version, it hands out the command instead of a dead end
+        self.assertEqual(text.count("commandBox(up.command || 'sudo nijasc-tpm self-update')"), 1)
+        self.assertEqual(text.count("commandBox(status.command || 'sudo nijasc-tpm self-update')"), 1)
+        self.assertEqual(selfupdate.UPDATE_COMMAND, "curl -fsSL https://raw.githubusercontent.com/nijasc/TPM-Scheduler/main/update.sh | sudo bash")
+        self.assertIn(selfupdate.UPDATE_COMMAND, (support.REPO / "README.md").read_text())
+        self.assertTrue((support.REPO / "update.sh").exists())
 
     def test_version_is_shown_in_the_header(self):
         text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
@@ -1078,6 +1105,41 @@ class UpdateApiTests(WebBase):
         self.assertFalse(self.paths.update_request.exists())
         for bad in [{"action": "downgrade"}, {}, {"action": "install", "version": "1.0.0"}]:
             self.assertIn((await self.call("POST", "/api/update", bad))[0], (400, 409), bad)
+
+    async def test_everything_at_once(self):
+        await self.running.state(sup_mod.ONLINE)
+        # nothing newer of nijasc-tpm: TPM is looked for and restarted
+        starts = self.sup.stats["starts"]
+        status, data, _ = await self.call("POST", "/api/update", {"action": "everything"})
+        self.assertEqual(status, 200, data)
+        self.assertEqual((data["result"]["scheduler"], data["result"]["tpm"], data["status"]["state"]), ("current", "restarting", "idle"))
+        await wait_for(lambda: self.sup.stats["starts"] > starts, 10, "TPM to be started again")
+        self.assertFalse(self.paths.tpm_update_wanted.exists())
+        self.assertEqual(data["status"]["command"], selfupdate.UPDATE_COMMAND)
+
+        # a newer nijasc-tpm: installed where the dashboard may do that, otherwise the command is handed out
+        self.releases.add("99.1.0", support.NOTES, archive=b"\x1f\x8b not really an archive")
+        started = []
+        original, selfupdate.spawn = selfupdate.spawn, started.append
+        try:
+            status, data, _ = await self.call("POST", "/api/update", {"action": "everything"})
+            self.assertEqual(status, 200, data)
+            if self.mode == selfupdate.MANUAL:
+                self.assertEqual((data["result"]["scheduler"], data["result"]["tpm"], data["result"]["latest"]),
+                                 ("manual", "restarting", "99.1.0"))
+                self.assertEqual(data["status"]["state"], "idle")
+                self.assertFalse(self.paths.tpm_update_wanted.exists())
+                self.assertFalse(self.paths.update_request.exists())
+            else:
+                self.assertEqual((data["result"]["scheduler"], data["result"]["tpm"], data["result"]["latest"]),
+                                 ("updating", "after the restart", "99.1.0"))
+                self.assertEqual(data["status"]["state"], "running")
+                self.assertTrue(self.paths.tpm_update_wanted.exists())   # the new version fetches TPM when it starts
+                self.assertEqual(bool(started), self.mode == selfupdate.DIRECT)
+                self.assertEqual(self.paths.update_request.exists(), self.mode == selfupdate.HELPER)
+                self.assertEqual((await self.call("POST", "/api/update", {"action": "everything"}))[0], 409)   # one at a time
+        finally:
+            selfupdate.spawn = original
 
     async def test_new_version_is_offered_with_its_changes(self):
         self.releases.add("99.0.0", "### Bug Fixes\n\n* an older fix", archive=b"\x1f\x8b")

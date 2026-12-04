@@ -145,15 +145,18 @@ On a system-wide install, run them with `sudo`.
 
 Turn it on during setup or later with `nijasc-tpm web enable`.
 
-- **Overview**: state, account, uptime, time to the next planned restart; the purse, what is on
-  the auction house, what the inventory is worth and the sum of the three, also as a line over
-  the last 2, 30 or 90 days; what sales really earned today, in the last 7 and 30 days and per
-  finder (see [how profit is counted](#how-profit-is-counted)); bought/sold today, buy speed,
-  crashes and kicks; a 14-day chart; recent flips with the item's picture, target price, profit
-  and a link to the auction on Coflnet; Coflnet plan, connection and the flip settings it uses.
-- **Items**: per account, the inventory laid out as in the game and the account's own auctions
-  (running, sold, expired), with buttons to sell items and to list expired auctions again. See
+- **Overview**: only what you look at every time. State, account and uptime with the buttons
+  for restart, pause and **Update**; the purse, what is on the auction house, what the inventory
+  is worth and the sum; the **inventory** itself, laid out as in the game, with the buttons to
+  sell from it; the latest flips with picture, target price, profit and a link to the auction on
+  Coflnet; and today in five lines (bought, sold, profit, buy speed, Coflnet).
+- **Items**: per account, the inventory and the account's own auctions (running, sold, expired),
+  with buttons to sell items and to list expired auctions again. See
   [the Items tab](#the-items-tab).
+- **Statistics**: bought and sold today, buy speed, crashes and kicks; worth over the last 2, 30
+  or 90 days; what sales really earned today, in the last 7 and 30 days and per finder (see
+  [how profit is counted](#how-profit-is-counted)); a 14-day chart; Coflnet plan, connection
+  and the flip settings it uses; how the dashboard is reached, and links.
 - **Network**: how fast everything between a flip and a purchase is, and which part holds the
   bot back. Four tiles (connection to Hypixel, Hypixel's server, this machine, Coflnet), each
   rated good, fair or slow with the bottleneck marked, and a chart per measure for the last two
@@ -165,8 +168,11 @@ Turn it on during setup or later with `nijasc-tpm web enable`.
 - **TPM config**: every TPM setting as a form, or the whole file as text.
 - **Settings**: restart schedule, alerts, the watchdog timings, the tunnel, and the installed
   version of nijasc-tpm.
-- Buttons for **restart**, **pause**, **resume** and **update**, and the Microsoft sign-in code
-  when one is needed.
+- Buttons for **restart**, **pause** and **resume**, and the Microsoft sign-in code when one is
+  needed. **Update** does what `update.sh` does: it installs the newest nijasc-tpm if there is
+  one and the newest TPM, and keeps every setting. Where the dashboard is not allowed to replace
+  the program (a system-wide install without the update helper), it shows the command to run on
+  the server instead, with a button that copies it.
 - **Coflnet link**: when the bot is not linked to your Coflnet account, the Overview and the
   Accounts tab show a **Sign in to Coflnet** button. It opens Coflnet's own page with the link
   Coflnet handed to TPM; nothing is typed into the dashboard. *Get a sign-in link* asks Coflnet

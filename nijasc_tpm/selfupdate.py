@@ -317,6 +317,11 @@ def mode() -> str:
     return HELPER if service.update_helper_installed() else MANUAL
 
 
+# One command that brings everything up to date (update.sh in this repository). The
+# dashboard shows it when it is not allowed to install a new version itself.
+UPDATE_COMMAND = "curl -fsSL https://raw.githubusercontent.com/%s/main/update.sh | sudo bash" % REPO
+
+
 def how_to(kind: str) -> str:
     """One sentence for people who have to update by hand."""
     if kind == CHECKOUT:

@@ -162,6 +162,11 @@ class Paths:
         return self.runtime / "update.log"
 
     @property
+    def tpm_update_wanted(self) -> Path:
+        """A note from the scheduler to its successor: fetch the newest TPM when you start."""
+        return self.runtime / "tpm-update-wanted"
+
+    @property
     def web_sessions(self) -> Path:
         return self.runtime / "sessions.json"
 

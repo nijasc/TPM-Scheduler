@@ -375,6 +375,14 @@ class SelfUpdateHintTests(Base):
             await asyncio.sleep(0.2)
             self.assertEqual(self.releases.api_calls, calls)
 
+    async def test_note_from_the_version_before_makes_it_fetch_tpm_on_its_first_start(self):
+        paths = self.configure("try:Notch; in:Notch; chat")
+        paths.tpm_update_wanted.write_text("1\n")
+        sup = sup_mod.Supervisor(paths, echo=False)
+        self.assertTrue(sup._force_update)
+        self.assertFalse(paths.tpm_update_wanted.exists())                 # read once
+        self.assertFalse(sup_mod.Supervisor(paths, echo=False)._force_update)
+
     async def test_no_hint_from_an_older_or_foreign_tpm_or_when_switched_off(self):
         self.releases.add("99.1.0", "### Features\n\n* something new")
         paths = self.configure("try:Notch; in:Notch; chat", settings={"check_for_updates": True})
