@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.10.2](https://github.com/nijasc/TPM-Scheduler/compare/v2.10.1...v2.10.2) (2026-12-04)
+
+
+### Bug Fixes
+
+* **tpm:** join Hypixel as Minecraft 26.3 ([06d510e](https://github.com/nijasc/TPM-Scheduler/commit/06d510ec3d6f656cb8447c110f30f07f20d51f71))
+
 ## [2.10.1](https://github.com/nijasc/TPM-Scheduler/compare/v2.10.0...v2.10.1) (2026-12-04)
 
 
