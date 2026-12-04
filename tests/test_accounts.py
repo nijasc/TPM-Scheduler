@@ -240,15 +240,18 @@ class SumsTests(unittest.TestCase):
         day = 1_800_000_000
         for offset, purse in ((0, 100), (600, 110), (1200, 130)):
             notch.add({"purse": purse, "listed": 50, "sold": 0, "expired": 0, "inventory": 7}, day + offset)
-        # the second account is added later, and written down at its own moments
+        # the second account is added later, and written down at its own moments. Before that it
+        # counts with what it had when it was first written down: adding an account is not a gain
         for offset, purse in ((900, 1000), (1500, 900)):
             steve.add({"purse": purse, "listed": 0, "sold": 100, "expired": 0, "inventory": 0}, day + offset)
         line = worth.combined([notch, steve])
         self.assertEqual([(point["t"] - day, point["total"]) for point in line],
-                         [(0, 150), (600, 160), (900, 160 + 1100), (1200, 180 + 1100), (1500, 180 + 1000)])
+                         [(0, 150 + 1100), (600, 160 + 1100), (900, 160 + 1100), (1200, 180 + 1100), (1500, 180 + 1000)])
         self.assertEqual(line[-1], {"t": day + 1500, "total": 1180, "purse": 1030, "auctions": 150, "inventory": 7})
+        self.assertEqual(line[-1]["total"] - line[0]["total"], (180 - 150) + (1000 - 1100))     # what each of them made, added up
         self.assertEqual(worth.combined([notch]), notch.samples)
         self.assertEqual(worth.combined([]), [])
+        self.assertEqual(worth.combined([notch, worth.History(None)]), notch.samples)           # one without anything written down
         # written down in the same minute: one point
         other = worth.History(None)
         other.add({"purse": 5, "listed": 0, "sold": 0, "expired": 0}, day + 20)
@@ -634,8 +637,9 @@ class DashboardTwoAccountsTests(WebBase):
         his = (await self.call("GET", "/api/worth?instance=steve"))[1]["samples"]
         together = (await self.call("GET", "/api/worth?instance=all"))[1]["samples"]
         self.assertEqual((len(mine), len(his), len(together)), (2, 1, 3))
+        # the second account was first written down later: before that it counts with what it had then
         self.assertEqual([point["total"] for point in together],
-                         [mine[0]["total"], mine[0]["total"] + his[0]["total"], mine[1]["total"] + his[0]["total"]])
+                         [mine[0]["total"] + his[0]["total"], mine[0]["total"] + his[0]["total"], mine[1]["total"] + his[0]["total"]])
 
     async def test_flipping_time_of_all_accounts_counts_the_time_once(self):
         await self.ready()

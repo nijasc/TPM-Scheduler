@@ -539,8 +539,10 @@ class Instance:
     def sample_worth(self, now: Optional[float] = None) -> bool:
         """Write down what the accounts are worth (purse plus auctions), if a sample is due."""
         view = self._panel_overview(fresh=True)
-        if not any(account["live"] for account in view["accounts"]):
-            return False            # nobody online: nothing changed that TPM could know of
+        # Nobody online: nothing changed that TPM could know of. Purse or auction house not
+        # read yet: the sum would be too low by exactly that.
+        if not panel.loaded(view):
+            return False
         return self.worth.add(view["totals"], now)
 
     async def _worth_loop(self) -> None:

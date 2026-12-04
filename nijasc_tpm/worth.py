@@ -6,6 +6,10 @@ in the inventory is kept next to it but is not part of the sum. Two days are kep
 resolution, after that one sample an hour for ninety days. The Overview draws them
 as a line: a bot that buys a lot and sells little shows up there long before the
 purse runs dry.
+
+A sample is only written down once TPM has read both the purse and the auction house
+(panel.loaded): until then the sum is too low by what is not known yet, and a line through
+such numbers dips to nothing and back with every restart.
 """
 
 from __future__ import annotations
@@ -26,6 +30,7 @@ MAX_SAMPLES = 4000
 MAX_COINS = 10 ** 14
 
 FIELDS = ("total", "purse", "auctions", "inventory")
+NEAR = 6 * 3600           # how far around a doubtful old sample to look for a sound one
 
 
 def _coins(value: Any) -> Optional[int]:
@@ -34,6 +39,39 @@ def _coins(value: Any) -> Optional[int]:
     if value != value or not 0 <= value <= MAX_COINS:
         return None
     return int(value)
+
+
+def sound(samples: Sequence[Dict[str, int]]) -> List[Dict[str, int]]:
+    """``samples`` without those that were written down before everything was read.
+
+    Versions up to 2.13 wrote a sample as soon as TPM had read anything: one with nothing in
+    it while the purse was not read yet, and one without the auctions until the auction house
+    had been looked at. Such a sample is recognised by what is missing: a part (purse or
+    auctions) that is exactly zero while the nearest samples around it have it, without the
+    other part having grown by anything like it. (Auctions that all sold show up in the purse;
+    a purse that was all spent shows up in the auctions.)
+    """
+    kept: List[Dict[str, int]] = []
+    for index, sample in enumerate(samples):
+        if sample["total"] <= 0:
+            continue
+        doubtful = False
+        for part, other in (("auctions", "purse"), ("purse", "auctions")):
+            if sample[part] != 0:
+                continue
+            around = []
+            for step in (-1, 1):
+                at = index + step
+                while 0 <= at < len(samples) and abs(samples[at]["t"] - sample["t"]) <= NEAR:
+                    if samples[at][part] > 0:
+                        around.append(samples[at])
+                        break
+                    at += step
+            if around and all(sample[other] - near[other] < near[part] / 2 for near in around):
+                doubtful = True
+        if not doubtful:
+            kept.append(sample)
+    return kept
 
 
 class History:
@@ -66,24 +104,31 @@ class History:
             # inventory in it as well; working it out again keeps the line in one piece.
             values["total"] = values["purse"] + values["auctions"]  # type: ignore[operator]
             self.samples.append({"t": stamp, **values})  # type: ignore[arg-type]
+        # What older versions wrote down too early is taken out, once.
+        if data.get("sound") != 1:
+            self.samples = sound(self.samples)
+            self.save()
 
     def save(self) -> None:
         if self.path is None:
             return
         with contextlib.suppress(OSError):
-            atomic_write(self.path, json.dumps({"samples": self.samples}), 0o600)
+            atomic_write(self.path, json.dumps({"samples": self.samples, "sound": 1}), 0o600)
 
     def add(self, totals: Dict[str, Any], now: Optional[float] = None) -> bool:
-        """Write down the sums of panel.overview() if it is time for a sample. True if it did."""
+        """Write down the sums of panel.overview() if it is time for a sample. True if it did.
+
+        The caller makes sure that the sums are whole (panel.loaded); here a sum without a
+        purse or without the auctions' three parts is turned down as well."""
         now = time.time() if now is None else now
         if self.samples and now - self.samples[-1]["t"] < EVERY:
             return False            # also when the clock was set back
         purse = _coins(totals.get("purse"))
         parts = [_coins(totals.get(key)) for key in ("listed", "sold", "expired")]
-        if purse is None and all(part is None for part in parts):
-            return False            # nothing is known: no sample rather than a zero
+        if purse is None or any(part is None for part in parts):
+            return False            # not all of it is known: no sample rather than one that is too low
         auctions = sum(part or 0 for part in parts)
-        sample = {"t": int(now), "total": (purse or 0) + auctions, "purse": purse or 0,
+        sample = {"t": int(now), "total": purse + auctions, "purse": purse,
                   "auctions": auctions, "inventory": _coins(totals.get("inventory")) or 0}
         self.samples.append(sample)  # type: ignore[arg-type]
         self._thin(now)
@@ -113,14 +158,16 @@ def combined(histories: Sequence[History]) -> List[Dict[str, int]]:
     """What several accounts were worth together, over time.
 
     Each account is written down at its own moments. At every such moment the sum takes the
-    others with what they had last; an account that had nothing written down yet does not
-    count, so the line steps up when an account is added. Samples that fall into the same
-    minute are one point.
+    others with what they had last. An account that had nothing written down yet counts with
+    what it had when it first was: an account that is added later did not earn its coins at
+    that moment, and the line must not say so. Samples that fall into the same minute are
+    one point.
     """
+    histories = [history for history in histories if history.samples]
     events = sorted((sample["t"], index) for index, history in enumerate(histories)
                     for sample in history.samples)
     positions = [0] * len(histories)
-    latest: Dict[int, Dict[str, int]] = {}
+    latest: Dict[int, Dict[str, int]] = {index: history.samples[0] for index, history in enumerate(histories)}
     points: List[Dict[str, int]] = []
     for stamp, index in events:
         latest[index] = histories[index].samples[positions[index]]

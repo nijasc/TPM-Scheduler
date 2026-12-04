@@ -1275,15 +1275,54 @@ class WorthTests(unittest.TestCase):
         self.assertFalse(book.add(dict(self.TOTALS, purse=5), start - 3600))       # the clock was set back
         self.assertTrue(book.add(dict(self.TOTALS, purse=500, total=5), start + 600))
         self.assertEqual([sample["total"] for sample in book.samples], [800, 900])  # worked out, not taken on trust
-        # nothing is written down when nothing is known
-        for broken in [{}, {"purse": None}, {"purse": "many"}, {"purse": -5, "listed": float("nan")}, {"purse": True}, {"inventory": 500}]:
+        # nothing is written down unless all of it is known: a sum without the purse, or without
+        # the auctions, would be too low by exactly that
+        whole = {"purse": 5, "listed": 1, "sold": 2, "expired": 3}
+        for broken in [{}, {"purse": None}, {"purse": "many"}, {"purse": -5, "listed": float("nan")}, {"purse": True}, {"inventory": 500},
+                       dict(whole, purse=None), {"purse": 5}, dict(whole, listed=None), dict(whole, sold="x"), {"listed": 7, "purse": None}]:
             self.assertFalse(book.add(broken, start + 99999), broken)
-        # a missing part counts as nothing, not as an error
-        self.assertTrue(book.add({"listed": 7, "purse": None}, start + 1200))
-        self.assertEqual(book.samples[-1], {"t": int(start) + 1200, "total": 7, "purse": 0, "auctions": 7, "inventory": 0})
+        self.assertTrue(book.add(whole, start + 1200))
+        self.assertEqual(book.samples[-1], {"t": int(start) + 1200, "total": 11, "purse": 5, "auctions": 6, "inventory": 0})
         again = worth.History(self.path)
         self.assertEqual(again.samples, book.samples)
         self.assertEqual(again.view()["samples"], book.samples)
+
+    def test_what_older_versions_wrote_down_too_early_is_taken_out_once(self):
+        day = 1_800_000_000
+
+        def row(minutes, purse, auctions):
+            return {"t": day + minutes * 60, "total": purse + auctions, "purse": purse, "auctions": auctions, "inventory": 0}
+
+        rows = [
+            row(0, 50, 0),          # a start: the purse was read, the auction house not yet
+            row(10, 50, 100),
+            row(20, 0, 0),          # a restart: nothing read yet
+            row(30, 0, 100),        # ... then the auctions without the purse
+            row(40, 55, 100),
+            row(50, 55, 0), row(60, 55, 0), row(70, 55, 0),      # the auction house was not read for half an hour
+            row(80, 60, 100),
+            row(90, 160, 0),        # everything sold and collected: the purse has it, this one is real
+            row(100, 100, 70),
+            row(110, 0, 175),       # all of the purse spent on what is now listed: real as well
+            row(120, 20, 160),
+        ]
+        self.assertEqual([(sample["t"] - day) // 60 for sample in worth.sound(rows)], [10, 40, 80, 90, 100, 110, 120])
+        self.assertEqual(worth.sound([]), [])
+        # an account that never had an auction, or never coins in the purse, is left alone
+        self.assertEqual(worth.sound([row(0, 50, 0), row(10, 60, 0)]), [row(0, 50, 0), row(10, 60, 0)])
+        self.assertEqual(worth.sound([row(0, 0, 9), row(10, 0, 9)]), [row(0, 0, 9), row(10, 0, 9)])
+        # ... and so is a part that is missing next to nothing but samples from another day
+        far = [row(0, 50, 100), row(24 * 60, 50, 0), row(48 * 60, 50, 100)]
+        self.assertEqual(worth.sound(far), far)
+        # a file of an older version is cleaned as it is read, and marked so that it happens once
+        self.path.write_text(json.dumps({"samples": rows}))
+        book = worth.History(self.path)
+        self.assertEqual(len(book.samples), 7)
+        kept = json.loads(self.path.read_text())
+        self.assertEqual((kept["sound"], len(kept["samples"])), (1, 7))
+        kept["samples"].append(row(130, 20, 0))                 # written by this version: taken as it is
+        self.path.write_text(json.dumps(kept))
+        self.assertEqual(len(worth.History(self.path).samples), 8)
 
     def test_old_samples_thin_out_to_one_an_hour_and_end_after_ninety_days(self):
         book = worth.History(self.path)
@@ -1316,6 +1355,7 @@ class WorthTests(unittest.TestCase):
                 # (older versions had the inventory in it)
                 self.assertEqual([(sample["t"], sample["total"]) for sample in book.samples],
                                  [(1_800_000_000, 3), (1_800_001_200, 3)])
+                self.assertEqual(json.loads(self.path.read_text())["sound"], 1)
             else:
                 self.assertEqual(book.samples, [], content)
         self.assertEqual(worth.History(None).samples, [])

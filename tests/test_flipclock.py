@@ -306,6 +306,12 @@ class FlippingApiTests(WebBase):
         now = time.time()
         instance.clock.spans.insert(0, [now - 3 * 3600, now - 3600])
         self.assertTrue(instance.worth.add({"purse": 100_000_000, "listed": 0, "sold": 0, "expired": 0}, now - 3 * 3600))
+        # the bot has read its purse but not the auction house yet: what it is worth right now is
+        # not known, and the line does not end in a number that is too low
+        support.write_panel(self.paths, "Notch", auctions=None)
+        instance._panel_cache = None
+        status, data, _ = await self.call("GET", "/api/flipping?span=7d")
+        self.assertEqual((len(data["points"]), data["end"], data["profit"]), (1, None, None))
         support.write_panel(self.paths, "Notch")
         instance._panel_cache = None
         worth_now = instance.money()["total"]

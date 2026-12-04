@@ -294,6 +294,16 @@ def merged(views: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
     return {"accounts": found, "totals": summed}
 
 
+def loaded(view: Dict[str, Any]) -> bool:
+    """True when the sums of ``view`` are whole: somebody is online, and of every account both
+    the purse and the auction house were read. Until then a sum is too low by what is not
+    known yet: fine to show next to what it is made of, but not a worth to write down or to
+    work out a profit from."""
+    found = view["accounts"]
+    return (any(account["live"] for account in found)
+            and all(account["purse"] is not None and account["totals"]["auctions_known"] for account in found))
+
+
 def money(view: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """The short form of overview() for the first page: the sums only. None without any data."""
     if not view["accounts"]:

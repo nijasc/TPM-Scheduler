@@ -520,6 +520,14 @@ class ItemsTests(Base):
             await running.state(sup_mod.ONLINE)
             self.assertFalse(sup.sample_worth())                                    # TPM wrote nothing yet
             data = support.panel_data()
+            # the purse and the auction house are read one after the other. Until both are, the sum
+            # is too low by what is missing, and is not written down
+            support.write_panel(paths, "Notch", purse=None)
+            self.assertFalse(sup.sample_worth())
+            support.write_panel(paths, "Notch", auctions=None)
+            self.assertEqual(sup.items_view()["totals"]["total"], 87322384)         # shown as far as it is known ...
+            self.assertFalse(sup.sample_worth())                                    # ... but not kept
+            self.assertEqual(sup.worth.samples, [])
             support.write_panel(paths, "Notch")
             self.assertTrue(sup.sample_worth())
             total = sup.items_view()["totals"]["total"]
