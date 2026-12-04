@@ -402,10 +402,19 @@ class WebApp:
                 return Response.json(self._worth_view(wanted), headers=no_store)
             if path == "/api/flipping":
                 return Response.json(self._flipping_view(wanted, str(request.query.get("span", ""))), headers=no_store)
+            if path == "/api/screens":
+                return Response.json(self._screens_view(self._pick(wanted)), headers=no_store)
+            if path == "/api/screen":
+                shot = self._pick(wanted).shots.get(request.query.get("id"))
+                if shot is None:
+                    return Response.json({"error": "That picture is not there any more."}, 404, no_store)
+                return Response.json(shot, headers=no_store)
         elif request.method == "POST":
             body = self._body(request)
             if path == "/api/accounts":
                 return Response.json(await self._change_accounts(body), headers=no_store)
+            if path == "/api/screens":
+                return Response.json(await self._screens(body), headers=no_store)
             if path == "/api/tunnel":
                 return Response.json(await self._save_tunnel(body), headers=no_store)
             if path == "/api/update":
@@ -882,6 +891,37 @@ class WebApp:
         except Refused as exc:
             raise BadRequest(409, str(exc)) from None
         return {"ok": True, "message": done}
+
+    # -- pictures of what the bot sees --------------------------------------
+
+    def _screens_view(self, instance: Any) -> Dict[str, Any]:
+        """The library of one account: every picture by its time, and the newest one in full."""
+        shots = instance.shots.list()
+        return {
+            "shots": shots,
+            "newest": instance.shots.get(shots[0]["id"]) if shots else None,
+            "every": int(instance.settings.seconds("screenshot_every")),    # 0: none is taken by itself
+            "online": instance.running and instance.state == "online",
+        }
+
+    async def _screens(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        instance = self._pick(body.get("instance"))
+        action = body.get("action")
+        if action == "take":
+            try:
+                entry = await instance.take_shot()
+            except Refused as exc:
+                raise BadRequest(409, str(exc)) from None
+            view = self._screens_view(instance)
+            view.update(ok=True, shot=instance.shots.get(entry["id"]))
+            return view
+        if action == "delete":
+            if not instance.shots.delete(body.get("id")):
+                raise BadRequest(404, "That picture is not there any more.")
+            view = self._screens_view(instance)
+            view["ok"] = True
+            return view
+        raise BadRequest(400, "Unknown action.")
 
     # -- adding and removing accounts ---------------------------------------
 

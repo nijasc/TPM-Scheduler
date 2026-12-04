@@ -95,6 +95,8 @@ class Supervisor:
         self.cofl_ask_after = 90.0      # online this long before Coflnet is asked for its figures
         self.worth_every = 60.0         # how often to look whether a sample of the worth is due
         self.clock_every = 15.0         # how often a running flipping clock is written down
+        self.shot_check_every = 20.0    # how often to look whether a picture of the screen is due
+        self.shot_wait = 3.0            # how long TPM gets to write its screen down when one is asked for
 
         fetch_newest = False
         with contextlib.suppress(OSError):

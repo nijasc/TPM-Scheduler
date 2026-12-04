@@ -736,6 +736,40 @@ def panel_data(name: str = "Notch", at: Optional[float] = None, **changes: Any) 
     return data
 
 
+def screen_data(name: str = "Notch", at: Optional[float] = None, **changes: Any) -> Dict[str, Any]:
+    """What TPM writes into SavedData/screen-<name>.json (tpm/TPM-bot/Screen.js): the bot on
+    its island with the auction house open."""
+    stamp = int(time.time() if at is None else at)
+
+    def item(slot: int, kind: str, title: str, color: str = "", tag: str = "", count: int = 1) -> Dict[str, Any]:
+        return {"slot": slot, "kind": kind, "name": title, "color": color, "count": count, "tag": tag, "icon": tag}
+
+    data: Dict[str, Any] = {
+        "v": 1, "name": name, "at": stamp, "state": "", "health": 20, "food": 20, "held": 0,
+        "position": {"x": 8.5, "y": 100, "z": 41.5},
+        "scoreboard": {"title": "§e§lSKYBLOCK", "lines": [
+            "§712/04/26 §8m184AT", "", "§fLate Winter 12th", "§78:40pm", " §7⏣ §aYour Island", "",
+            "§fPurse: §687,322,384", "§fBits: §b1,000", "", "§ewww.hypixel.net"]},
+        "chat": ["§b[MVP§c+§b] Someone§f: hello", "§6[Auction] §aBuyer §ebought §fHyperion §efor §61,250,000 coins §lCLICK",
+                 "§6[§bTPM§6] §3Looked at the auction house: 3 auctions."],
+        "bar": "§c2,345/2,345❤     §a1,050§a❈ Defense     §b1,200/1,200✎ Mana",
+        "window": {"title": "Auction House", "size": 54, "items": [
+            item(11, "gold_block", "Auctions Browser", "a"), item(13, "golden_horse_armor", "Manage Auctions", "a"),
+            item(15, "golden_carrot", "Create Auction", "a"), item(49, "barrier", "Close", "c")]},
+        "inventory": [item(9, "paper", "Enchanted Paper", "f", "ENCHANTED_PAPER", 16), item(36, "diamond_sword", "Hyperion", "6", "HYPERION"),
+                      item(44, "nether_star", "SkyBlock Menu (Click)", "a", "SKYBLOCK_MENU")],
+    }
+    data.update(changes)
+    return data
+
+
+def write_screen(paths: Paths, name: str = "Notch", **changes: Any) -> Path:
+    paths.saved_data.mkdir(parents=True, exist_ok=True)
+    path = paths.saved_data / ("screen-%s.json" % name)
+    path.write_text(json.dumps(screen_data(name, **changes)), encoding="utf-8")
+    return path
+
+
 def write_panel(paths: Paths, name: str = "Notch", **changes: Any) -> Path:
     paths.saved_data.mkdir(parents=True, exist_ok=True)
     path = paths.saved_data / ("panel-%s.json" % name)

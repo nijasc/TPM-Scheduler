@@ -43,7 +43,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Deque, Dict, List, Optional, Set, Tuple
 
-from . import APP_NAME, accounts, detectors, flipclock, messages, netstat, panel, tpmconfig, updater, worth
+from . import APP_NAME, accounts, detectors, flipclock, messages, netstat, panel, screens, tpmconfig, updater, worth
 from .durations import format_duration
 from .fsutil import redact
 from .notifier import Notifier, Target
@@ -77,7 +77,8 @@ _INPUT_UNSAFE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 # test-suite shortens. Read through, never copied, so a change applies to all at once.
 _FROM_SCHEDULER = frozenset((
     "settings", "host", "echo", "_loop", "stable_after", "base_backoff", "signin_min_runtime",
-    "msa_code_lifetime", "outdated_check_every", "cofl_ask_every", "cofl_ask_after", "worth_every", "clock_every"))
+    "msa_code_lifetime", "outdated_check_every", "cofl_ask_every", "cofl_ask_after", "worth_every", "clock_every",
+    "shot_check_every", "shot_wait"))
 
 
 class RunEnd:
@@ -192,6 +193,9 @@ class Instance:
         # about that in this run: account name -> flipping. Empty: this TPM does not say.
         self.clock = flipclock.FlipClock(paths.runtime / "flipping.json")
         self._flip_said: Dict[str, bool] = {}
+        # Pictures of what the bot sees (see screens.py): kept whenever asked, and by itself.
+        self.shots = screens.Library(paths.runtime / "screens")
+        self._shot_asked = -60.0
         self._subscribers: Set["asyncio.Queue[str]"] = set()
         self._tasks: List["asyncio.Task[None]"] = []
         self._force_update = False
@@ -396,7 +400,7 @@ class Instance:
         """Look after this account's TPM until the scheduler stops or the account is removed."""
         assert self._loop is not None
         self._tasks = [self._loop.create_task(self._network_loop()), self._loop.create_task(self._worth_loop()),
-                       self._loop.create_task(self._clock_loop())]
+                       self._loop.create_task(self._clock_loop()), self._loop.create_task(self._shots_loop())]
         while not self._shutdown:
             try:
                 await self._main_loop()
@@ -591,6 +595,65 @@ class Instance:
         self._panel_cache = None
         self.log.info("dashboard: %s for %s", command.split(" ", 2)[1], account)
         return done
+
+    # -- pictures of what the bot sees (what TPM writes down, see screens.py) --
+
+    def screen_now(self) -> Optional[Dict[str, Any]]:
+        """What is on the screen right now, as TPM last wrote it down. None while no account
+        of this bot is in the game (or its TPM is one that does not write it)."""
+        for name in self._panel_names():
+            shot = screens.read(self.paths.saved_data, name)
+            if shot is not None and shot["live"]:
+                return shot
+        return None
+
+    def keep_shot(self, auto: bool) -> Optional[Dict[str, Any]]:
+        """Put what is on the screen into the library. Returns how it is listed there."""
+        shot = self.screen_now() if self.running else None
+        return self.shots.add(shot, auto) if shot is not None else None
+
+    async def take_shot(self) -> Dict[str, Any]:
+        """A picture of this very moment, because somebody asked: TPM is told to write its
+        screen down at once, and that is what is kept. Raises Refused when there is nothing
+        to take a picture of."""
+        before = self.screen_now() if self.running else None
+        if before is None:
+            if not self.running or self.state != ONLINE:
+                raise Refused("%s is not online right now." % self.label)
+            raise Refused("There is nothing to take a picture of yet. It needs the TPM that comes with this version "
+                          "(press Update on the Overview), and the account in SkyBlock.")
+        now = time.monotonic()
+        if now - self._shot_asked < 2.0:
+            raise Refused("One picture at a time: the last one was a moment ago.")
+        self._shot_asked = now
+        name = before["name"]
+        stamp = screens.written(self.paths.saved_data, name)
+        shot = before
+        if self.write_input("%s /nt screenshot" % name):
+            deadline = time.monotonic() + self.shot_wait
+            while time.monotonic() < deadline:
+                await asyncio.sleep(0.1)
+                if screens.written(self.paths.saved_data, name) != stamp:
+                    shot = screens.read(self.paths.saved_data, name) or before
+                    break
+        entry = self.shots.add(shot, auto=False)
+        if entry is None:
+            raise Refused("The picture could not be written to the disk.")
+        return entry
+
+    async def _shots_loop(self) -> None:
+        """While the account is online: a picture by itself as often as the settings say."""
+        last = self.shots.newest(auto=True) or 0
+        while True:
+            await asyncio.sleep(self.shot_check_every)
+            every = self.settings.seconds("screenshot_every")
+            if every <= 0 or self.state != ONLINE or time.time() - last < every:
+                continue
+            try:
+                if self.keep_shot(auto=True) is not None:
+                    last = time.time()
+            except Exception:
+                self.log.exception("could not keep a picture of the screen")
 
     def request_cofl_login(self) -> bool:
         """Ask Coflnet (through TPM's console) for a fresh sign-in link."""

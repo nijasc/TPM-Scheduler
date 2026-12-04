@@ -127,7 +127,18 @@ def main():
             out("> ready for input")
             with open("/dev/tty", "r") as tty:
                 for line in tty:
-                    out("got: %s" % line.rstrip("\r\n"))
+                    line = line.rstrip("\r\n")
+                    out("got: %s" % line)
+                    words = line.split()
+                    if words[1:] == ["/nt", "screenshot"]:
+                        # what the real TPM does with it: write down what is on the screen, now
+                        os.makedirs("SavedData", exist_ok=True)
+                        shot = {"v": 1, "name": words[0], "at": int(time.time()), "state": "", "health": 20, "food": 20, "held": 0,
+                                "scoreboard": {"title": "SKYBLOCK", "lines": ["Purse: 5"]}, "chat": ["asked for"],
+                                "bar": "taken on request", "window": None, "inventory": []}
+                        with open("SavedData/screen-%s.json.tmp" % words[0], "w") as handle:
+                            json.dump(shot, handle)
+                        os.replace("SavedData/screen-%s.json.tmp" % words[0], "SavedData/screen-%s.json" % words[0])
         elif name == "child":
             child = subprocess.Popen(["sleep", "300"])
             out("grandchild %d" % child.pid)
