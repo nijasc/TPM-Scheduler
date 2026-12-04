@@ -146,6 +146,11 @@ Turn it on during setup or later with `nijasc-tpm web enable`.
 
 - **Overview**: state, account, uptime, time to the next planned restart; bought/sold today,
   buy speed, crashes and kicks; a 14-day chart; recent flips; Coflnet plan and connection.
+- **Network**: how fast everything between a flip and a purchase is, and which part holds the
+  bot back. Four tiles (connection to Hypixel, Hypixel's server, this machine, Coflnet), each
+  rated good, fair or slow with the bottleneck marked, and a chart per measure for the last two
+  hours or the last day: ping to Hypixel, server speed (TPS), connection to Coflnet, TPM's timer
+  lag and CPU use, and buy speed. See [what is measured](#what-the-network-tab-measures).
 - **Console**: TPM's live output with colours, and a box to type commands.
 - **Accounts**: add or remove Minecraft accounts, Discord ID and webhooks, and the Coflnet
   session (replace it to reuse a linked account, or reset it).
@@ -165,6 +170,22 @@ Turn it on during setup or later with `nijasc-tpm web enable`.
 The look follows [shadcn/ui](https://ui.shadcn.com) (same design tokens and component shapes,
 light and dark). It is plain HTML, CSS and JavaScript served by nijasc-tpm itself, so there is no
 Node, no build step and nothing loaded from a CDN.
+
+### What the Network tab measures
+
+| Measure | How | Says something about |
+| --- | --- | --- |
+| Ping to Hypixel | A Minecraft server-list ping to `mc.hypixel.net` every 30 seconds, the same one a Minecraft client sends for its server list | The connection |
+| Server speed (TPS) | TPM compares the server's tick counter with real time and reports it every half minute. Needs the TPM built from this repository | Hypixel's server |
+| TPM timer lag, CPU use, load | TPM reports how late its own timers fire; the scheduler reads TPM's CPU time and the machine's load | This machine |
+| Coflnet | The time to open a secure connection to `sky.coflnet.com`; and, every ten minutes while one account is online, Coflnet's own answers to `/cofl ping` and `/cofl delay` (they appear in the console) | Coflnet |
+| Buy speed | TPM's "Auction bought in … ms" lines | All of it together |
+
+The verdict looks at the last ten minutes and uses the middle value of each measure, so a single
+spike does not change it. Its limits are rules of thumb: a ping under 70 ms, 19.5 TPS or more,
+timers less than 15 ms late and flips arriving within 80 ms without a Coflnet delay count as
+good. Coflnet's free flip finder always counts as the bottleneck, because it gets flips later.
+`nijasc-tpm config set network_checks false` stops the checks of Hypixel and Coflnet.
 
 ### Reaching it
 
@@ -248,6 +269,7 @@ Times are written like `30s`, `5m`, `1h`, `1h30m`, or `off`.
 | `restart_every` | `1h` | Planned restart of TPM. `off` disables it |
 | `auto_update` | `true` | Download new TPM releases before each start |
 | `check_for_updates` | `true` | Look for new versions of nijasc-tpm itself and offer them on the dashboard |
+| `network_checks` | `true` | Measure the connection to Hypixel and Coflnet for the Network tab |
 | `notifications` | `true` | Send Discord alerts |
 | `webhook_url` | empty | Webhook for alerts. Empty = the one from TPM's `config.json5` |
 | `webhook_username` | `nijasc-tpm` | Name shown on the alerts |

@@ -602,6 +602,27 @@ class StaticFileTests(unittest.TestCase):
             with self.assertRaises(jscheck.JsError, msg=broken):
                 jscheck.check(broken)
 
+    def test_every_tab_has_its_page(self):
+        import re
+
+        text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
+        tabs = re.findall(r"\['(\w+)', '[^']+', '\w+'\]", text[text.index("const TABS = ["):text.index("function renderShell")])
+        self.assertEqual(tabs, ["overview", "network", "console", "accounts", "config", "settings"])
+        for tab in tabs:
+            self.assertRegex(text, r"\b%s: mount\w+" % tab)                    # opening it calls something
+        for function in re.findall(r": (mount\w+)", text):
+            self.assertRegex(text, r"function %s\(view\)" % function)          # ... that exists
+        # every icon that is asked for is one that is drawn
+        icons = set(re.findall(r"^    (\w+): \[\[", text, re.M))
+        for name in set(re.findall(r"icon\('(\w+)'\)", text)) | set(re.findall(r"icon: '(\w+)'", text)):
+            self.assertIn(name, icons, name)
+        # charts: one measure each, taken from the fields the server sends
+        from nijasc_tpm import netstat
+        for key in re.findall(r"\{ key: '(\w+)', title:", text):
+            self.assertIn(key, netstat.FIELDS, key)
+        for area in re.findall(r"^    \['(\w+)', '[^']+', '\w+', '", text, re.M):
+            self.assertIn(area, netstat.AREAS, area)
+
     def test_page_never_builds_html_from_data(self):
         text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
         for forbidden in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):

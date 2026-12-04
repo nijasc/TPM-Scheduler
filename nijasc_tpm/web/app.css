@@ -517,6 +517,19 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .progress { height: 8px; border-radius: 999px; background: hsl(var(--secondary)); overflow: hidden; }
 .progress i { display: block; height: 100%; background: hsl(var(--primary)); border-radius: 999px; transition: width 0.3s; }
 
+/* network tab: one line chart per measure */
+.linechart { display: block; width: 100%; height: auto; }
+.linechart .grid-line { stroke: hsl(var(--border)); stroke-width: 1; }
+.linechart .axis-text { fill: hsl(var(--muted-foreground)); font-size: 11px; font-variant-numeric: tabular-nums; }
+.linechart .series-line { fill: none; stroke: var(--series-1); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.linechart .series-area { fill: var(--series-1); opacity: 0.1; stroke: none; }
+.linechart .hair { stroke: hsl(var(--muted-foreground)); stroke-width: 1; }
+.linechart .dot { fill: var(--series-1); stroke: hsl(var(--card)); stroke-width: 2; }
+.linechart .hit { fill: transparent; cursor: crosshair; }
+.stat-now { font-size: 20px; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.card.stat.bottleneck { border-color: hsl(var(--ring)); box-shadow: 0 0 0 1px hsl(var(--ring)); }
+.card.stat .row { margin-top: 8px; }
+
 /* the set-up wizard */
 .stepper { list-style: none; margin: 0; padding: 0; display: flex; gap: 6px; flex-wrap: wrap; }
 .stepper li {

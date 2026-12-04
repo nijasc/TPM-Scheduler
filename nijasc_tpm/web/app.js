@@ -169,6 +169,7 @@
     version: '', data: null, offset: 0, tab: 'overview', es: null, connected: false,
     lines: [], history: [], historyIndex: -1, chartAsTable: false, menu: null, forms: {},
     wizard: null, wizardModel: null,   // first-time set-up: the step shown (null = not running) and what was typed
+    net: { data: null, at: 0, range: 'recent', table: false, loading: false, error: '' },
   };
   const now = () => Date.now() / 1000 + S.offset;
   const app = document.getElementById('app');
@@ -347,8 +348,8 @@
   // -------------------------------------------------------------------- shell
 
   const TABS = [
-    ['overview', 'Overview', 'grid'], ['console', 'Console', 'terminal'], ['accounts', 'Accounts', 'user'],
-    ['config', 'TPM config', 'file'], ['settings', 'Settings', 'sliders'],
+    ['overview', 'Overview', 'grid'], ['network', 'Network', 'activity'], ['console', 'Console', 'terminal'],
+    ['accounts', 'Accounts', 'user'], ['config', 'TPM config', 'file'], ['settings', 'Settings', 'sliders'],
   ];
 
   function renderShell() {
@@ -373,7 +374,7 @@
     main.append(h('div', { class: 'stack' }, banner, tabs, view));
     renderUpdateBanner(banner);
     S.forms = {};
-    ({ overview: mountOverview, console: mountConsole, accounts: mountAccounts, config: mountConfig, settings: mountSettings })[S.tab](view);
+    ({ overview: mountOverview, network: mountNetwork, console: mountConsole, accounts: mountAccounts, config: mountConfig, settings: mountSettings })[S.tab](view);
   }
 
   function openTab(id) {
@@ -386,6 +387,7 @@
   function updateView() {
     const view = document.getElementById('view');
     if (view && S.tab === 'overview') mountOverview(view);
+    if (view && S.tab === 'network' && Date.now() - S.net.at > 15000) loadNetwork();
     const banner = document.getElementById('update-banner');
     if (banner) renderUpdateBanner(banner);
     const wizard = document.getElementById('wizard-live');
@@ -743,6 +745,219 @@
         up.checked_at ? h('dd', null, h('span', { dataset: { since: up.checked_at }, text: fmt.dur(now() - up.checked_at) }), ' ago') : null,
         up.check_error ? h('dt', { text: 'Problem' }) : null, up.check_error ? h('dd', { class: 'error-text', text: up.check_error }) : null);
     });
+  }
+
+  // ------------------------------------------------------------------ network
+  //
+  // The speed of everything between a flip and a purchase: the connection to
+  // Hypixel, Hypixel's server, this machine and Coflnet. One measure per chart.
+
+  const NET_STATUS = { good: ['Good', 'ok'], fair: ['Fair', 'warn'], slow: ['Slow', 'bad'], unknown: ['No data', 'outline'] };
+  const NET_AREAS = [
+    ['connection', 'Connection', 'globe', 'From this machine to Hypixel and back.'],
+    ['server', 'Hypixel\'s server', 'activity', 'Ticks per second. 20 is full speed.'],
+    ['client', 'This machine', 'zap', 'How promptly TPM gets to run.'],
+    ['coflnet', 'Coflnet', 'coins', 'How quickly flips reach the bot.'],
+  ];
+  const NET_CHARTS = [
+    { key: 'hypixel', title: 'Ping to Hypixel', unit: 'ms', digits: 0, help: 'A Minecraft server-list ping from this machine.' },
+    { key: 'tps', title: 'Server speed', unit: 'TPS', digits: 1, floor: 15, ceiling: 20, help: 'Ticks per second of the server the bot is on. 20 is full speed.' },
+    { key: 'cofl', title: 'Connection to Coflnet', unit: 'ms', digits: 0, help: 'Time to open a secure connection to Coflnet.' },
+    { key: 'lag', title: 'TPM timer lag', unit: 'ms', digits: 0, help: 'How late TPM\'s own timers fire. High when the machine is too busy.' },
+    { key: 'cpu', title: 'TPM CPU use', unit: '%', digits: 0, help: 'Share of one CPU core that TPM uses.' },
+    { key: 'buy', title: 'Buy speed', unit: 'ms', digits: 0, help: 'From opening an auction to the purchase, as TPM reports it.' },
+  ];
+
+  function netValue(value, spec) {
+    if (value === null || value === undefined) return '–';
+    return Number(value).toFixed(spec.digits) + ' ' + spec.unit;
+  }
+
+  function netClock(stamp, long) {
+    const options = { hour: '2-digit', minute: '2-digit' };
+    if (long) options.weekday = 'short';
+    return new Date(stamp * 1000).toLocaleString([], options);
+  }
+
+  function svgEl(tag, attrs, ...children) {
+    const el = document.createElementNS(SVG_NS, tag);
+    for (const [key, value] of Object.entries(attrs || {})) {
+      if (value !== null && value !== undefined) el.setAttribute(key, String(value));
+    }
+    for (const child of children.flat()) if (child) el.appendChild(child);
+    return el;
+  }
+
+  /* The next "round" number at or above a value: 1, 2 or 5 times a power of ten. */
+  function niceCeiling(value) {
+    if (!(value > 0)) return 1;
+    const power = Math.pow(10, Math.floor(Math.log10(value)));
+    for (const step of [1, 2, 5]) if (value <= step * power) return step * power;
+    return 10 * power;
+  }
+
+  async function loadNetwork() {
+    if (S.net.loading) return;
+    S.net.loading = true;
+    try {
+      S.net.data = await api('/api/network');
+      S.net.error = '';
+    } catch (failure) {
+      S.net.error = failure.message;
+    }
+    S.net.at = Date.now();
+    S.net.loading = false;
+    const view = document.getElementById('view');
+    if (view && S.tab === 'network') renderNetwork(view);
+  }
+
+  function mountNetwork(view) {
+    view.dataset.kind = 'network';
+    fill(view, h('div', { class: 'empty', text: 'Loading…' }));
+    if (S.net.data) renderNetwork(view);
+    loadNetwork();
+  }
+
+  function renderNetwork(view) {
+    const data = S.net.data;
+    if (!data) {
+      fill(view, h('div', { class: 'empty', text: S.net.error || 'Loading…' }));
+      view.dataset.ready = '';
+      return;
+    }
+    if (view.dataset.ready !== '1') { fill(view); view.dataset.ready = '1'; }
+    keyed(view, 'verdict', [data.verdict, data.enabled, data.errors], () => verdictBlock(data));
+    keyed(view, 'controls', [S.net.range, S.net.table], () => networkControls());
+    keyed(view, 'charts', [S.net.range, S.net.table, data.recent.length, data.day.length, data.now && data.now.t], () => networkCharts(data));
+  }
+
+  function verdictBlock(data) {
+    const verdict = data.verdict;
+    const tiles = NET_AREAS.map(([key, title, iconName, what]) => {
+      const area = verdict.areas[key] || { status: 'unknown', value: '', text: '' };
+      const status = NET_STATUS[area.status] || NET_STATUS.unknown;
+      const worst = verdict.bottleneck === key;
+      return h('div', { class: 'card stat' + (worst ? ' bottleneck' : '') },
+        h('div', { class: 'stat-label' }, title, icon(iconName)),
+        h('div', { class: 'stat-value', text: area.value || '–' }),
+        h('div', { class: 'row' }, badge(status[0], status[1], true), worst ? badge('Bottleneck', 'outline') : null),
+        h('div', { class: 'stat-sub', text: area.text || what }));
+    });
+    const notes = [];
+    if (!data.enabled) {
+      notes.push(alertBox('info', 'The checks of Hypixel and Coflnet are switched off',
+        'Only what TPM reports and the load of this machine are shown. Switch them on under Settings ("Measure the connection").'));
+    }
+    if (data.errors.hypixel) notes.push(h('p', { class: 'help', text: 'The last check of Hypixel did not get through: ' + data.errors.hypixel }));
+    if (data.errors.cofl) notes.push(h('p', { class: 'help', text: 'The last check of Coflnet did not get through: ' + data.errors.cofl }));
+    return h('div', { class: 'stack' },
+      card('What holds the bot back', 'Judged from the last ten minutes. The limits behind "good", "fair" and "slow" are rules of thumb.',
+        h('div', { class: 'stack' }, h('p', { class: 'strong', text: verdict.summary }), notes)),
+      h('div', { class: 'grid cols-4' }, tiles));
+  }
+
+  function networkControls() {
+    const redraw = () => { const view = document.getElementById('view'); if (view) renderNetwork(view); };
+    const pick = (value, label) => h('button', { type: 'button', class: 'btn sm ' + (S.net.range === value ? 'secondary' : 'ghost'), 'aria-pressed': String(S.net.range === value),
+      onclick: () => { S.net.range = value; redraw(); } }, label);
+    return h('div', { class: 'row' }, h('span', { class: 'muted small', text: 'Show' }), pick('recent', 'Last 2 hours'), pick('day', 'Last 24 hours'),
+      h('div', { class: 'spacer' }),
+      button(S.net.table ? 'Show charts' : 'Show table', { variant: 'outline sm', onclick: () => { S.net.table = !S.net.table; redraw(); } }));
+  }
+
+  function networkCharts(data) {
+    const day = S.net.range === 'day';
+    const samples = day ? data.day : data.recent;
+    if (!samples.length) {
+      return h('div', { class: 'empty', text: day ? 'The longer view fills up as the scheduler runs: one point every five minutes.' : 'No measurements yet. The first one arrives within a minute.' });
+    }
+    if (S.net.table) return networkTable(samples, day);
+    return h('div', { class: 'grid cols-2' }, NET_CHARTS.map((spec) => lineChartCard(spec, samples, day)));
+  }
+
+  function networkTable(samples, day) {
+    const rows = samples.slice().reverse().slice(0, 150);
+    return card('Measurements', (day ? 'Five-minute averages' : 'One row per sample') + ', newest first.', h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
+      h('thead', null, h('tr', null, h('th', { text: 'Time' }), NET_CHARTS.map((spec) => h('th', { class: 'num', text: spec.title })))),
+      h('tbody', null, rows.map((sample) => h('tr', null, h('td', { class: 'nowrap', text: netClock(sample.t, day) }),
+        NET_CHARTS.map((spec) => h('td', { class: 'num', text: netValue(sample[spec.key], spec) }))))))));
+  }
+
+  /* One measure over time: a line with a light wash underneath, and a readout that follows the pointer. */
+  function lineChartCard(spec, samples, day) {
+    const known = samples.filter((sample) => sample[spec.key] !== null && sample[spec.key] !== undefined);
+    const latest = known.length ? known[known.length - 1][spec.key] : null;
+    const head = h('div', { class: 'stat-now', text: netValue(latest, spec) });
+    if (!known.length) {
+      return card(spec.title, spec.help, h('div', { class: 'empty', text: 'Nothing measured for this yet.' }), { action: head });
+    }
+    const W = 600, H = 190, left = 46, right = 12, top = 12, bottom = 26;
+    const t0 = samples[0].t, t1 = Math.max(samples[samples.length - 1].t, t0 + 1);
+    const values = known.map((sample) => Number(sample[spec.key]));
+    const low = spec.floor === undefined ? 0 : Math.min(spec.floor, Math.floor(Math.min(...values)));
+    const high = spec.ceiling === undefined ? niceCeiling(Math.max(...values)) : spec.ceiling;
+    const span = Math.max(high - low, 1e-9);
+    const round = (n) => Math.round(n * 10) / 10;
+    const px = (t) => round(left + (t - t0) / (t1 - t0) * (W - left - right));
+    const py = (v) => round(top + (1 - (Math.min(Math.max(v, low), high) - low) / span) * (H - top - bottom));
+    const base = py(low);
+
+    let line = '', area = '', open = false, firstX = 0, lastX = 0;
+    const closeArea = () => { if (open) { area += 'L' + lastX + ' ' + base + 'L' + firstX + ' ' + base + 'Z'; open = false; } };
+    for (const sample of samples) {
+      const value = sample[spec.key];
+      if (value === null || value === undefined) { closeArea(); continue; }
+      const x = px(sample.t), y = py(Number(value));
+      line += (open ? 'L' : 'M') + x + ' ' + y;
+      area += (open ? 'L' : 'M') + x + ' ' + y;
+      if (!open) { firstX = x; open = true; }
+      lastX = x;
+    }
+    closeArea();
+
+    const ticks = [low, low + span / 2, high];
+    const grid = ticks.map((tick) => svgEl('line', { class: 'grid-line', x1: left, x2: W - right, y1: py(tick), y2: py(tick) }));
+    const labels = ticks.map((tick) => {
+      const text = svgEl('text', { class: 'axis-text', x: left - 8, y: py(tick) + 4, 'text-anchor': 'end' });
+      text.textContent = Number(tick).toFixed(span < 10 ? 1 : 0);
+      return text;
+    });
+    const startLabel = svgEl('text', { class: 'axis-text', x: left, y: H - 6, 'text-anchor': 'start' });
+    startLabel.textContent = netClock(t0, day);
+    const endLabel = svgEl('text', { class: 'axis-text', x: W - right, y: H - 6, 'text-anchor': 'end' });
+    endLabel.textContent = netClock(samples[samples.length - 1].t, day);
+    // A lone point has no line to show it: mark sparse data with dots.
+    const dots = known.length <= 3 ? known.map((sample) => svgEl('circle', { class: 'dot', cx: px(sample.t), cy: py(Number(sample[spec.key])), r: 3 })) : [];
+
+    const hair = svgEl('line', { class: 'hair', y1: top, y2: base, x1: 0, x2: 0, visibility: 'hidden' });
+    const marker = svgEl('circle', { class: 'dot', r: 4, cx: 0, cy: 0, visibility: 'hidden' });
+    const hit = svgEl('rect', { class: 'hit', x: left, y: top, width: W - left - right, height: base - top });
+    const svg = svgEl('svg', { class: 'linechart', viewBox: '0 0 ' + W + ' ' + H, role: 'img',
+      'aria-label': spec.title + (day ? ' over the last 24 hours' : ' over the last 2 hours') + ', latest ' + netValue(latest, spec) },
+      grid, labels, startLabel, endLabel, svgEl('path', { class: 'series-area', d: area }), svgEl('path', { class: 'series-line', d: line }), dots, hair, marker, hit);
+
+    const tip = h('div', { class: 'tooltip', hidden: true });
+    const wrap = h('div', { class: 'chart' }, svg, tip);
+    const hide = () => { tip.hidden = true; hair.setAttribute('visibility', 'hidden'); marker.setAttribute('visibility', 'hidden'); };
+    hit.addEventListener('pointerleave', hide);
+    hit.addEventListener('pointermove', (event) => {
+      const box = svg.getBoundingClientRect();
+      if (!box.width) return;
+      const at = (event.clientX - box.left) / box.width * W;
+      let nearest = known[0], distance = Infinity;
+      for (const sample of known) {
+        const d = Math.abs(px(sample.t) - at);
+        if (d < distance) { distance = d; nearest = sample; }
+      }
+      const x = px(nearest.t), y = py(Number(nearest[spec.key]));
+      hair.setAttribute('x1', x); hair.setAttribute('x2', x); hair.setAttribute('visibility', 'visible');
+      marker.setAttribute('cx', x); marker.setAttribute('cy', y); marker.setAttribute('visibility', 'visible');
+      fill(tip, h('div', { class: 'tip-title', text: netClock(nearest.t, day) }), h('div', { class: 'tip-row' }, h('span', { class: 'key s1' }), h('b', { text: netValue(nearest[spec.key], spec) })));
+      tip.hidden = false;
+      tip.style.left = Math.min(Math.max(0, x / W * box.width - 60), Math.max(0, box.width - 130)) + 'px';
+      tip.style.top = '4px';
+    });
+    return card(spec.title, spec.help, wrap, { action: head });
   }
 
   function linksCard(links) {
@@ -1113,7 +1328,7 @@
     startup_timeout: 'Give up on a login after', stall_timeout: 'Restart when silent for',
     kick_restart_delay: 'Reconnect after a kick in', other_location_delay: 'Stay offline when I log in elsewhere',
     max_backoff: 'Longest wait between retries', stop_timeout: 'Time TPM gets to stop', tpm_log_retention_days: 'Keep TPM\'s dated logs (days)',
-    check_for_updates: 'Look for nijasc-tpm updates',
+    check_for_updates: 'Look for nijasc-tpm updates', network_checks: 'Measure the connection',
   };
 
   // ------------------------------------------------------------------- tunnel
