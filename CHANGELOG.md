@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.3.1](https://github.com/nijasc/TPM-Scheduler/compare/v2.3.0...v2.3.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **tpm:** the answer to a dashboard request is written down in every case ([e9d2299](https://github.com/nijasc/TPM-Scheduler/commit/e9d2299509ae2b0b69d7212e283a2c2ca92130a9))
+
 ## [2.3.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.2.1...v2.3.0) (2026-12-04)
 
 
