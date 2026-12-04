@@ -774,6 +774,19 @@ class StaticFileTests(unittest.TestCase):
         self.assertIn("@media (pointer: coarse) {", styles)
         self.assertIn(".grid.cols-3.tight { grid-template-columns: repeat(3, minmax(0, 1fr)); }", styles)
 
+    def test_a_page_that_runs_an_old_script_notices_and_reloads_once(self):
+        text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
+        self.assertIn("new URL(document.currentScript.src).searchParams.get('v')", text)
+        check = text[text.index("if (BUILT && data.assets && data.assets !== BUILT) {"):text.index("const first = !S.data;")]
+        self.assertIn("sessionStorage.setItem('nt-reloaded-for', data.assets);", check)
+        self.assertIn("if (before !== data.assets) { location.reload(); return; }", check)
+        # without a place to remember that it reloaded, it does not reload at all: no loop
+        self.assertIn("} catch (_) { before = data.assets;", check)
+        # the page names both files without a fingerprint; the server adds it when it serves the page
+        page = (webapp.WEB_ROOT / "index.html").read_text(encoding="utf-8")
+        self.assertIn('<link rel="stylesheet" href="/app.css">', page)
+        self.assertIn('<script src="/app.js"></script>', page)
+
     def test_version_is_shown_in_the_header(self):
         text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
         shell = text[text.index("function renderShell()"):text.index("function openTab(")]
@@ -908,6 +921,66 @@ class CoflApiTests(WebBase):
 
     async def test_needs_a_login(self):
         self.assertEqual((await self.call("POST", "/api/cofl", {"action": "login"}))[0], 401)
+
+
+class FreshPageTests(WebBase):
+    """An update has to reach the browser at once, whatever caches sit in between.
+
+    Cloudflare (the tunnel) keeps .js and .css files and tells browsers to keep them for four
+    hours, whatever this server says: after an update the old script went on running against
+    the new server. So the script and the stylesheet are addressed by a fingerprint of their
+    content, and the page itself is never kept."""
+
+    async def test_script_and_stylesheet_are_addressed_by_their_content(self):
+        status, body, headers = await self.call("GET", "/")
+        page = body.decode()
+        marks = re.findall(r'"/app\.(?:css|js)\?v=([0-9a-f]{16})"', page)
+        self.assertEqual(len(marks), 2, page)
+        self.assertEqual(marks[0], marks[1])
+        mark = marks[0]
+        self.assertNotIn('"/app.js"', page)
+        self.assertNotIn('"/app.css"', page)
+        # the page itself is never kept, neither by a browser nor by a proxy
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertEqual(headers["Cloudflare-CDN-Cache-Control"], "no-store")
+        self.assertEqual(headers["CDN-Cache-Control"], "no-store")
+        for path in ("/app.js", "/app.css"):
+            fresh = (await self.call("GET", "%s?v=%s" % (path, mark)))
+            self.assertEqual((fresh[0], fresh[2]["Cache-Control"]), (200, "public, max-age=31536000, immutable"), path)
+            # asked for in any other way it is still served (an old page must keep working), but not kept
+            for other in (path, path + "?v=0123456789abcdef", path + "?v=", path + "?x=1", path + "?v=" + "a" * 500):
+                status, _, got = await self.call("GET", other)
+                self.assertEqual((status, got["Cache-Control"]), (200, "no-store"), other)
+        self.assertEqual((await self.call("GET", "/sw.js"))[2]["Cache-Control"], "no-store")
+        # and the server says which script it serves, so that a page running another one can tell
+        await self.login()
+        self.assertEqual((await self.call("GET", "/api/state"))[1]["assets"], mark)
+
+    async def test_a_changed_file_gets_a_new_address(self):
+        import shutil
+
+        copy = self.home / "web-copy"
+        shutil.copytree(str(webapp.WEB_ROOT), str(copy))
+        original, webapp.WEB_ROOT = webapp.WEB_ROOT, copy
+        try:
+            def mark(page):
+                return re.search(r"/app\.js\?v=([0-9a-f]{16})", page.decode()).group(1)
+
+            first = mark((await self.call("GET", "/"))[1])
+            with open(str(copy / "app.css"), "a") as handle:
+                handle.write("\n/* an update */\n")
+            later = time.time() + 5
+            os.utime(str(copy / "app.css"), (later, later))
+            second = mark((await self.call("GET", "/"))[1])
+            self.assertNotEqual(first, second)
+            # the old address is no longer one to keep; the new one is
+            self.assertEqual((await self.call("GET", "/app.js?v=" + first))[2]["Cache-Control"], "no-store")
+            self.assertEqual((await self.call("GET", "/app.js?v=" + second))[2]["Cache-Control"],
+                             "public, max-age=31536000, immutable")
+            await self.login()
+            self.assertEqual((await self.call("GET", "/api/state"))[1]["assets"], second)
+        finally:
+            webapp.WEB_ROOT = original
 
 
 class ItemsApiTests(WebBase):

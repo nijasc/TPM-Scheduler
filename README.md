@@ -527,6 +527,7 @@ the old service. What changed:
 | TPM asks to sign in again and again | Sign in with the Microsoft account that **owns** the Minecraft account named in `igns` |
 | Login keeps timing out | Hypixel down, or the account is banned. Look at `nijasc-tpm console` |
 | "TPM is too old for Hypixel" | Hypixel raised the Minecraft version SkyBlock needs and TPM cannot connect with it. Only a newer TPM helps; nijasc-tpm installs it by itself when one is released. `nijasc-tpm update` looks right now |
+| The dashboard looks like an older version after an update | A cache between the server and your browser kept the old script (Cloudflare keeps scripts for four hours). From the version after 2.10.0 on this cannot happen: the script's address changes with its content, and a page that still runs an old one reloads itself. Coming from 2.10.0 or older, reload once without the cache (Ctrl+Shift+R; on a phone, clear the site's data) |
 | Coflnet says "not linked" | Press **Sign in to Coflnet** on the dashboard (or follow Coflnet's link in the console) once; the session is then remembered |
 | No "Update now" button, only a command | The update helper is missing (installs made with 2.0.0). Run `sudo nijasc-tpm self-update` once |
 | An update "did not finish" | `journalctl -u nijasc-tpm-update -n 50` (user install: `nijasc-tpm logs --scheduler` and `~/nijasc-tpm/.nijasc-tpm/update.log`) |

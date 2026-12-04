@@ -68,6 +68,19 @@ _STATIC = {
     "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
 }
 
+# The script and the stylesheet are asked for under an address that carries a fingerprint of
+# their content: index.html is rewritten to "/app.js?v=<fingerprint>" when it is served.
+#
+# Why: a proxy in front of the dashboard cannot be trusted with "do not cache". Cloudflare
+# (the tunnel) keeps .js and .css files and tells browsers to keep them for four hours,
+# whatever this server says. After an update the browser then went on running the old script
+# against the new server for hours. An address that changes with the content is the one thing
+# every cache respects.
+_FINGERPRINTED = ("app.css", "app.js")
+_NEVER_STORE = [("Cache-Control", "no-store"), ("CDN-Cache-Control", "no-store"),
+                ("Cloudflare-CDN-Cache-Control", "no-store")]
+_KEEP_FOR_EVER = [("Cache-Control", "public, max-age=31536000, immutable")]
+
 SECURITY_HEADERS: List[Tuple[str, str]] = [
     ("X-Content-Type-Options", "nosniff"),
     ("X-Frame-Options", "DENY"),
@@ -171,6 +184,7 @@ class WebApp:
         self._failures: Deque[Tuple[float, str]] = collections.deque(maxlen=400)
         self._verify_lock = asyncio.Lock()
         self._static_cache: Dict[str, Tuple[float, bytes]] = {}
+        self._fingerprint: Optional[Tuple[Any, str]] = None
         self._streams = 0
         self._last_lookup = 0.0
 
@@ -261,24 +275,57 @@ class WebApp:
         except (ValueError, UnicodeDecodeError):
             raise BadRequest(400, "The request was not valid JSON.") from None
 
-    def _static(self, name: str, content_type: str) -> Response:
+    def _read_static(self, name: str) -> Optional[Tuple[float, bytes]]:
+        """A file of the page with the time it was last changed, read again only when it changed."""
         path = WEB_ROOT / name
         try:
             mtime = path.stat().st_mtime
-            cached = self._static_cache.get(name)
+            cached = self._static_cache.get(str(path))
             if cached is None or cached[0] != mtime:
                 cached = (mtime, path.read_bytes())
-                self._static_cache[name] = cached
+                self._static_cache[str(path)] = cached
         except OSError:
+            return None
+        return cached
+
+    def assets_fingerprint(self) -> str:
+        """Changes whenever the page's script or stylesheet does."""
+        files = [self._read_static(name) for name in _FINGERPRINTED]
+        key = tuple((str(WEB_ROOT), name, found[0] if found else None) for name, found in zip(_FINGERPRINTED, files))
+        if self._fingerprint is None or self._fingerprint[0] != key:
+            digest = hashlib.sha256()
+            for found in files:
+                digest.update(found[1] if found else b"")
+            self._fingerprint = (key, digest.hexdigest()[:16])
+        return self._fingerprint[1]
+
+    def _static(self, name: str, content_type: str, version: str = "") -> Response:
+        found = self._read_static(name)
+        if found is None:
             return Response(404, "not found")
-        return Response(200, cached[1], content_type, [("Cache-Control", "no-cache")])
+        data = found[1]
+        if name == "index.html":
+            # Never kept anywhere, and it names the script and the stylesheet by their fingerprint.
+            mark = self.assets_fingerprint()
+            text = data.decode("utf-8")
+            for asset in _FINGERPRINTED:
+                text = text.replace('"/%s"' % asset, '"/%s?v=%s"' % (asset, mark))
+            return Response(200, text.encode("utf-8"), content_type, list(_NEVER_STORE))
+        if name in _FINGERPRINTED:
+            # Under its own fingerprint a file can be kept for good: when it changes, so does
+            # its address. Asked for any other way, it must not be kept at all.
+            fresh = bool(version) and hmac.compare_digest(version, self.assets_fingerprint())
+            return Response(200, data, content_type, list(_KEEP_FOR_EVER if fresh else _NEVER_STORE))
+        if name == "sw.js":
+            return Response(200, data, content_type, list(_NEVER_STORE))
+        return Response(200, data, content_type, [("Cache-Control", "no-cache")])
 
     # -- routing --------------------------------------------------------
 
     async def handle(self, request: Request) -> Union[Response, EventStream]:
         path = request.path
         if request.method in ("GET", "HEAD") and path in _STATIC:
-            return self._static(*_STATIC[path])
+            return self._static(*_STATIC[path], version=str(request.query.get("v", ""))[:64])
         if not path.startswith("/api/"):
             return Response(404, "not found")
 
@@ -415,6 +462,8 @@ class WebApp:
             "links": self._links(names),
             "host": sup.host,
             "version": __version__,
+            # which script and stylesheet this server hands out: a page that runs another one reloads
+            "assets": self.assets_fingerprint(),
             "time": time.time(),
             # True until an account is configured: the page then shows the set-up form.
             "setup_needed": not sup.expected and not sup.settings["command"],

@@ -7,6 +7,11 @@
   // ------------------------------------------------------------------ helpers
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
+  // Which copy of this script is running: the page names it by a fingerprint of its content
+  // ("/app.js?v=..."), and the server says which one it hands out. See applyState.
+  const BUILT = (() => {
+    try { return new URL(document.currentScript.src).searchParams.get('v') || ''; } catch (_) { return ''; }
+  })();
   const IGN = /^[A-Za-z0-9_]{2,16}$/;
 
   function h(tag, props, ...children) {
@@ -320,6 +325,18 @@
   function applyState(data) {
     // A different version answers: nijasc-tpm was updated. Load the new page.
     if (S.version && data.version && data.version !== S.version) { location.reload(); return; }
+    // A cache between the server and this browser handed out an old copy of this script
+    // (Cloudflare keeps scripts for hours): the server serves another one than is running
+    // here. Load the page again, once for each such difference, so that a cache which
+    // keeps answering with the old copy cannot make the page reload for ever.
+    if (BUILT && data.assets && data.assets !== BUILT) {
+      let before = null;
+      try {
+        before = sessionStorage.getItem('nt-reloaded-for');
+        if (before !== data.assets) sessionStorage.setItem('nt-reloaded-for', data.assets);
+      } catch (_) { before = data.assets; /* nowhere to remember it: do not risk a loop */ }
+      if (before !== data.assets) { location.reload(); return; }
+    }
     const first = !S.data;
     const wasSetup = S.data && S.data.setup_needed;
     S.data = data;
