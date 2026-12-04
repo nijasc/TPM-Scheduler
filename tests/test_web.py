@@ -612,7 +612,7 @@ class StaticFileTests(unittest.TestCase):
 
         text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
         tabs = re.findall(r"\['(\w+)', '[^']+', '\w+'\]", text[text.index("const TABS = ["):text.index("function renderShell")])
-        self.assertEqual(tabs, ["overview", "items", "stats", "network", "console", "screens", "settings", "accounts", "config", "coflnet"])
+        self.assertEqual(tabs, ["overview", "items", "stats", "network", "console", "screens", "settings", "accounts", "config", "coflnet", "danger"])
         # the top row shows five places; every page is in exactly one of them
         nav = re.search(r"const NAV = (\[\[.*?\]\]);", text).group(1)
         groups = [re.findall(r"'(\w+)'", group) for group in re.findall(r"\[([^\[\]]+)\]", nav)]

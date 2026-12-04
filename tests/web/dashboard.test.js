@@ -178,6 +178,7 @@ const PAGES = [
     ['Accounts', ['Every account is a bot of its own', 'Minecraft account', 'Coflnet account']],
     ['TPM config', ['Save and restart TPM']],
     ['Coflnet', ['Flip settings', 'Premium Plus']],
+    ['Danger zone', ['Reset data', 'Statistics', 'Worth and flipping time', 'Network measurements', 'Screenshots', 'Reset everything', 'Reset all data']],
 ];
 
 test('with one account every page draws, and draws again as news comes in', async () => {
@@ -293,6 +294,40 @@ test('a picture of the screen is drawn the way the game lays it out, and the lib
         await pause(60);
         assert.deepStrictEqual(dashboard.posted().map((request) => [request.path, request.body.action]), [['/api/screens', 'take']]);
         dashboard.says('Asked for');
+    });
+});
+
+test('one kind of data is reset after a yes, everything only with the password', async () => {
+    await withDashboard('one', { posts: { '/api/reset': { ok: true, reset: ['stats'], instances: ['main'] } } }, async (dashboard) => {
+        await dashboard.open('Settings');
+        await dashboard.open('Danger zone');
+        const dialog = () => dashboard.document.querySelector('.dialog');
+        // a single kind: asked once, and nothing happens on "Cancel"
+        dashboard.document.querySelector('button[aria-label="Reset statistics"]').click();
+        await pause(30);
+        assert.ok(dialog().textContent.includes('Reset statistics?'), dialog().textContent);
+        await dashboard.press('Cancel', dialog());
+        await pause(30);
+        assert.deepStrictEqual(dashboard.posted(), []);
+        dashboard.document.querySelector('button[aria-label="Reset worth and flipping time"]').click();
+        await pause(30);
+        await dashboard.press('Reset', dialog());
+        await pause(60);
+        assert.deepStrictEqual(dashboard.posted().map((request) => [request.path, request.body.what, request.body.instance]), [['/api/reset', 'worth', 'main']]);
+        // everything: not without the password
+        dashboard.requests.length = 0;
+        await dashboard.press('Reset all data');
+        await pause(30);
+        assert.ok(dialog().querySelector('input[type="password"]'), 'the dialog does not ask for the password');
+        await dashboard.press('Reset everything', dialog());
+        await pause(60);
+        assert.deepStrictEqual(dashboard.posted(), []);
+        await dashboard.press('Reset all data');
+        await pause(30);
+        dialog().querySelector('input[type="password"]').value = 'correct horse';
+        await dashboard.press('Reset everything', dialog());
+        await pause(60);
+        assert.deepStrictEqual(dashboard.posted().map((request) => [request.path, request.body.what, request.body.password]), [['/api/reset', 'all', 'correct horse']]);
     });
 });
 

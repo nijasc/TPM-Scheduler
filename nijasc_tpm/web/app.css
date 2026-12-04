@@ -683,6 +683,11 @@ img.head { flex: none; }
 .flip-figures .stat-value { margin-top: 2px; }
 .flip-figures .stat-label { justify-content: flex-start; }
 
+/* ---------------------------------------------------------- danger zone */
+
+.card.danger { border-color: hsl(var(--destructive) / 0.5); }
+.card.danger .card-header { align-items: center; }
+
 /* ---------------------------------------------------------- screenshots */
 
 /* The bot's screen. Always dark, like the game: it does not follow the page's theme. */

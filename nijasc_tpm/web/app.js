@@ -483,10 +483,11 @@
     ['overview', 'Overview', 'grid'], ['items', 'Items', 'box'], ['stats', 'Statistics', 'chart'], ['network', 'Network', 'activity'], ['console', 'Console', 'terminal'],
     ['screens', 'Screenshots', 'image'],
     ['settings', 'Settings', 'sliders'], ['accounts', 'Accounts', 'user'], ['config', 'TPM config', 'file'], ['coflnet', 'Coflnet', 'coins'],
+    ['danger', 'Danger zone', 'alert'],
   ];
   /* What the row at the top shows: a page, or several pages that share one place there (the
      first one names it; the others are reached through the small row below it). */
-  const NAV = [['overview'], ['items'], ['stats', 'network'], ['console', 'screens'], ['settings', 'accounts', 'config', 'coflnet']];
+  const NAV = [['overview'], ['items'], ['stats', 'network'], ['console', 'screens'], ['settings', 'accounts', 'config', 'coflnet', 'danger']];
   const SUB_NAMES = { stats: 'Flips', settings: 'General' };       // a page's name inside its group, where it differs
 
   function renderShell() {
@@ -522,7 +523,7 @@
     main.append(h('div', { class: 'stack' }, banner, tabs, sub, view));
     renderUpdateBanner(banner);
     S.forms = {};
-    ({ overview: mountOverview, items: mountItems, stats: mountStats, network: mountNetwork, console: mountConsole, screens: mountScreens, accounts: mountAccounts, config: mountConfig, settings: mountSettings, coflnet: mountCoflnet })[S.tab](view);
+    ({ overview: mountOverview, items: mountItems, stats: mountStats, network: mountNetwork, console: mountConsole, screens: mountScreens, accounts: mountAccounts, config: mountConfig, settings: mountSettings, coflnet: mountCoflnet, danger: mountDanger })[S.tab](view);
   }
 
   /* The account switch follows what is chosen and how the accounts are doing. */
@@ -1990,6 +1991,57 @@
           quick('Test webhooks', '/test', 'Send TPM\'s test messages to Discord')] }));
     consoleReset();
     input.focus();
+  }
+
+  // ------------------------------------------------------------- danger zone
+  //
+  // Forgetting what was collected. One kind of data takes a click and a "yes"; everything at
+  // once takes the password again. The bot keeps running through all of it, and settings,
+  // accounts and sign-ins are never touched from here.
+
+  const RESETS = [
+    ['stats', 'Statistics', 'Flips bought and sold, profit, the finders and the list of recent flips. Counting starts again from now.'],
+    ['worth', 'Worth and flipping time', 'The line of the worth, the flipping time and profit per hour. The next reading of purse and auction house is the new starting point.'],
+    ['network', 'Network measurements', 'Ping, delay and load on the Network tab.'],
+    ['screens', 'Screenshots', 'Every picture in the library.'],
+  ];
+
+  /* What the page has loaded of the data that is gone must not be shown again from memory.
+     (The counts of the first page arrive with the live updates.) */
+  function forgetLoaded() {
+    S.worth.data = null; S.worth.at = 0;
+    S.flip.data = null; S.flip.at = 0;
+    S.net.data = null; S.net.at = 0;
+    S.screens = { data: null, at: 0, loading: false, shot: null, shown: 24 };
+  }
+
+  async function resetData(what, title, whose) {
+    if (!await confirmDialog({ title: 'Reset ' + title.toLowerCase() + whose + '?', text: 'This cannot be undone.', confirm: 'Reset', destructive: true })) return;
+    if (await run(api('/api/reset', forAccount({ what })), title + whose + ' reset.')) forgetLoaded();
+  }
+
+  async function resetEverything() {
+    const password = h('input', { class: 'input', type: 'password', autocomplete: 'current-password', placeholder: 'Dashboard password', 'aria-label': 'Dashboard password' });
+    const sure = await confirmDialog({ title: 'Reset all data?', confirm: 'Reset everything', destructive: true,
+      text: 'Statistics, worth, flipping time, network measurements and screenshots of ' + (several() ? 'every account' : 'the bot') + ' are deleted. This cannot be undone. Type the dashboard password to go on.',
+      body: password });
+    if (!sure) return;
+    if (!password.value) { toast('Nothing was reset: the password is needed for this.', 'bad'); return; }
+    if (await run(api('/api/reset', { what: 'all', password: password.value }), 'All data reset.')) forgetLoaded();
+  }
+
+  function mountDanger(view) {
+    view.dataset.kind = 'danger';
+    const entry = current();
+    const whose = several() && entry ? ' of ' + entry.label : '';
+    fill(view,
+      card('Reset data' + whose, 'The bot keeps running. Settings, accounts and sign-ins stay as they are.',
+        h('div', null, RESETS.map(([what, title, help]) => formRow(title, help,
+          button('Reset', { variant: 'outline sm', label: 'Reset ' + title.toLowerCase(), onclick: () => resetData(what, title, whose) }))))),
+      h('section', { class: 'card danger' },
+        h('div', { class: 'card-header' }, h('div', { class: 'titles' }, h('h3', { class: 'card-title', text: 'Reset everything' }),
+          h('p', { class: 'card-description', text: 'All of the above' + (several() ? ', for every account' : '') + '. Asks for the dashboard password.' })),
+          button('Reset all data', { variant: 'destructive sm', icon: 'trash', onclick: resetEverything }))));
   }
 
   // -------------------------------------------------------------- screenshots
