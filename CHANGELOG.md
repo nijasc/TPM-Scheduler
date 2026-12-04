@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.7.1](https://github.com/nijasc/TPM-Scheduler/compare/v2.7.0...v2.7.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **dashboard:** release notes always show something ([cc2fc4f](https://github.com/nijasc/TPM-Scheduler/commit/cc2fc4f5d1c2298c2acfe155c53062625444dee2))
+
 ## [2.7.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.6.0...v2.7.0) (2026-12-04)
 
 
