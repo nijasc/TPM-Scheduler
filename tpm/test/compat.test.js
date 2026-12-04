@@ -232,3 +232,56 @@ test('chat goes through the bot and never throws', () => {
     bot.chat = () => { throw new Error('not in the game yet'); };
     assert.strictEqual(compat.sendChat(bot, '/is'), false);
 });
+
+test('the command behind a clickable message is found wherever the click sits', () => {
+    // 1.8: on the message itself
+    assert.strictEqual(compat.clickCommand({ clickEvent: { action: 'run_command', value: '/viewauction 0123' } }), '/viewauction 0123');
+    // current versions: click_event with a command, on a part of the message, slash optional
+    const parts = { json: { text: '', extra: [{ text: '[Auction] ' }, { text: 'CLICK', click_event: { action: 'run_command', command: 'viewauction 4567' } }] } };
+    assert.strictEqual(compat.clickCommand(parts), '/viewauction 4567');
+    const nested = { json: { text: '', extra: [{ text: 'a', extra: [{ text: 'b', clickEvent: { action: 'run_command', value: '/viewauction 89ab' } }] }] } };
+    assert.strictEqual(compat.clickCommand(nested), '/viewauction 89ab');
+    assert.strictEqual(compat.clickCommand({ json: { text: 'no click here', extra: [{ text: 'x' }, 'plain'] } }), null);
+    assert.strictEqual(compat.clickCommand({ json: { click_event: { action: 'open_url', url: 'https://example.com' } } }), null);
+    assert.strictEqual(compat.clickCommand(null), null);
+    assert.strictEqual(compat.clickCommand(undefined), null);
+    assert.strictEqual(compat.clickCommand('text'), null);
+});
+
+test('a menu is described in one line', () => {
+    fakeBot();
+    const named = (name, title) => item(name, [{ type: 'custom_name', data: text(title) }]);
+    const slots = new Array(63).fill(null);
+    slots[4] = item('black_stained_glass_pane', []);                // filler: says nothing
+    slots[13] = named('emerald_block', '§aProfile: §eApple');
+    slots[31] = named('gold_ingot', 'Bid Amount: 868 coins');
+    slots[40] = named('diamond_sword', 'In the player inventory');  // below the menu
+    const line = compat.describeWindow({ title: text('Auction View'), slots: slots, inventoryStart: 27 + 9 });
+    assert.strictEqual(line, '"Auction View": 13=emerald_block "Profile: Apple" | 31=gold_ingot "Bid Amount: 868 coins"');
+    assert.strictEqual(compat.describeWindow(null), 'no menu open');
+    assert.strictEqual(compat.describeWindow({ title: text('Empty'), slots: [null, null], inventoryStart: 2 }), '"Empty": nothing named');
+});
+
+test('an error says where it was thrown', () => {
+    let caught = null;
+    try {
+        undefined.find(() => true);
+    } catch (e) {
+        caught = e;
+    }
+    assert.match(compat.whereThrown(caught), /^compat\.test\.js:\d+:\d+$/);
+    assert.strictEqual(compat.whereThrown(null), '');
+    assert.strictEqual(compat.whereThrown('just text'), '');
+    assert.strictEqual(compat.whereThrown({ stack: 'Error: x' }), '');
+});
+
+test('one item in the shape Coflnet prices it', () => {
+    fakeBot();
+    const sword = item('diamond_sword', [{ type: 'custom_data', data: compound({ id: text('HYPERION') }) }]);
+    const written = JSON.parse(JSON.stringify(compat.legacyItem(sword)));
+    assert.strictEqual(written.name, 'diamond_sword');
+    assert.strictEqual(written.count, 1);
+    assert.strictEqual(written.nbt.value.ExtraAttributes.value.id.value, 'HYPERION');
+    assert.strictEqual(written.components, undefined);
+    assert.strictEqual(compat.legacyItem(null), null);
+});

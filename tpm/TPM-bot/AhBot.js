@@ -11,6 +11,7 @@ const AutoBuy = require('./AutoBuy.js');
 const RelistHandler = require('./RelistHandler.js');
 const BankHandler = require("./BankHandler.js");
 const { startTelemetry } = require('./Telemetry.js');
+const { CoflVerifier } = require('./Verify.js');
 const { reasonText } = require('./Compat.js');
 const { webhookFormat, useItemImage } = config;
 
@@ -62,6 +63,12 @@ class AhBot {
         const bank = new BankHandler(bot, state);
 
         const autoBuy = new AutoBuy(bot, webhook, coflSocket, ign, state, relist, bank);
+
+        try {//nijasc-tpm: answers Coflnet's "verify by bidding <n>" by itself
+            this.verifier = new CoflVerifier(bot, state, island, coflSocket);
+        } catch (e) {
+            debug(`Could not start the Coflnet verifier: ${e}`);
+        }
 
         this.autoBuy = autoBuy;
         this.webhook = webhook;

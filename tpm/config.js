@@ -131,6 +131,10 @@ const defaultConfig = `{
 
     },
     
+    //Coflnet asks an account it does not know yet to prove itself by bidding a three-digit number of coins
+    //on any auction. True = TPM places that one bid by itself (it costs those few coins if nobody outbids it).
+    "autoVerify": true,
+
     //Remote control through a TPM backend (the Discord bot of the original TPM). Leave this empty:
     //whoever runs the server you put here is sent your webhook and can control this bot.
     //Example: "wss://example.com:1241"

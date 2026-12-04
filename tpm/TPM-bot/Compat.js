@@ -166,19 +166,7 @@ function legacyWindow(window) {
         id: window.id,
         type: window.type,
         title: windowTitle(window.title),
-        slots: window.slots.map((item) => {
-            if (!item) return null;
-            return {
-                type: item.type,
-                count: item.count,
-                metadata: item.metadata || 0,
-                nbt: nbtOf(item),
-                name: item.name,
-                displayName: item.displayName,
-                stackSize: item.stackSize,
-                slot: item.slot
-            };
-        }),
+        slots: window.slots.map(legacyItem),
         inventoryStart: window.inventoryStart,
         inventoryEnd: window.inventoryEnd,
         hotbarStart: window.hotbarStart,
@@ -267,6 +255,88 @@ function writeSign(bot, line) {
     }, 20);
 }
 
+/* The command behind a clickable chat message ("/viewauction ..."), or null. The click
+   used to sit on the message as clickEvent.value; current versions send click_event with
+   a command field, on the message or on one of its parts, and the slash is optional. */
+function clickCommand(message) {
+    const visit = (node, depth) => {
+        if (!node || typeof node !== 'object' || depth > 8) return null;
+        const event = node.click_event || node.clickEvent;
+        if (event && typeof event === 'object') {
+            const command = typeof event.command === 'string' ? event.command : event.value;
+            if (typeof command === 'string' && command.trim()) return command.trim();
+        }
+        for (const key of ['extra', 'with']) {
+            if (!Array.isArray(node[key])) continue;
+            for (const part of node[key]) {
+                const found = visit(part && part.json ? part.json : part, depth + 1);
+                if (found) return found;
+            }
+        }
+        return null;
+    };
+    let command = null;
+    try {
+        command = visit(message && message.json ? message.json : message, 0);
+    } catch (e) {
+        command = null;
+    }
+    if (!command) return null;
+    return command.startsWith('/') ? command : '/' + command;
+}
+
+/* One line that says what a menu looks like: its title and the named items in it.
+   Written to the log when a menu is not what TPM expected, so that the difference can
+   be seen without standing next to the bot. */
+function describeWindow(window, limit = 14) {
+    try {
+        if (!window || !Array.isArray(window.slots)) return 'no menu open';
+        const end = typeof window.inventoryStart === 'number' ? window.inventoryStart : window.slots.length;
+        const parts = [];
+        for (let slot = 0; slot < end && parts.length < limit; slot++) {
+            const item = window.slots[slot];
+            if (!item) continue;
+            const tag = nbtOf(item);
+            const name = withoutCodes((tag && tag.value.display.value.Name && tag.value.display.value.Name.value) || '').trim();
+            if (!name) continue;        // unnamed filler panes say nothing
+            parts.push(`${slot}=${item.name} "${name.slice(0, 40)}"`);
+        }
+        return `"${windowTitle(window.title)}": ${parts.join(' | ') || 'nothing named'}`;
+    } catch (e) {
+        return `a menu that could not be read (${e})`;
+    }
+}
+
+/* Where an error was thrown ("RelistHandler.js:113:52"), for messages that otherwise only
+   say what went wrong. Empty when that is not known. */
+function whereThrown(e) {
+    try {
+        const lines = String((e && e.stack) || '').split('\n').slice(1);
+        for (const line of lines) {
+            const match = line.match(/([\w.-]+\.js:\d+:\d+)\)?\s*$/);
+            if (match && !line.includes('node:') && !line.includes('node_modules')) return match[1];
+        }
+    } catch (ignored) {
+        // not worth a second error
+    }
+    return '';
+}
+
+/* An item in the shape mineflayer wrote it out on 1.8 (with the tag as .nbt). */
+function legacyItem(item) {
+    if (!item) return null;
+    return {
+        type: item.type,
+        count: item.count,
+        metadata: item.metadata || 0,
+        nbt: nbtOf(item),
+        name: item.name,
+        displayName: item.displayName,
+        stackSize: item.stackSize,
+        slot: item.slot
+    };
+}
+
 /* Say something or run a command. */
 function sendChat(bot, text) {
     try {
@@ -278,4 +348,4 @@ function sendChat(bot, text) {
     }
 }
 
-module.exports = { MINECRAFT_VERSION, setup, windowTitle, plainText, legacyText, isChat, itemKind, nbtOf, legacyWindow, reasonText, clickSlot, writeSign, sendChat };
+module.exports = { MINECRAFT_VERSION, setup, windowTitle, plainText, legacyText, isChat, itemKind, nbtOf, legacyWindow, reasonText, clickSlot, writeSign, sendChat, clickCommand, describeWindow, whereThrown, legacyItem };

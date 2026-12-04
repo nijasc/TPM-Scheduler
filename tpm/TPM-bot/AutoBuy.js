@@ -204,7 +204,7 @@ class AutoBuy {
                         break;
                 }
 
-            } else if (windowName === 'Confirm Purchase') {
+            } else if (windowName === 'Confirm Purchase' && state.get() !== 'verifying') {
                 let confirmAt = Date.now() - firstGui;
                 state.setAction(firstGui);
                 logmc(`§6[§bTPM§6] §3Confirm at ${confirmAt}ms`);
@@ -215,7 +215,7 @@ class AutoBuy {
                     await bot.waitForTicks(5);
                 }
                 state.set(null);
-            } else if (windowName === 'Auction View') {//failsafe if they have normal auctions turned on
+            } else if (windowName === 'Auction View' && state.get() !== 'verifying') {//failsafe if they have normal auctions turned on
                 let item = itemKind(await this.itemLoad(29));
                 if (item === "gold_nugget" && state.get() == 'expired') {
                     bot.betterClick(29);

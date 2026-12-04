@@ -1,5 +1,5 @@
 const { logmc, getPrefix, debug } = require("../logger.js");
-const { isChat, legacyWindow, legacyText } = require('./Compat.js');
+const { isChat, legacyWindow, legacyText, clickCommand } = require('./Compat.js');
 const { sendDiscord, stripItemName, nicerFinders, formatNumber, addCommasToNumber, onlyNumbers, betterOnce, sleep, IHATECLAIMINGTAXES, noColorCodes } = require('./Utils.js');
 const { config } = require('../config.js');
 const { webhookFormat, blockUselessMessages, useItemImage } = config;
@@ -12,6 +12,27 @@ const visitRegex = /^\[SkyBlock\] (.+?) is visiting Your Island!$/
 const listRegex = /^(.+?) created (.+?) for (.+?) at ([\d,]+) coins!$/
 const cancelRegex = /^(.+?) cancelled an auction for (.+?)!$/
 const collectedRegex = /^(.+?) collected an auction for ([\d,]+) coins!$/
+
+// nijasc-tpm: one line per flip with what the chat message does not say (the item's tag
+// and the auction), e.g. "[TPM] Flip bought tag=HYPERION auction=0123… price=900 target=1200 profit=250".
+// nijasc-tpm reads it for the icon and the Coflnet link on its dashboard and keeps it out
+// of the console. Only clean values are written; anything else is left out.
+function flipLine(kind, values) {
+    try {
+        const parts = [];
+        const tag = String(values.tag || '');
+        if (/^[A-Z0-9_:-]{1,60}$/.test(tag)) parts.push(`tag=${tag}`);
+        const auction = String(values.auction || '').replace(/-/g, '');
+        if (/^[0-9a-f]{32}$/.test(auction)) parts.push(`auction=${auction}`);
+        for (const key of ['price', 'target', 'profit']) {
+            const number = Math.round(Number(values[key]));
+            if (Number.isFinite(number) && values[key] !== null && values[key] !== undefined && values[key] !== '') parts.push(`${key}=${number}`);
+        }
+        if (parts.length) logmc(`§6[§bTPM§6] §8Flip ${kind} ${parts.join(' ')}`);
+    } catch (e) {
+        debug(`Could not write the flip line: ${e}`);
+    }
+}
 
 const uselessMessages = ['items stashed away!', 'CLICK HERE to pick them up!', "materials stashed away!", "(This totals"];
 
@@ -53,6 +74,7 @@ class MessageHandler {
             this.sendChatBatch(text);
             switch (text) {
                 case 'Putting coins in escrow...':
+                    if (this.state.get() === 'verifying') break;//nijasc-tpm: a bid for Coflnet's check, not a purchase
                     buyspeed = Date.now() - this.firstGui
                     if (buyspeed == oldBuyspeed) return;
                     oldBuyspeed = buyspeed;
@@ -116,6 +138,7 @@ class MessageHandler {
                 debug(`${weirdBought}:${priceNoCommas}`);
                 if (objectIntance) {
                     let { profit, auctionID, target, bed, finder, itemTag, vol, profitPerc } = objectIntance;
+                    flipLine('bought', { tag: itemTag, auction: auctionID, price: priceNoCommas, target: target, profit: profit });
                     finder = nicerFinders(finder);
                     target = formatNumber(target);
                     profitPerc = formatNumber(profitPerc);
@@ -207,7 +230,11 @@ class MessageHandler {
                 const item = soldMatch[2];
                 const price = onlyNumbers(soldMatch[3]);
                 const object = this.soldObject[`${stripItemName(item)}:${price}`];
-                const clickEvent = message?.clickEvent?.value;
+                const clickEvent = clickCommand(message);//nijasc-tpm: the click sits elsewhere on current versions (Compat.js)
+                if (!clickEvent) {
+                    logmc(`§6[§bTPM§6] §cA sold auction's message had no command to claim it with, so it is not claimed now.`);
+                    return;
+                }
                 const auctionID = clickEvent.replace('/viewauction ', '').replace(/-/g, '');
                 if (!object) {
                     this.soldObject[`${stripItemName(item)}:${IHATECLAIMINGTAXES(price)}`] = { auctionID };//allows for cofl link in webhook
@@ -240,6 +267,7 @@ class MessageHandler {
                 if (object?.itemTag) {
                     thumbnail = `https://sky.coflnet.com/static/icon/${object.itemTag}`;
                 }
+                flipLine('sold', { tag: object?.itemTag, auction: object?.auctionID, price: priceNoCommas, profit: object?.profit });
                 this.relist.declineSoldAuction();
                 setTimeout(() => {
                     sendDiscord({

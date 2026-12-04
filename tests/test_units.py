@@ -1052,6 +1052,33 @@ class TpmSourceTests(unittest.TestCase):
         self.assertNotIn("process.exit", source)
         self.assertNotIn("throw ", source)
 
+    def test_coflnet_verification_bid(self):
+        verify = (self.TPM / "TPM-bot" / "Verify.js").read_text(encoding="utf-8")
+        # it understands the same request the scheduler shows on the dashboard
+        line = "[Coflnet]: You connected from an unknown account. Please verify that you are indeed Notch by bidding 868 on a random auction."
+        event = detectors.detect(line)
+        self.assertEqual((event.kind, event.code), (detectors.COFL_VERIFY, "868"))
+        self.assertIn(r"Please verify that you are indeed (\w{1,16}) by bidding (\d{1,6}) on a random auction", verify)
+        # the amount is checked in the menu and in the confirmation before each click
+        self.assertLess(verify.index("shown[0] !== code"), verify.index("bot.betterClick(29)"))
+        self.assertLess(verify.index("named.some((value) => value !== code)"), verify.index("bot.betterClick(11)"))
+        self.assertIn("const MAX_BID = 9999;", verify)
+        self.assertIn("config.autoVerify !== false", verify)
+        self.assertIn('"autoVerify": true,', (self.TPM / "config.js").read_text(encoding="utf-8"))
+        ahbot = (self.TPM / "TPM-bot" / "AhBot.js").read_text(encoding="utf-8")
+        self.assertEqual(ahbot.count("new CoflVerifier(bot, state, island, coflSocket)"), 1)
+        # while it bids, the buying code keeps its hands off the menus
+        autobuy = (self.TPM / "TPM-bot" / "AutoBuy.js").read_text(encoding="utf-8")
+        self.assertEqual(autobuy.count("state.get() !== 'verifying'"), 2)
+        self.assertTrue((self.TPM / "test" / "verify.test.js").exists())
+        build = (support.REPO / ".github" / "actions" / "build-tpm" / "action.yml").read_text()
+        self.assertIn('"$GITHUB_WORKSPACE"/tpm/test/*.test.js', build)
+
+    def test_relist_start_up_check_runs_once(self):
+        relist = (self.TPM / "TPM-bot" / "RelistHandler.js").read_text(encoding="utf-8")
+        self.assertIn("if (state.get() == 'getting ready' && !this.gettingReady) {\n                    this.gettingReady = true;", relist)
+        self.assertIn("profileLore?.find(", relist)
+
     def test_remote_backend_is_off_unless_configured(self):
         socket = (self.TPM / "TpmSocket.js").read_text(encoding="utf-8")
         text = self.text()

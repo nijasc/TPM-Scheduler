@@ -41,10 +41,10 @@ runs:
         set -uo pipefail
         work="$(mktemp -d)"
         cd "$work"
-        if ! node --test --test-force-exit "$GITHUB_WORKSPACE/tpm/test/compat.test.js" > "$work/test.log" 2>&1; then
+        if ! node --test --test-force-exit "$GITHUB_WORKSPACE"/tpm/test/*.test.js > "$work/test.log" 2>&1; then
           cat "$work/test.log"
           # Also as an annotation, so that the reason shows on the commit's check.
-          summary="$(grep -E "not ok|Error|expected|actual|at .*Compat|at .*compat.test" "$work/test.log" | head -40 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          summary="$(grep -E "✖|not ok|Error|[Ee]xpected|actual|^[[:space:]]*[+-] |at .*(TPM-bot|test)/[A-Za-z.]+js" "$work/test.log" | head -60 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
           echo "::error title=TPM tests failed::${summary}"
           exit 1
         fi

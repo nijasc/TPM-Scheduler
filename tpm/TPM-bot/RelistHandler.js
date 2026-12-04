@@ -1,5 +1,5 @@
 const { config } = require('../config.js');
-const { nbtOf, clickSlot } = require('./Compat.js');
+const { nbtOf, clickSlot, describeWindow, whereThrown, legacyItem } = require('./Compat.js');
 const { sleep, betterOnce, getWindowName, noColorCodes, normalTime, getSlotLore, sendDiscord, onlyNumbers, addCommasToNumber, normalNumber, isSkinned, formatNumber } = require('./Utils.js');
 const { logmc, error, debug } = require('../logger.js');
 let { useCookie, relist, percentOfTarget, listHours, doNotRelist, useItemImage, autoCookie, roundTo, angryCoopPrevention } = config;
@@ -55,6 +55,7 @@ class RelistHandler {
         this.ready = false;
         this.savedData = state.getFile("SavedData", `${bot.uuid}.json`);
         this.savedItems = [];
+        this.gettingReady = false;
         this.getReady();
 
         this.removeExpiredAuction = this.removeExpiredAuction.bind(this);
@@ -88,14 +89,19 @@ class RelistHandler {
         var check = async () => {
             try {
                 await sleep(20_500);
-                if (state.get() == 'getting ready') {
+                //nijasc-tpm: every change of server starts this check again. Two of them at once
+                //click through each other's menus and the loser switched relisting off.
+                if (state.get() == 'getting ready' && !this.gettingReady) {
+                    this.gettingReady = true;
                     bot.getPurse();
                     debug('getting ready!')
                     bot.off('spawn', check);
                     bot.chat('/profiles');
                     await betterOnce(bot, "windowOpen");
                     const profileLore = getSlotLore(bot.currentWindow?.slots?.find(block => block?.name === 'emerald_block'));
-                    let coopLine = profileLore.find(line => line.includes('Co-op with'));
+                    //nijasc-tpm: without a recognisable selected profile it counts as one without co-op, instead of switching relist off
+                    if (!profileLore) logmc(`§6[§bTPM§6] §8Could not find the selected profile, assuming no co-op. Menu: ${describeWindow(bot.currentWindow)}`);
+                    let coopLine = profileLore?.find(line => line.includes('Co-op with'));
                     if (coopLine) {
                         coopLine = noColorCodes(coopLine);
                         const singleMatch = coopLine.match(coopRegexSinglePlayer);
@@ -296,7 +302,7 @@ class RelistHandler {
                     debug('not getting ready!!!');
                 }
             } catch (e) {
-                error(`Error getting relist ready! Not going to use relist for ${bot.username}`, e);
+                error(`Error getting relist ready! Not going to use relist for ${bot.username}`, e, whereThrown(e));
                 this.useRelist = false;
                 bot.betterWindowClose();
                 state.set(null);
@@ -865,7 +871,7 @@ class RelistHandler {
                     "id": 0,
                     "type": "minecraft:inventory",
                     "title": "Inventory",
-                    "slots": [slot]
+                    "slots": [legacyItem(slot)]//nijasc-tpm: Coflnet reads the 1.8 shape (Compat.js)
                 }
                 const data = (await axios.post('https://sky.coflnet.com/api/price/nbt', {
                     jsonNbt: JSON.stringify(slot),
@@ -877,7 +883,10 @@ class RelistHandler {
                 })).data
                 debug(JSON.stringify(data));
                 let { median, volume, lbin } = data[0];
-                resolve(this.sillyPriceAlg(median, volume, lbin));
+                const price = this.sillyPriceAlg(median, volume, lbin);
+                //nijasc-tpm: no price is better than a made-up one
+                if (!Number.isFinite(price) || price <= 0) throw new Error(`Coflnet has no price for this item (median ${median}, lowest ${lbin})`);
+                resolve(price);
             } catch (e) {
                 error(`Error getting price`, e);
                 debug(JSON.stringify(slot));
