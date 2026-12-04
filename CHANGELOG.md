@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.7.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.6.0...v2.7.0) (2026-12-04)
+
+
+### Features
+
+* **dashboard:** the Overview shows only what matters, and always the inventory ([c516d21](https://github.com/nijasc/TPM-Scheduler/commit/c516d2163b51c0eb827beb177d4035052ee9f37e))
+* **dashboard:** update everything with one button ([c516d21](https://github.com/nijasc/TPM-Scheduler/commit/c516d2163b51c0eb827beb177d4035052ee9f37e))
+* **tpm:** record Hypixel's menus, and check TPM's readers against the recordings ([d9b2545](https://github.com/nijasc/TPM-Scheduler/commit/d9b2545198ee469c1c492bda9f34082c45628774))
+
+
+### Bug Fixes
+
+* **tpm:** a menu that was opened to look at it is never bought from ([d9b2545](https://github.com/nijasc/TPM-Scheduler/commit/d9b2545198ee469c1c492bda9f34082c45628774))
+
 ## [2.6.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.5.0...v2.6.0) (2026-12-04)
 
 
