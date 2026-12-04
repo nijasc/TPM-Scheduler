@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.13.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.12.0...v2.13.0) (2026-12-04)
+
+
+### Features
+
+* **cli:** accounts on the command line ([9ad4dd0](https://github.com/nijasc/TPM-Scheduler/commit/9ad4dd0c5f99622bdcbe81a98f67fb2e85b638fb))
+* the time an account really flipped is counted, to the second ([44ff246](https://github.com/nijasc/TPM-Scheduler/commit/44ff246fa2f4f1cbf60f59f417a6f39921d33ffb))
+* **tpm:** TPM says the moment it starts and stops being able to flip ([3bd35f7](https://github.com/nijasc/TPM-Scheduler/commit/3bd35f7ad1fd860f405fde957463da9180e4b5f1))
+
 ## [2.12.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.11.0...v2.12.0) (2026-12-04)
 
 
