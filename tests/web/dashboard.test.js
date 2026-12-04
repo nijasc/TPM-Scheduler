@@ -82,7 +82,7 @@ class Dashboard {
         const method = init.method || 'GET';
         const body = init.body ? JSON.parse(init.body) : undefined;
         const instance = url.searchParams.get('instance') || '';
-        this.requests.push({ method: method, path: url.pathname, instance: instance || (body && body.instance) || '', body: body });
+        this.requests.push({ method: method, path: url.pathname, instance: instance || (body && body.instance) || '', span: url.searchParams.get('span') || '', body: body });
         let data;
         if (method === 'POST') {
             data = this.posts[url.pathname] || { ok: true };
@@ -168,7 +168,7 @@ async function withDashboard(set, options, run) {
 // Every page there is, in an order in which each can be reached, with words that are on it
 // when it has drawn what the recorded data holds.
 const PAGES = [
-    ['Overview', ['Purse', 'On auction', 'Total', 'Inventory', 'Recent flips', 'Hyperion']],
+    ['Overview', ['Purse', 'On auction', 'Total', 'Flipping time', 'Per hour', 'Inventory', 'Recent flips', 'Hyperion']],
     ['Items', ['Auction house', 'Relist expired', 'Treecapitator']],
     ['Statistics', ['Bought today', 'Profit', 'Flips per day', 'Worth over time']],
     ['Network', ['What holds the bot back', 'Ping to Hypixel']],
@@ -235,6 +235,27 @@ test('nobody signed in: the sign-in form and nothing else', async () => {
     });
 });
 
+test('the first page says how long the bot flipped and what an hour of it earned', async () => {
+    await withDashboard('one', {}, async (dashboard) => {
+        const told = ANSWERS.one['/api/flipping'];
+        assert.ok(told.per_hour !== null && told.points.length >= 2, 'the recorded data has no flipping to show');
+        const card = Array.from(dashboard.document.querySelectorAll('.card')).find((entry) => entry.textContent.includes('Flipping time'));
+        assert.ok(card, 'there is no flipping card');
+        for (const words of ['Flipping time', 'flipping right now', 'Profit', 'Per hour', 'of flipping', 'Today', '7 days', '30 days']) {
+            assert.ok(card.textContent.includes(words), 'the flipping card does not say "' + words + '"');
+        }
+        // the line of the worth, with its start and its end marked
+        assert.ok(card.querySelector('svg.linechart path.series-line'), 'the flipping card has no line');
+        assert.strictEqual(card.querySelectorAll('svg.linechart circle.dot').length >= 2, true);
+        // another period is asked for and drawn
+        dashboard.requests.length = 0;
+        await dashboard.press('7 days', card);
+        await pause(60);
+        assert.ok(dashboard.requests.some((request) => request.path === '/api/flipping' && request.span === '7d'), JSON.stringify(dashboard.requests));
+        dashboard.says('Flipping time');
+    });
+});
+
 test('with one account nothing on the page speaks of several', async () => {
     await withDashboard('one', {}, async (dashboard) => {
         assert.strictEqual(dashboard.document.querySelector('.switcher'), null);
@@ -249,7 +270,7 @@ test('with two accounts the first page is about both: the sums, and each in a ro
         const switcher = dashboard.document.querySelector('.switcher');
         assert.ok(switcher, 'there is no account switch in the top bar');
         assert.strictEqual(switcher.textContent.trim(), 'All accounts');
-        for (const words of ['Purse', 'On auction', 'Total', 'Accounts', 'Notch', 'Steve', 'Recent flips', 'worth', 'profit today']) dashboard.says(words, 'the page of all accounts');
+        for (const words of ['Purse', 'On auction', 'Total', 'Flipping time', 'Accounts', 'Notch', 'Steve', 'Recent flips', 'worth', 'per hour']) dashboard.says(words, 'the page of all accounts');
         // what the account that waits needs is said with its name, and its code is there
         dashboard.says('Microsoft sign-in needed for Steve');
         dashboard.says('ABCD1234');

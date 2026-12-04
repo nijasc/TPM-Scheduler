@@ -36,6 +36,7 @@ AUCTION = "0123456789abcdef0123456789abcdef"
 FLIPPING = "; ".join([
     "try:%(name)s", "in:%(name)s",
     "logmc:[TPM] Started cofl connection!",
+    "logmc:[TPM] Flipping %(name)s on",
     "logmc:[Coflnet]: Hello %(name)s (jan*************@****l.com)",
     "logmc:You have PREMIUM PLUS until 2027-Mar-04 09:51 UTC",
     "logmc:[TPM] Flip bought tag=HYPERION auction=" + AUCTION + " price=900000000 target=1200000000 profit=250000000",
@@ -138,16 +139,19 @@ class FixtureSet:
         """Let one account have something to show everywhere."""
         await wait_for(lambda: instance.state == sup_mod.ONLINE, 15, "%s online" % name)
         await wait_for(lambda: instance.flips.total["sold"] == 1 and instance.flips.cofl["tier"], 10, "%s's flips" % name)
-        support.write_panel(paths, name)
+        await wait_for(lambda: instance.clock.flipping, 10, "%s flipping" % name)
         now = time.time()
-        for age in (1300, 700, 0):
+        # its worth, written down three times while it grew
+        for age, purse in ((1300, 83_000_000), (700, 85_500_000), (0, 87_322_384)):
+            support.write_panel(paths, name, purse=purse)
             instance._panel_cache = None
             instance.sample_worth(now - age)
+        instance.clock.spans.insert(0, [now - 2000, now - 100])      # it flipped for a good half hour before
         await instance.net.sample(instance.status()["tpm_pid"])
         await instance.net.sample(instance.status()["tpm_pid"])
 
 
-ONE_ACCOUNT = ("/api/session", "/api/state", "/api/items", "/api/worth", "/api/network", "/api/settings",
+ONE_ACCOUNT = ("/api/session", "/api/state", "/api/items", "/api/worth", "/api/flipping", "/api/network", "/api/settings",
                "/api/tunnel", "/api/account", "/api/tpm-config", "/api/update")
 
 
@@ -168,8 +172,8 @@ class TwoAccounts(FixtureSet, WebBase):
     asked = ONE_ACCOUNT + tuple(
         "%s?instance=%s" % (path, instance)
         for instance in ("main", "steve")
-        for path in ("/api/state", "/api/items", "/api/worth", "/api/network", "/api/account", "/api/tpm-config")
-    ) + ("/api/items?instance=all", "/api/worth?instance=all")
+        for path in ("/api/state", "/api/items", "/api/worth", "/api/flipping", "/api/network", "/api/account", "/api/tpm-config")
+    ) + ("/api/items?instance=all", "/api/worth?instance=all", "/api/flipping?instance=all")
 
     def before_start(self):
         super().before_start()

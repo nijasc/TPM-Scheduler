@@ -679,6 +679,10 @@ img.head { flex: none; }
   .account-figure { text-align: left; min-width: 0; flex: 1; }
 }
 
+/* the flipping card: three figures over the line of the worth */
+.flip-figures .stat-value { margin-top: 2px; }
+.flip-figures .stat-label { justify-content: flex-start; }
+
 /* ------------------------------------------------- navigation and phones */
 
 /* the small row under the top row, for the pages that share one place there */

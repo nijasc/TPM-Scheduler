@@ -182,6 +182,7 @@
     net: { data: null, at: 0, range: 'recent', table: false, loading: false, error: '' },
     items: { data: null, at: 0, loading: false, error: '', selected: {} },   // selected: account -> Set of inventory keys
     worth: { data: null, at: 0, loading: false, span: '2d', lines: { purse: false, auctions: false } },
+    flip: { data: null, at: 0, loading: false, span: 'today' },     // flipping time and what it earned, for the period chosen
   };
   const now = () => Date.now() / 1000 + S.offset;
   const app = document.getElementById('app');
@@ -239,6 +240,7 @@
     S.items = { data: null, at: 0, loading: false, error: '', selected: {} };
     S.net.data = null; S.net.at = 0; S.net.loading = false;
     S.worth.data = null; S.worth.at = 0; S.worth.loading = false;
+    S.flip.data = null; S.flip.at = 0; S.flip.loading = false;
     S.lines = [];
     // Asked for by its id, not through scoped(): an account that was just added is not in
     // the list this page has yet.
@@ -558,6 +560,8 @@
       const left = Number(el.dataset.until) - now();
       el.textContent = left > 0 ? fmt.dur(left) : 'any moment';
     }
+    // a flipping clock that is running: what it showed when it was read, plus the time since
+    for (const el of document.querySelectorAll('[data-flipped]')) el.textContent = fmt.dur(Number(el.dataset.flipped) + Math.max(0, now() - Number(el.dataset.read)));
   }, 1000);
 
   document.addEventListener('click', (event) => {
@@ -624,20 +628,21 @@
       const mine = { instance: entry.id };
       const meta = h('span', { class: 'account-meta muted small' });
       const parts = [];
-      if (entry.state === 'online' && entry.online_since) parts.push(h('span', null, 'online for ', h('span', { dataset: { since: entry.online_since }, text: fmt.dur(now() - entry.online_since) })));
-      else if (entry.detail) parts.push(entry.detail);
+      const flip = entry.flip || { seconds: 0, profit: null, per_hour: null, flipping: false };
+      if (entry.state !== 'online' && entry.detail) parts.push(entry.detail);
+      if (flip.seconds >= 1) parts.push('flipped ' + fmt.dur(flip.seconds) + ' today');
       if (entry.next_restart_at) parts.push(h('span', null, 'restart in ', h('span', { dataset: { until: entry.next_restart_at }, text: fmt.dur(entry.next_restart_at - now()) })));
       parts.forEach((part, index) => { if (index) meta.append(' \u00b7 '); meta.append(part); });
-      const profit = entry.profit.today;
       return h('div', { class: 'list-item account-row' },
         h('button', { type: 'button', class: 'account-open', title: 'Show ' + entry.label + ' alone', onclick: () => chooseAccount(entry.id) },
           face(entry, 'lg'),
           h('span', { class: 'account-who' }, h('span', { class: 'account-name' }, h('span', { class: 'truncate', text: entry.label }), badge(label, kind, dot)), meta)),
         figure(entry.money ? fmt.coins(entry.money.total) : '\u2013', 'worth',
           entry.money ? fmt.int(entry.money.total) + ' coins: the purse plus everything on the auction house' : 'Shown once the account has joined SkyBlock'),
-        figure(profit.sold ? signedCoins(profit.profit) : '\u2013', 'profit today',
-          profit.sold ? fmt.int(profit.profit) + ' coins from ' + fmt.plural(profit.sold, 'sale') : 'No sale with a known cost today'),
-        figure(fmt.int(entry.today.bought) + ' / ' + fmt.int(entry.today.sold), 'bought / sold', 'Today'),
+        figure(flip.profit === null ? '\u2013' : signedCoins(flip.profit), 'today',
+          flip.profit === null ? 'Shown once its worth was written down twice today' : fmt.int(flip.profit) + ' coins: what it is worth more than at midnight'),
+        figure(flip.per_hour === null ? '\u2013' : signedCoins(flip.per_hour), 'per hour',
+          flip.per_hour === null ? 'Shown after ten minutes of flipping today' : fmt.int(flip.per_hour) + ' coins per hour of flipping today'),
         h('div', { class: 'account-actions' },
           entry.paused
             ? button('', { variant: 'ghost icon-only sm', icon: 'play', label: 'Resume ' + entry.label, title: 'Resume', onclick: () => act('resume', mine, 'Resuming ' + entry.label) })
@@ -661,9 +666,11 @@
     });
     keyed(view, 'money', money ? [money.purse, money.listed, money.listed_count, money.sold, money.expired_count, money.total, money.per_account] : null,
       () => (money ? moneyTiles(money) : h('div', { hidden: true })));
+    if (money && Date.now() - S.flip.at > 30000) loadFlipping();
+    keyed(view, 'flipping', money ? [S.flip.at, S.flip.span] : null, () => (money ? flippingCard() : h('div', { hidden: true })));
     keyed(view, 'today', stats ? [stats.today, stats.profit && stats.profit.today] : null, () => (stats ? todayLine(stats) : h('div', { hidden: true })));
-    keyed(view, 'accounts', instances().map((entry) => [entry.id, entry.label, entry.head, entry.state, entry.detail, entry.paused, entry.online_since, entry.next_restart_at, entry.money, entry.today, entry.profit]),
-      accountsCard);
+    keyed(view, 'accounts', instances().map((entry) => [entry.id, entry.label, entry.head, entry.state, entry.detail, entry.paused, entry.next_restart_at, entry.money,
+      entry.flip && [Math.floor(entry.flip.seconds / 60), entry.flip.profit, entry.flip.per_hour]]), accountsCard);
     keyed(view, 'latest', stats ? stats.recent : null, () => recentCard(stats ? stats.recent : [], false));
   }
 
@@ -743,6 +750,8 @@
     // three numbers, and today in one line
     keyed(view, 'money', st.money ? [st.money.purse, st.money.listed, st.money.listed_count, st.money.sold, st.money.expired_count, st.money.total, st.money.per_account] : null,
       () => (st.money ? moneyTiles(st.money) : h('div', { hidden: true })));
+    if (st.money && Date.now() - S.flip.at > 30000) loadFlipping();
+    keyed(view, 'flipping', st.money ? [S.flip.at, S.flip.span] : null, () => (st.money ? flippingCard() : h('div', { hidden: true })));
     keyed(view, 'today', [stats.today, stats.profit && stats.profit.today], () => todayLine(stats));
 
     // the inventory and the latest flips; everything else has its own page
@@ -770,7 +779,7 @@
   function todayLine(stats) {
     const profit = stats.profit ? stats.profit.today : null;
     const parts = ['Today: bought ' + fmt.int(stats.today.bought) + ' for ' + fmt.coins(stats.today.spent), 'sold ' + fmt.int(stats.today.sold) + ' for ' + fmt.coins(stats.today.earned)];
-    if (profit && profit.sold) parts.push('profit ' + signedCoins(profit.profit));
+    if (profit && profit.sold) parts.push('sales earned ' + signedCoins(profit.profit));
     return h('p', { class: 'muted small today' }, parts.join(' \u00b7 '), ' \u00b7 ',
       h('a', { href: '#stats', text: 'more', onclick: (event) => { event.preventDefault(); openTab('stats'); } }));
   }
@@ -1645,10 +1654,13 @@
     // A chart may bring its own way to write values, axis labels and times (spec.format, .tick, .clock).
     const show = (value) => (value === null || value === undefined ? '\u2013' : (spec.format ? spec.format(value) : netValue(value, spec)));
     const clock = spec.clock || ((stamp) => netClock(stamp, day));
-    const head = h('div', { class: 'stat-now', text: show(latest) });
+    // spec.above: something that stands over the chart (figures). spec.now === false: the
+    // header does not repeat the latest value. spec.ends: the first and the last point are marked.
+    const head = spec.now === false ? null : h('div', { class: 'stat-now', text: show(latest) });
     const action = spec.controls ? h('div', { class: 'row' }, spec.controls, head) : head;
     if (!known.length) {
-      return card(spec.title, spec.help, h('div', { class: 'empty', text: spec.empty || 'Nothing measured for this yet.' }), { action: action });
+      return card(spec.title, spec.help, h('div', { class: 'stack' }, spec.above || null,
+        h('div', { class: 'empty', text: spec.empty || 'Nothing measured for this yet.' })), { action: action });
     }
     const W = 600, H = 190, left = 46, right = 12, top = 12, bottom = 26;
     const t0 = samples[0].t, t1 = Math.max(samples[samples.length - 1].t, t0 + 1);
@@ -1708,7 +1720,8 @@
     const endLabel = svgEl('text', { class: 'axis-text', x: W - right, y: H - 6, 'text-anchor': 'end' });
     endLabel.textContent = clock(samples[samples.length - 1].t);
     // A lone point has no line to show it: mark sparse data with dots.
-    const dots = known.length <= 3 ? known.map((sample) => svgEl('circle', { class: 'dot', cx: px(sample.t), cy: py(Number(sample[spec.key])), r: 3 })) : [];
+    const marked = known.length <= 3 ? known : (spec.ends ? [known[0], known[known.length - 1]] : []);
+    const dots = marked.map((sample) => svgEl('circle', { class: 'dot', cx: px(sample.t), cy: py(Number(sample[spec.key])), r: 3 }));
 
     const hair = svgEl('line', { class: 'hair', y1: top, y2: base, x1: 0, x2: 0, visibility: 'hidden' });
     const marker = svgEl('circle', { class: 'dot', r: 4, cx: 0, cy: 0, visibility: 'hidden' });
@@ -1718,7 +1731,7 @@
       grid, labels, startLabel, endLabel, spec.area === false ? null : svgEl('path', { class: 'series-area', d: area }), extraLines, svgEl('path', { class: 'series-line', d: line }), dots, hair, marker, hit);
 
     const tip = h('div', { class: 'tooltip', hidden: true });
-    const wrap = h('div', { class: 'stack' }, h('div', { class: 'chart' }, svg, tip), spec.below || null);
+    const wrap = h('div', { class: 'stack' }, spec.above || null, h('div', { class: 'chart' }, svg, tip), spec.below || null);
     const hide = () => { tip.hidden = true; hair.setAttribute('visibility', 'hidden'); marker.setAttribute('visibility', 'hidden'); };
     hit.addEventListener('pointerleave', hide);
     hit.addEventListener('pointermove', (event) => {
@@ -1740,6 +1753,66 @@
       tip.style.top = '4px';
     });
     return card(spec.title, spec.help, wrap, { action: action });
+  }
+
+  // ------------------------------------------ flipping time and what it earned
+  //
+  // How long the bot really flipped in a period (its clock runs only while it is on its
+  // island and connected to Coflnet), what it was worth at the start and at the end, and
+  // what that makes per hour of flipping. One card, on the first page.
+
+  const FLIP_SPANS = [['today', 'Today'], ['7d', '7 days'], ['30d', '30 days']];
+
+  async function loadFlipping() {
+    if (S.flip.loading) return;
+    S.flip.loading = true;
+    const epoch = S.epoch, span = S.flip.span;
+    let data = null;
+    try {
+      data = await api(scoped('/api/flipping?span=' + span, true));
+    } catch (failure) {
+      /* the card keeps what it had; the next try is half a minute away */
+    }
+    if (epoch !== S.epoch) return;          // another account was chosen meanwhile: not its data
+    S.flip.loading = false;
+    if (span !== S.flip.span) { loadFlipping(); return; }      // another period was chosen meanwhile
+    if (data) S.flip.data = data;
+    S.flip.at = Date.now();
+    const view = document.getElementById('view');
+    if (view && S.tab === 'overview') mountOverview(view);
+  }
+
+  function flippingCard() {
+    const data = S.flip.data;
+    const controls = h('div', { class: 'row' }, FLIP_SPANS.map(([id, label]) =>
+      h('button', { type: 'button', class: 'btn sm ' + (id === S.flip.span ? 'secondary' : 'ghost'), 'aria-pressed': String(id === S.flip.span),
+        onclick: () => { if (id !== S.flip.span) { S.flip.span = id; S.flip.data = null; S.flip.at = Date.now(); updateView(); loadFlipping(); } } }, label)));
+    if (!data) return card('Flipping', null, h('div', { class: 'empty', text: 'Loading\u2026' }), { action: controls });
+    const figure = (label, value, sub, title) => h('div', null, h('div', { class: 'stat-label', text: label }),
+      h('div', { class: 'stat-value compact', title: title || null }, value), h('div', { class: 'stat-sub', text: sub }));
+    // the time ticks on while the clock runs
+    const time = h('span', { text: fmt.dur(data.seconds + (data.flipping ? Math.max(0, now() - data.now) : 0)) });
+    if (data.flipping) { time.dataset.flipped = data.seconds; time.dataset.read = data.now; }
+    const known = data.profit !== null && data.profit !== undefined;
+    const rated = data.per_hour !== null && data.per_hour !== undefined;
+    const figures = h('div', { class: 'grid cols-3 tight flip-figures' },
+      figure('Flipping time', time, data.flipping ? 'flipping right now' : 'not flipping right now',
+        'On its island and connected to Coflnet. The lobby, the way there, restarts and pauses do not count.'),
+      figure('Profit', known ? signedCoins(data.profit) : '\u2013',
+        known ? fmt.coins(data.start.total) + ' \u2192 ' + fmt.coins(data.end.total) : 'worth at the end minus at the start',
+        known ? fmt.int(data.profit) + ' coins: worth ' + fmt.int(data.end.total) + ' now, ' + fmt.int(data.start.total) + ' at the start' : null),
+      figure('Per hour', rated ? signedCoins(data.per_hour) : '\u2013',
+        rated ? 'of flipping' : (known ? 'after ten minutes of flipping' : 'needs the worth at two moments'),
+        rated ? fmt.int(data.per_hour) + ' coins per hour of flipping' : null));
+    const long = data.span !== 'today';
+    return lineChartCard({
+      title: 'Flipping', key: 'total', floor: 'auto', now: false, ends: true, controls: controls, above: figures,
+      empty: 'The line starts once the worth has been written down: a few minutes after the account reached SkyBlock.',
+      range: ' ' + (FLIP_SPANS.find((entry) => entry[0] === data.span) || FLIP_SPANS[0])[1].toLowerCase(),
+      format: (value) => fmt.coins(value) + ' coins',
+      tick: (value) => fmt.coins(value),
+      clock: (stamp) => new Date(stamp * 1000).toLocaleString([], long ? { month: 'short', day: 'numeric' } : { hour: '2-digit', minute: '2-digit' }),
+    }, data.points, long);
   }
 
   // ------------------------------------------------------ worth over time

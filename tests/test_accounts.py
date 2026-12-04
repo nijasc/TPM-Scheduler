@@ -637,6 +637,25 @@ class DashboardTwoAccountsTests(WebBase):
         self.assertEqual([point["total"] for point in together],
                          [mine[0]["total"], mine[0]["total"] + his[0]["total"], mine[1]["total"] + his[0]["total"]])
 
+    async def test_flipping_time_of_all_accounts_counts_the_time_once(self):
+        await self.ready()
+        now = time.time()
+        # both flipped for an hour, half of it at the same time; together they were worth 300M then, 330M later
+        self.first.clock.spans.append([now - 4 * 3600, now - 3 * 3600])
+        self.second.clock.spans.append([now - 3.5 * 3600, now - 2.5 * 3600])
+        self.first.worth.add({"purse": 100_000_000, "listed": 0, "sold": 0, "expired": 0}, now - 4 * 3600)
+        self.second.worth.add({"purse": 200_000_000, "listed": 0, "sold": 0, "expired": 0}, now - 4 * 3600 + 30)
+        self.first.worth.add({"purse": 110_000_000, "listed": 0, "sold": 0, "expired": 0}, now - 2 * 3600)
+        self.second.worth.add({"purse": 220_000_000, "listed": 0, "sold": 0, "expired": 0}, now - 2 * 3600 + 30)
+        status, both, _ = await self.call("GET", "/api/flipping?instance=all&span=7d")
+        self.assertEqual((both["start"]["total"], both["end"]["total"], both["profit"]), (300_000_000, 330_000_000, 30_000_000))
+        self.assertAlmostEqual(both["seconds"], 1.5 * 3600, delta=2)                      # the bots were at work for an hour and a half
+        self.assertAlmostEqual(both["per_hour"], 20_000_000, delta=20_000)
+        status, one, _ = await self.call("GET", "/api/flipping?instance=steve&span=7d")
+        self.assertEqual(one["profit"], 20_000_000)
+        self.assertAlmostEqual(one["seconds"], 3600, delta=2)
+        self.assertAlmostEqual(one["per_hour"], 20_000_000, delta=20_000)
+
     async def test_the_live_stream_is_the_console_of_one_account(self):
         await self.ready()
 

@@ -12,6 +12,7 @@ from support import RunningSupervisor, wait_for  # noqa: E402
 
 from nijasc_tpm import detectors, flipclock, supervisor as sup_mod  # noqa: E402
 from nijasc_tpm.flipclock import FlipClock  # noqa: E402
+from test_web import WebBase  # noqa: E402
 
 DAY = 1_800_000_000.0       # some moment; the tests count from it
 HOUR = 3600.0
@@ -282,6 +283,51 @@ class RunningClockTests(unittest.IsolatedAsyncioTestCase):
             await wait_for(lambda: len(clock.spans) == 1, 5, "the connection to come and go")
             self.assertAlmostEqual(clock.spans[0][1] - clock.spans[0][0], 0.8, delta=0.2)
             self.assertFalse(clock.flipping)
+
+
+class FlippingApiTests(WebBase):
+    """What the dashboard is told: time, worth at both ends, profit per hour."""
+    scenario = "try:Notch; in:Notch; logmc:[TPM] Flipping Notch on; echo"
+
+    async def test_time_profit_and_profit_per_hour(self):
+        self.assertEqual((await self.call("GET", "/api/flipping"))[0], 401)
+        await self.login()
+        instance = self.sup.primary
+        await wait_for(lambda: instance.clock.flipping, 10, "flipping")
+        await wait_for(lambda: instance.clock.seconds(0, time.time()) >= 0.2, 5, "a moment of flipping")
+        # nothing is known about its worth yet: the time counts, the rest waits
+        status, data, _ = await self.call("GET", "/api/flipping?span=7d")
+        self.assertEqual(status, 200)
+        self.assertEqual(sorted(data), ["end", "flipping", "measured", "now", "per_hour", "points", "profit", "seconds", "since", "span", "start"])
+        self.assertEqual((data["span"], data["flipping"], data["points"], data["profit"], data["per_hour"]), ("7d", True, [], None, None))
+        self.assertGreater(data["seconds"], 0)
+
+        # it flipped for two hours earlier today, and was worth 100M three hours ago
+        now = time.time()
+        instance.clock.spans.insert(0, [now - 3 * 3600, now - 3600])
+        self.assertTrue(instance.worth.add({"purse": 100_000_000, "listed": 0, "sold": 0, "expired": 0}, now - 3 * 3600))
+        support.write_panel(self.paths, "Notch")
+        instance._panel_cache = None
+        worth_now = instance.money()["total"]
+        status, data, _ = await self.call("GET", "/api/flipping?span=7d")
+        self.assertEqual(data["start"]["total"], 100_000_000)
+        self.assertEqual(data["end"]["total"], worth_now)                    # what it is worth right now ends the line
+        self.assertEqual(data["profit"], worth_now - 100_000_000)
+        self.assertAlmostEqual(data["measured"], 2 * 3600, delta=30)
+        self.assertAlmostEqual(data["per_hour"], data["profit"] / (data["measured"] / 3600), delta=abs(data["profit"]) * 0.01 + 1)
+        self.assertEqual(len(data["points"]), 2)
+        # the same in short with every account, for today
+        status, state, _ = await self.call("GET", "/api/state")
+        flip = state["instances"][0]["flip"]
+        self.assertEqual(sorted(flip), ["flipping", "per_hour", "profit", "seconds"])
+        self.assertTrue(flip["flipping"])
+        self.assertTrue(state["status"]["flipping"])
+        # an unknown period is today; an unknown account is said to be gone
+        self.assertEqual((await self.call("GET", "/api/flipping?span=forever"))[1]["span"], "today")
+        self.assertEqual((await self.call("GET", "/api/flipping"))[1]["span"], "today")
+        self.assertEqual((await self.call("GET", "/api/flipping?instance=herobrine"))[0], 404)
+        # with one account "all" is that account
+        self.assertEqual((await self.call("GET", "/api/flipping?instance=all&span=7d"))[1]["profit"], data["profit"])
 
 
 if __name__ == "__main__":

@@ -662,10 +662,19 @@ class StaticFileTests(unittest.TestCase):
         overview = text[text.index("function mountOverview(view)"):text.index("function overviewInventory(")]
         # state and account, three numbers, today in a line, the inventory, the latest flips: nothing else
         self.assertEqual(re.findall(r"keyed\((?:view|left|right), '(\w+)'", overview),
-                         ["alerts", "hero", "money", "today", "columns", "inventory", "recent"])
+                         ["alerts", "hero", "money", "flipping", "today", "columns", "inventory", "recent"])
         self.assertIn("if (Date.now() - S.items.at > 10000) loadItems();", overview)
         for elsewhere in ["chartCard(", "worthCard(", "profitCard(", "linksCard(", "coflSettingsCard(", "coflCard(", "'peek'", "statTile("]:
             self.assertNotIn(elsewhere, overview, elsewhere)
+        # the flipping card: time, profit, profit per hour, over the line of the worth from its start to its end
+        flipping = text[text.index("function flippingCard()"):text.index("// ------------------------------------------------------ worth over time")]
+        for needle in ("figure('Flipping time',", "figure('Profit',", "figure('Per hour',", "data.start.total", "data.end.total", "data.per_hour",
+                       "ends: true", "above: figures", "}, data.points, long);"):
+            self.assertIn(needle, flipping, needle)
+        self.assertIn("data = await api(scoped('/api/flipping?span=' + span, true));", text)
+        self.assertIn("const FLIP_SPANS = [['today', 'Today'], ['7d', '7 days'], ['30d', '30 days']];", text)
+        from nijasc_tpm import flipclock
+        self.assertEqual([list(entry) for entry in flipclock.SPANS], [["today", "Today"], ["7d", "7 days"], ["30d", "30 days"]])
         statistics = text[text.index("function mountStats(view)"):text.index("function mountCoflnet(view)")]
         self.assertEqual(re.findall(r"keyed\(view, '(\w+)'", statistics), ["tiles", "worth", "profit", "chart", "recent"])
         coflnet = text[text.index("function mountCoflnet(view)"):text.index("function chartCard(days)")]
@@ -677,10 +686,10 @@ class StaticFileTests(unittest.TestCase):
         self.assertNotIn("money.inventory", tiles)
         # with several accounts and none chosen, the first page is about all of them: their sums and each in a row
         fleet = text[text.index("function mountFleet(view)"):text.index("function mountOverview(view)")]
-        self.assertEqual(re.findall(r"keyed\(view, '(\w+)'", fleet), ["alerts", "money", "today", "accounts", "latest"])
+        self.assertEqual(re.findall(r"keyed\(view, '(\w+)'", fleet), ["alerts", "money", "flipping", "today", "accounts", "latest"])
         self.assertIn("if (showingAll()) { mountFleet(view); return; }", overview)
         row = text[text.index("function accountsCard()"):text.index("function mountFleet(view)")]
-        for needle in ("face(entry, 'lg')", "entry.money.total", "entry.profit.today", "entry.today.bought", "chooseAccount(entry.id)",
+        for needle in ("face(entry, 'lg')", "entry.money.total", "flip.profit", "flip.per_hour", "flip.seconds", "chooseAccount(entry.id)",
                        "act('pause', mine,", "act('restart', mine,"):
             self.assertIn(needle, row, needle)
         # the inventory is drawn for every account, and loading the items redraws the page it is on

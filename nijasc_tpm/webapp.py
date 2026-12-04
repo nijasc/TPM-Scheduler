@@ -33,7 +33,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any, AsyncIterator, Deque, Dict, List, Optional, Tuple, Union
 
-from . import REPO_URL, TPM_SOURCE_URL, __version__, json5, panel, settings as settings_mod, stats as stats_mod
+from . import REPO_URL, TPM_SOURCE_URL, __version__, flipclock, json5, panel, settings as settings_mod, stats as stats_mod
 from . import tpmconfig, worth as worth_mod
 from . import tunnel as tunnel_mod
 from .fsutil import atomic_write, mask_webhook
@@ -400,6 +400,8 @@ class WebApp:
                 return Response.json(self._items_view(wanted), headers=no_store)
             if path == "/api/worth":
                 return Response.json(self._worth_view(wanted), headers=no_store)
+            if path == "/api/flipping":
+                return Response.json(self._flipping_view(wanted, str(request.query.get("span", ""))), headers=no_store)
         elif request.method == "POST":
             body = self._body(request)
             if path == "/api/accounts":
@@ -508,6 +510,7 @@ class WebApp:
             money = status["money"]
             profit = instance.flips.profit_view()
             cofl = status["cofl"]
+            flipped = self._flipping([instance], "today")
             faces = [name for name in instance.names if tpmconfig.IGN_RE.match(name)]
             listed.append({
                 "id": instance.id,
@@ -533,6 +536,8 @@ class WebApp:
                 "profit": {key: profit[key] for key in ("today", "week", "month")},
                 "cofl": {"connected": cofl["connected"], "linked": cofl["linked"], "tier": cofl["tier"],
                          "logins": cofl["logins"]},
+                # today: how long it flipped, and what it is worth more than at midnight
+                "flip": {key: flipped[key] for key in ("flipping", "seconds", "profit", "per_hour")},
             })
         return listed
 
@@ -564,6 +569,23 @@ class WebApp:
         both["running"] = any(view["running"] for view in views)
         both["now"] = time.time()
         return both
+
+    def _flipping(self, instances: List[Any], span: str) -> Dict[str, Any]:
+        """Flipping time and what it earned (see flipclock.view), for one account or several."""
+        if len(instances) == 1:
+            samples = instances[0].worth.samples
+        else:
+            samples = worth_mod.combined([instance.worth for instance in instances])
+        money = panel.money(panel.merged([instance._panel_overview() for instance in instances]))
+        # What it is worth right now ends the line, where a bot is there to say so.
+        live = money["total"] if money and money.get("live") else None
+        return flipclock.view([instance.clock for instance in instances], samples, live, span)
+
+    def _flipping_view(self, wanted: Any, span: str) -> Dict[str, Any]:
+        """How long one account flipped in a period and what an hour of it earned; with "all":
+        how long at least one account flipped, and what all of them earned together."""
+        chosen = list(self.sup.instances.values()) if wanted == "all" else [self._pick(wanted)]
+        return self._flipping(chosen, span)
 
     def _worth_view(self, wanted: Any) -> Dict[str, Any]:
         if wanted != "all":
