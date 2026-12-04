@@ -67,6 +67,7 @@ COFL_NOT_LINKED = "cofl-not-linked"
 COFL_LOGIN_LINK = "cofl-login-link"
 COFL_SIGNED_IN = "cofl-signed-in"
 COFL_VERIFY = "cofl-verify"
+COFL_BID = "cofl-bid"
 NOT_OWNED = "not-owned"
 TOO_OLD = "too-old"
 
@@ -112,6 +113,9 @@ _RE_COFL_HELLO = re.compile(_COFL + r"Hello ([A-Za-z0-9_]{1,16}) \(")
 _RE_COFL_VERIFY = re.compile(
     _COFL + r"You connected from an unknown account\. Please verify that you are indeed "
     r"([A-Za-z0-9_]{1,16}) by bidding (\d{1,6}) on a random auction")
+
+# TPM placed the bid Coflnet asked for (tpm/TPM-bot/Verify.js).
+_RE_COFL_BID = re.compile(r"^\[TPM\] Bid (\d{1,6}) coins for Coflnet's check\b")
 
 IGN_PROMPT_TEXT = "What's your minecraft name"
 _COFL_NOT_LINKED_TEXT = "Until you do you are using the free version"
@@ -211,6 +215,10 @@ def detect(line: str) -> Optional[Event]:
         match = _RE_COFL_VERIFY.match(line)
         if match:
             return Event(COFL_VERIFY, ign=match.group(1), code=match.group(2))
+
+    match = _RE_COFL_BID.match(line)
+    if match:
+        return Event(COFL_BID, code=match.group(1))
 
     if _COFL_NOT_LINKED_TEXT in line:
         return Event(COFL_NOT_LINKED)

@@ -93,6 +93,12 @@ class Supervisor:
         self.restart_grace = 120.0
         self.cofl_ask_every = netstat.ASK_COFL_EVERY
         self.cofl_ask_after = 90.0      # online this long before Coflnet is asked for its figures
+        # While Coflnet waits for a sign-in, it is asked whether that happened (seconds; see
+        # Instance._cofl_step): every minute at first and every ten after half an hour, every
+        # quarter of a minute for a while once the link was opened on the dashboard. Then once
+        # more shortly after the sign-in, and twice after TPM placed the bid Coflnet wanted.
+        self.cofl_pace = {"tick": 2.0, "every": 60.0, "slow_after": 1800.0, "slow": 600.0,
+                          "fast": 15.0, "fast_for": 300.0, "signed_in": 5.0, "bid": 75.0, "again": 105.0}
         self.worth_every = 60.0         # how often to look whether a sample of the worth is due
         self.clock_every = 15.0         # how often a running flipping clock is written down
         self.shot_check_every = 20.0    # how often to look whether a picture of the screen is due

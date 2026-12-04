@@ -78,7 +78,7 @@ _INPUT_UNSAFE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _FROM_SCHEDULER = frozenset((
     "settings", "host", "echo", "_loop", "stable_after", "base_backoff", "signin_min_runtime",
     "msa_code_lifetime", "outdated_check_every", "cofl_ask_every", "cofl_ask_after", "worth_every", "clock_every",
-    "shot_check_every", "shot_wait"))
+    "shot_check_every", "shot_wait", "cofl_pace"))
 
 
 class RunEnd:
@@ -218,6 +218,13 @@ class Instance:
         self._crash_loop_reported = False
         self._download_reported = False
         self._cofl_warned = False
+        # Coflnet's sign-in, followed up by the scheduler (see _cofl_step). Times are monotonic.
+        self._cofl_due: Optional[float] = None     # when Coflnet is asked next
+        self._cofl_since = 0.0                     # when the link that is waited for came
+        self._cofl_fast_until = 0.0                # the link was opened on the dashboard: ask often until then
+        self._cofl_followups = 0                   # questions left after a sign-in or a bid
+        self._cofl_bid = False                     # ... they are about a bid that was placed
+        self._cofl_who = ""                        # ... and whom they are about
         self._rotation_warned = False
         self._last_status_text = ""
 
@@ -400,7 +407,8 @@ class Instance:
         """Look after this account's TPM until the scheduler stops or the account is removed."""
         assert self._loop is not None
         self._tasks = [self._loop.create_task(self._network_loop()), self._loop.create_task(self._worth_loop()),
-                       self._loop.create_task(self._clock_loop()), self._loop.create_task(self._shots_loop())]
+                       self._loop.create_task(self._clock_loop()), self._loop.create_task(self._shots_loop()),
+                       self._loop.create_task(self._cofl_loop())]
         while not self._shutdown:
             try:
                 await self._main_loop()
@@ -660,6 +668,70 @@ class Instance:
     def request_cofl_login(self) -> bool:
         """Ask Coflnet (through TPM's console) for a fresh sign-in link."""
         return self.write_input("/cofl login")
+
+    # -- Coflnet's sign-in, finished by itself --------------------------------
+    #
+    # Somebody signs in to Coflnet on its website, with the link Coflnet printed. Coflnet
+    # does not always tell the bot's connection that this happened: the bot then stays on
+    # the free flip finder until it asks ("/cofl verify"), which makes Coflnet look again
+    # (Coflnet's SkyModCommands: VerifyCommand, ModLoginExtensions.SendLoginPrompt). So the
+    # scheduler asks, for as long as a link is out. Asked once more after the sign-in,
+    # Coflnet says whether it knows the Minecraft account as the owner's; if not it names a
+    # small bid, which TPM places by itself (tpm/TPM-bot/Verify.js, "autoVerify"), and after
+    # that bid it is asked again until it has seen it.
+
+    def cofl_link_opened(self) -> bool:
+        """The sign-in link was opened on the dashboard: somebody is signing in right now, so
+        Coflnet is asked often for the next minutes. False if no link is out."""
+        if not self.flips.cofl["logins"]:
+            return False
+        now = time.monotonic()
+        self._cofl_fast_until = now + self.cofl_pace["fast_for"]
+        self._cofl_due = now + self.cofl_pace["fast"]
+        return True
+
+    def _cofl_follow_up(self, who: str, times: int, after: float, bid: bool) -> None:
+        self._cofl_who, self._cofl_followups, self._cofl_bid = who, times, bid
+        self._cofl_due = time.monotonic() + after
+
+    def _cofl_step(self, now: Optional[float] = None) -> List[str]:
+        """Ask Coflnet if it is time to. Returns what was typed into TPM's console."""
+        now = time.monotonic() if now is None else now
+        cofl, pace = self.flips.cofl, self.cofl_pace
+        waiting = [entry["ign"] for entry in cofl["logins"]]
+        if not waiting and self._cofl_followups > 0 and self._cofl_bid and cofl["verify"] is None:
+            self._cofl_followups = 0            # Coflnet has seen the bid meanwhile
+        if not waiting and self._cofl_followups <= 0:
+            self._cofl_due = None
+            return []
+        if self._cofl_due is None:
+            self._cofl_due = now + pace["every"]
+        if now < self._cofl_due or not self.running or not cofl["connected"]:
+            return []                           # not yet, or nobody there to ask: as soon as there is
+        typed = []
+        for name in dict.fromkeys(waiting or [self._cofl_who]):
+            # With the account's name in front TPM knows whom it is for, with one account and with several.
+            line = ("%s /cofl verify" % name) if panel._NAME.match(name or "") else "/cofl verify"
+            if self.write_input(line):
+                typed.append(line)
+        if waiting:
+            if now < self._cofl_fast_until:
+                gap = pace["fast"]
+            else:
+                gap = pace["every"] if now - self._cofl_since < pace["slow_after"] else pace["slow"]
+            self._cofl_due = now + gap
+        else:
+            self._cofl_followups -= 1
+            self._cofl_due = now + pace["again"] if self._cofl_followups > 0 else None
+        return typed
+
+    async def _cofl_loop(self) -> None:
+        while True:
+            await asyncio.sleep(self.cofl_pace["tick"])
+            try:
+                self._cofl_step()
+            except Exception:
+                self.log.exception("could not follow up on Coflnet's sign-in")
 
     # ------------------------------------------------------------------
     # commands and waiting
@@ -944,6 +1016,7 @@ class Instance:
         self._decoder.reset()
         self.flips.reset_run()
         self.net.reset_run()
+        self._cofl_due, self._cofl_followups, self._cofl_fast_until = None, 0, 0.0
         self._flip_said = {}
         self.clock.set(False)
 
@@ -1053,6 +1126,7 @@ class Instance:
             else:
                 end.exit_code = code
         self._close_pty()
+        self.flips.end_run()            # nobody is connected to Coflnet any more (after its last words were read)
         end.error = self._last_error
         end.tail = "\n".join(self._tail)
         self._proc = None
@@ -1445,13 +1519,31 @@ class Instance:
                 self._notify(messages.cofl_not_linked(self._ctx()))
 
         elif kind == detectors.COFL_LOGIN_LINK:
-            self.flips.set_cofl_login(event.ign, event.url)
+            if self.flips.set_cofl_login(event.ign, event.url):
+                # A link nobody used yet: from now on Coflnet is asked whether somebody did.
+                now = time.monotonic()
+                self._cofl_since = now
+                first = now + self.cofl_pace["every"]
+                if self._cofl_due is None or self._cofl_due > first:
+                    self._cofl_due = first
 
         elif kind == detectors.COFL_SIGNED_IN:
+            waited = any(entry["ign"] in (event.ign, "") for entry in self.flips.cofl["logins"])
             self.flips.set_cofl_signed_in(event.ign)
+            if waited:
+                self.log.info("%s is signed in to Coflnet", event.ign)
+                # Asked once more, Coflnet says whether it knows the account as its owner's, and
+                # what it wants to see if not (a small bid, which TPM places by itself).
+                self._cofl_follow_up(event.ign, 1, self.cofl_pace["signed_in"], bid=False)
 
         elif kind == detectors.COFL_VERIFY:
             self.flips.set_cofl_verify(event.ign, event.code)
+
+        elif kind == detectors.COFL_BID:
+            # TPM placed the bid. Coflnet needs up to a minute to see it, and does not always
+            # say so by itself: it is asked, twice at most.
+            verify = self.flips.cofl.get("verify") or {}
+            self._cofl_follow_up(str(verify.get("ign") or self._cofl_who), 2, self.cofl_pace["bid"], bid=True)
 
     def _on_too_old(self, needs: str) -> None:
         if self._pending_end is not None and self._pending_end.kind == "outdated":

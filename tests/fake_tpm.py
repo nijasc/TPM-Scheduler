@@ -139,6 +139,56 @@ def main():
                         with open("SavedData/screen-%s.json.tmp" % words[0], "w") as handle:
                             json.dump(shot, handle)
                         os.replace("SavedData/screen-%s.json.tmp" % words[0], "SavedData/screen-%s.json" % words[0])
+        elif name == "cofl":
+            # Coflnet as a bot meets it that nobody signed in for: it hands out a link, and answers
+            # "/cofl verify" the way Coflnet's own code does (SkyModCommands, VerifyCommand.cs).
+            # How far the owner is stands in the file fake-cofl.txt:
+            #   (no file)   nobody signed in on Coflnet's website
+            #   signed      somebody did; Coflnet does not know the Minecraft account as theirs yet
+            #   verified    ... and it does
+            who = arg or "Notch"
+            link = "https://sky.coflnet.com/authmod?mcid=%s&conId=W25BxWMljQVrwAKc%%2bEv0Zk8%%3d" % who
+
+            def owner():
+                try:
+                    with open("fake-cofl.txt") as handle:
+                        return handle.read().strip()
+                except OSError:
+                    return ""
+
+            def prompt():
+                logmc("[Coflnet]:  Please click %s to login " % link)
+                logmc(" Until you do you are using the free version which will make less profit and your settings won't be saved ")
+
+            logmc("[TPM] Started cofl connection!")
+            prompt()
+            known = False       # whether this connection has taken the sign-in over
+            with open("/dev/tty", "r") as tty:
+                for line in tty:
+                    line = line.rstrip("\r\n")
+                    out("got: %s" % line)
+                    if line.split()[-2:] != ["/cofl", "verify"]:
+                        continue
+                    if not known:
+                        if not owner():
+                            logmc("You are not logged in. Please log in first.")
+                            prompt()
+                            continue
+                        known = True
+                        logmc("[Coflnet]: Hello %s (own**********@****l.com) " % who)
+                        logmc("You have PREMIUM PLUS until 2027-Jan-01 21:08 UTC")
+                        logmc("Login completed, please rerun the last command")
+                    elif owner() == "verified":
+                        logmc("You are verified. You can chat with /fc <message>")
+                    else:
+                        logmc("[Coflnet]: You connected from an unknown account. Please verify that you are indeed %s by bidding 868 "
+                              "on a random auction. Alternative create one ending in 868" % who)
+                        logmc("[Coflnet]: You are not verified yet. Please follow the instructions above to verify your account.")
+                        # what TPM's own verifier does with that (Verify.js), and Coflnet seeing the bid
+                        time.sleep(0.2)
+                        logmc("[TPM] Bid 868 coins for Coflnet's check. Coflnet needs up to a minute to notice.")
+                        with open("fake-cofl.txt", "w") as handle:
+                            handle.write("verified")
         elif name == "child":
             child = subprocess.Popen(["sleep", "300"])
             out("grandchild %d" % child.pid)

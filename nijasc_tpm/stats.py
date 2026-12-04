@@ -44,6 +44,9 @@ _COFL_CONNECTED = "[TPM] Started cofl connection!"
 _COFL_DOWN = "[TPM] Cofl connection stopped"
 _COFL_VERIFIED = re.compile(r"\b(?:successfully verified|(?:is|are) now verified|verification (?:was )?successful)",
                             re.IGNORECASE)
+# Coflnet's answer to "/cofl verify" for an account it knows as its owner's. It comes without
+# Coflnet's prefix; a line of chat starts with who wrote it and cannot begin like this.
+_COFL_IS_VERIFIED = "You are verified."
 MAX_COFL_LOGINS = 8
 
 KEEP_DAYS = 90
@@ -182,7 +185,7 @@ class Stats:
             self.cofl.update(connected=False, logins=[])
             return "cofl"
         # Coflnet's own lines only: chat from other people always starts with the sender.
-        if line.startswith("[Coflnet]") and _COFL_VERIFIED.search(line):
+        if (line.startswith("[Coflnet]") and _COFL_VERIFIED.search(line)) or line.startswith(_COFL_IS_VERIFIED):
             self.cofl["verify"] = None
             return "cofl"
         if line.startswith("[Coflnet]") or line.startswith("You "):
@@ -273,12 +276,17 @@ class Stats:
     def set_cofl_linked(self, linked: Optional[bool]) -> None:
         self.cofl["linked"] = linked
 
-    def set_cofl_login(self, ign: str, url: str) -> None:
-        """Coflnet printed a sign-in link (one per account; a new one replaces the old)."""
+    def set_cofl_login(self, ign: str, url: str) -> bool:
+        """Coflnet printed a sign-in link (one per account; a new one replaces the old).
+        True if that link was not known yet: Coflnet repeats the one it handed out."""
+        known = any(entry["ign"] == ign and entry["url"] == url for entry in self.cofl["logins"])
+        self.cofl["linked"] = False
+        if known:
+            return False
         logins = [entry for entry in self.cofl["logins"] if entry["ign"] != ign]
         logins.append({"ign": ign, "url": url, "at": time.time()})
         self.cofl["logins"] = logins[-MAX_COFL_LOGINS:]
-        self.cofl["linked"] = False
+        return True
 
     def set_cofl_signed_in(self, ign: str) -> None:
         """Coflnet greeted the account: it is signed in, so its link is used up."""
@@ -296,6 +304,11 @@ class Stats:
     def reset_run(self) -> None:
         """A new TPM process: connection facts start over."""
         self.cofl.update(connected=False, linked=None, logins=[], verify=None)
+
+    def end_run(self) -> None:
+        """The TPM process is gone, and with it its connection to Coflnet and the sign-in links
+        that belonged to that connection. What is known about the account stays."""
+        self.cofl.update(connected=False, logins=[])
 
     def _count(self, kind: str, coins_key: str, price: int, item: str, who: str) -> None:
         day = time.strftime("%Y-%m-%d")

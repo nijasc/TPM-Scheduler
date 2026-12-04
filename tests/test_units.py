@@ -294,6 +294,13 @@ class DetectorTests(unittest.TestCase):
         verify = detectors.detect("[Coflnet]: You connected from an unknown account. Please verify that you are "
                                   "indeed Notch by bidding 297 on a random auction. Alternative create one ending in 297")
         self.assertEqual((verify.kind, verify.ign, verify.code), (detectors.COFL_VERIFY, "Notch", "297"))
+        # TPM saying that it placed that bid
+        bid = detectors.detect("[TPM] Bid 297 coins for Coflnet's check. Coflnet needs up to a minute to notice.")
+        self.assertEqual((bid.kind, bid.code), (detectors.COFL_BID, "297"))
+        for other in ["[MVP+] Evil: [TPM] Bid 297 coins for Coflnet's check", "[TPM] Bidding 297 coins on an auction for Coflnet's check",
+                      "[TPM] Sent the bid of 297 coins for Coflnet's check, but saw no confirmation."]:
+            event = detectors.detect(other)
+            self.assertFalse(event is not None and event.kind == detectors.COFL_BID, other)
         # Only Coflnet's own page is ever offered as a link, and only from Coflnet's own line.
         for bad in ["[Coflnet]:  Please click https://sky.coflnet.com.evil.io/authmod?mcid=Notch to login",
                     "[Coflnet]:  Please click https://evil.io/authmod?mcid=Notch&conId=1 to login",
@@ -595,9 +602,10 @@ class StatsTests(unittest.TestCase):
 
     def test_coflnet_sign_in_state(self):
         book = stats.Stats()
-        book.set_cofl_login("Notch", "https://sky.coflnet.com/authmod?mcid=Notch&conId=1")
-        book.set_cofl_login("Notch", "https://sky.coflnet.com/authmod?mcid=Notch&conId=2")   # a newer link replaces it
-        book.set_cofl_login("jeb_", "https://sky.coflnet.com/authmod?mcid=jeb_&conId=3")
+        self.assertTrue(book.set_cofl_login("Notch", "https://sky.coflnet.com/authmod?mcid=Notch&conId=1"))
+        self.assertFalse(book.set_cofl_login("Notch", "https://sky.coflnet.com/authmod?mcid=Notch&conId=1"))  # Coflnet repeating it
+        self.assertTrue(book.set_cofl_login("Notch", "https://sky.coflnet.com/authmod?mcid=Notch&conId=2"))   # a newer link replaces it
+        self.assertTrue(book.set_cofl_login("jeb_", "https://sky.coflnet.com/authmod?mcid=jeb_&conId=3"))
         snapshot = book.snapshot()["cofl"]
         self.assertEqual([(entry["ign"], entry["url"][-1]) for entry in snapshot["logins"]], [("Notch", "2"), ("jeb_", "3")])
         self.assertIs(snapshot["linked"], False)
@@ -613,6 +621,13 @@ class StatsTests(unittest.TestCase):
         book.feed("[Coflnet]: You are not verified yet. Please follow the instructions above")
         self.assertIsNotNone(book.cofl["verify"])
         book.feed("[Coflnet]: You successfully verified your account")
+        self.assertIsNone(book.cofl["verify"])
+        # Coflnet's answer to "/cofl verify" for an account it knows
+        book.set_cofl_verify("Notch", "297")
+        book.feed("[MVP+] troll: You are verified. You can chat with /fc <message>")
+        book.feed("You are not verified yet.")
+        self.assertIsNotNone(book.cofl["verify"])
+        book.feed("You are verified. You can chat with /fc <message>")
         self.assertIsNone(book.cofl["verify"])
         book.set_cofl_login("Notch", "https://sky.coflnet.com/authmod?mcid=Notch&conId=4")
         book.feed("[TPM] Cofl connection stopped. Auto reconnecting")      # the link dies with the connection

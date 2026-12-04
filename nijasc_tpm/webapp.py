@@ -877,9 +877,14 @@ class WebApp:
     # -- Coflnet ----------------------------------------------------------
 
     def _cofl(self, body: Dict[str, Any]) -> Dict[str, Any]:
-        if body.get("action") != "login":
+        instance, action = self._pick(body.get("instance")), body.get("action")
+        if action == "opened":
+            # The sign-in link was opened on the page: the bot asks Coflnet often for a while,
+            # so that the sign-in is picked up within seconds of it.
+            return {"ok": True, "waiting": instance.cofl_link_opened()}
+        if action != "login":
             raise BadRequest(400, "Unknown action.")
-        if not self._pick(body.get("instance")).request_cofl_login():
+        if not instance.request_cofl_login():
             raise BadRequest(400, "TPM is not running right now, so Coflnet cannot be asked for a link.")
         return {"ok": True}
 
