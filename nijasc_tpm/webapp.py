@@ -317,6 +317,10 @@ class WebApp:
             if path == "/api/tunnel":
                 return Response.json(self._tunnel_view(), headers=no_store)
             if path == "/api/update":
+                # Somebody wants to read the notes: get them now if they are not there yet
+                # (right after a start, or with the regular check switched off).
+                if self.sup._update_info is None:
+                    await self.sup.check_self_update()
                 return Response.json(self.sup.update_details(), headers=no_store)
             if path == "/api/network":
                 return Response.json(self.sup.network_view(), headers=no_store)

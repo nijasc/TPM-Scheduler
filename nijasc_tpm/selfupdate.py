@@ -250,8 +250,18 @@ class Info:
         else:
             chosen = [release for release in self._all if is_newer(release.version, since)
                       and (upto is None or not is_newer(release.version, upto))]
-        return [{"version": release.version, "date": release.date, "page": release.page,
-                 "sections": parse_notes(release.notes)} for release in chosen[:10]]
+        return [self._entry(release) for release in chosen[:10]]
+
+    def history(self, count: int = 5) -> List[Dict[str, Any]]:
+        """The notes of the running version and the ones before it, newest first: what
+        "release notes" means when there is neither a pending update nor a recent one."""
+        chosen = [release for release in self._all if not is_newer(release.version, self.current)]
+        return [self._entry(release) for release in chosen[:count]]
+
+    @staticmethod
+    def _entry(release: Published) -> Dict[str, Any]:
+        return {"version": release.version, "date": release.date, "page": release.page,
+                "sections": parse_notes(release.notes)}
 
 
 def check(cache: Optional[Path] = None, *, force: bool = False, current: str = __version__) -> Info:

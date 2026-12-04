@@ -552,6 +552,7 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .changelog-release { display: grid; gap: 8px; }
 .changelog-title { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
 .changelog ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 13px; }
+.changelog .scope { display: inline-block; margin-right: 6px; padding: 0 6px; border-radius: 999px; background: hsl(var(--secondary)); font-size: 11px; font-weight: 600; }
 
 .check { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
 .check input { accent-color: hsl(var(--primary)); }

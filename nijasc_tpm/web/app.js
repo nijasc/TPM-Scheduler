@@ -1120,8 +1120,15 @@
     return h('div', { class: 'changelog' }, releases.map((release) => h('div', { class: 'changelog-release' },
       h('div', { class: 'row' }, h('span', { class: 'strong', text: 'Version ' + release.version }), release.date ? h('span', { class: 'muted small', text: release.date }) : null),
       release.sections.length
-        ? release.sections.map((section) => h('div', null, h('div', { class: 'changelog-title', text: section.title }), h('ul', null, section.items.map((item) => h('li', { text: item })))))
+        ? release.sections.map((section) => h('div', null, h('div', { class: 'changelog-title', text: section.title }), h('ul', null, section.items.map(changelogItem))))
         : h('p', { class: 'muted small', text: 'No notes.' }))));
+  }
+
+  /* "dashboard: worth over time" reads better with the part it is about set apart. */
+  function changelogItem(item) {
+    const match = /^([a-z][a-z0-9-]{1,20}): (.+)$/.exec(item);
+    if (!match) return h('li', { text: item });
+    return h('li', null, h('span', { class: 'scope', text: match[1] === 'tpm' ? 'TPM' : words(match[1]) }), match[2]);
   }
 
   function releasesLink(page) {
@@ -1132,9 +1139,20 @@
   async function showChangelog(which) {
     const data = await run(api('/api/update'));
     if (!data) return;
-    const recent = which === 'recent';
-    await confirmDialog({ title: recent ? 'What changed in this update' : 'New in nijasc-tpm ' + (data.status.latest || ''), confirm: 'Close', single: true,
-      body: h('div', { class: 'stack' }, changelogBody(recent ? data.recent : data.pending), releasesLink(data.page)) });
+    // What is asked for, or the next best thing: there is always something to read.
+    let title = 'Release notes of nijasc-tpm ' + (data.status.current || '');
+    let notes = data.history || [];
+    if (which === 'pending' && data.pending.length) {
+      title = 'New in nijasc-tpm ' + (data.status.latest || '');
+      notes = data.pending;
+    } else if (data.recent && data.recent.length) {
+      title = 'What changed in this update';
+      notes = data.recent;
+    }
+    const problem = !notes.length && data.status.check_error
+      ? h('p', { class: 'error-text', text: 'The notes could not be loaded from GitHub: ' + data.status.check_error }) : null;
+    await confirmDialog({ title: title, confirm: 'Close', single: true,
+      body: h('div', { class: 'stack' }, problem || changelogBody(notes), releasesLink(data.page)) });
   }
 
   async function installUpdate() {

@@ -429,6 +429,7 @@ class Supervisor:
             "pending": info.changelog() if info is not None else [],
             "recent": info.changelog(since=done["from"], upto=done["to"])
             if info is not None and done else [],
+            "history": info.history() if info is not None else [],
             "page": page,
             "how_to": selfupdate.how_to(self.update["mode"])
             if self.update["mode"] in (selfupdate.MANUAL, selfupdate.CHECKOUT) else "",

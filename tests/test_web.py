@@ -672,6 +672,16 @@ class StaticFileTests(unittest.TestCase):
         self.assertIn(selfupdate.UPDATE_COMMAND, (support.REPO / "README.md").read_text())
         self.assertTrue((support.REPO / "update.sh").exists())
 
+    def test_release_notes_always_have_something_to_show(self):
+        text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
+        notes = text[text.index("async function showChangelog(which)"):text.index("async function installUpdate()")]
+        # pending if asked for and there, else what the last update brought, else the installed version's notes
+        self.assertLess(notes.index("let notes = data.history || [];"), notes.index("notes = data.pending;"))
+        self.assertLess(notes.index("notes = data.pending;"), notes.index("notes = data.recent;"))
+        self.assertIn("'The notes could not be loaded from GitHub: ' + data.status.check_error", notes)
+        self.assertIn("section.items.map(changelogItem)", text)
+        self.assertIn("match[1] === 'tpm' ? 'TPM' : words(match[1])", text)
+
     def test_version_is_shown_in_the_header(self):
         text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
         shell = text[text.index("function renderShell()"):text.index("function openTab(")]
@@ -1271,3 +1281,25 @@ class AfterUpdateTests(WebBase):
         status, data, _ = await self.call("GET", "/api/update")
         self.assertEqual([entry["version"] for entry in data["recent"]], [__version__, "1.0.0"])
         self.assertEqual(data["pending"], [])
+        # and, whatever was or was not updated, the notes of what is running and what came before
+        self.assertEqual([entry["version"] for entry in data["history"]], [__version__, "1.0.0", "0.9.0"])
+        self.assertEqual(data["history"][0]["sections"], [{"title": "Features", "items": ["brand new"]}])
+
+    async def test_notes_are_there_the_moment_somebody_asks(self):
+        # right after a start nothing has been looked up yet (and with the check switched off, never)
+        await self.login()
+        self.sup._update_info = None
+        self.sup.settings.values["check_for_updates"] = False
+        calls = self.releases.api_calls
+        status, data, _ = await self.call("GET", "/api/update")
+        self.assertEqual(status, 200)
+        self.assertEqual([entry["version"] for entry in data["recent"]], [__version__, "1.0.0"])
+        self.assertEqual(data["history"][0]["version"], __version__)
+        self.assertLessEqual(self.releases.api_calls, calls + 1)
+        # GitHub being down is said, not hidden behind an empty list
+        self.sup._update_info = None
+        self.paths.self_release_cache.unlink()
+        self.releases.status = 503
+        status, data, _ = await self.call("GET", "/api/update")
+        self.assertEqual((status, data["recent"], data["history"]), (200, [], []))
+        self.assertIn("503", data["status"]["check_error"])
