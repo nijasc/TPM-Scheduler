@@ -28,6 +28,7 @@ No `curl`? Use `wget -qO- https://raw.githubusercontent.com/nijasc/TPM-Scheduler
 - [The guided setup](#the-guided-setup)
 - [Everyday commands](#everyday-commands)
 - [Web dashboard](#web-dashboard)
+- [Several accounts](#several-accounts)
 - [What it watches for](#what-it-watches-for)
 - [Discord messages](#discord-messages)
 - [Settings](#settings)
@@ -52,6 +53,9 @@ No `curl`? Use `wget -qO- https://raw.githubusercontent.com/nijasc/TPM-Scheduler
   time zone. The Microsoft sign-in code is posted too, so you can sign in from your phone.
 - **Web dashboard**: live status, flip statistics, TPM's console (read and type), account and
   Coflnet management, all settings. Password protected, reachable through Cloudflare Tunnel.
+- **Several accounts**, each a bot of its own: its own TPM, settings, Coflnet link and
+  statistics. What happens to one does not touch the others; the dashboard shows each one and
+  all of them together. See [several accounts](#several-accounts).
   A fresh install is finished in the browser with a step-by-step wizard: Minecraft account,
   Discord, start, Microsoft sign-in, Coflnet link.
 - **Updates itself.** New versions of nijasc-tpm are announced on the dashboard with their
@@ -132,6 +136,7 @@ Run the setup again whenever you like. It keeps what is there and only asks abou
 | `nijasc-tpm send /stats` | Type one line into TPM's console |
 | `nijasc-tpm config` | Show all settings. `config set KEY VALUE`, `config edit`, `config tpm` (TPM's own file) |
 | `nijasc-tpm web` | Dashboard address and state. `web enable`, `web disable`, `web password`, `web tunnel` |
+| `nijasc-tpm account` | The accounts. `account add NAME`, `account remove NAME`; see [several accounts](#several-accounts) |
 | `nijasc-tpm update` | Look for a new TPM version now |
 | `nijasc-tpm test-webhook` | Send a test message to Discord |
 | `nijasc-tpm doctor` | Check that everything is in order |
@@ -139,7 +144,8 @@ Run the setup again whenever you like. It keeps what is there and only asks abou
 | `nijasc-tpm self-update` | Update nijasc-tpm itself to the newest release. `--check` only looks and shows the changelog |
 | `nijasc-tpm uninstall` | Remove the service and the program. `--purge` also deletes the bot folder |
 
-On a system-wide install, run them with `sudo`.
+On a system-wide install, run them with `sudo`. With several accounts, `--account NAME` in front
+of a command says which one it is for: `nijasc-tpm --account Steve pause 2h`.
 
 ## Web dashboard
 
@@ -169,8 +175,8 @@ small row below it.
 - **Settings**
   - *General*: restart schedule, alerts, the watchdog timings, the tunnel, the installed
     version of nijasc-tpm with **Update everything**, and links.
-  - *Accounts*: add or remove Minecraft accounts, Discord ID and webhooks, and the Coflnet
-    session (replace it to reuse a linked account, or reset it).
+  - *Accounts*: add or remove accounts; and per account its Minecraft name, Discord ID and
+    webhooks, and the Coflnet session (replace it to reuse a linked account, or reset it).
   - *TPM config*: every TPM setting as a form, or the whole file as text.
   - *Coflnet*: connection, plan, and the flip settings Coflnet uses.
 - Buttons for **restart**, **pause** and **resume**, and the Microsoft sign-in code when one is
@@ -303,6 +309,36 @@ timers less than 15 ms late and flips arriving within 80 ms without a Coflnet de
 good. Coflnet's free flip finder always counts as the bottleneck, because it gets flips later.
 `nijasc-tpm config set network_checks false` stops the checks of Hypixel and Coflnet.
 
+### Several accounts
+
+Every account is a bot of its own. It has its own folder, its own TPM process, its own TPM
+config, Coflnet session and saved Microsoft login, its own console, statistics and restarts.
+A crash, a kick, a pause or a ban of one account does nothing to the others. What the accounts
+share is nijasc-tpm itself: its settings (restart schedule, alerts, timings), the dashboard, the
+tunnel and the one downloaded TPM program.
+
+**Adding one:** in the dashboard under *Settings > Accounts*, type the Minecraft name and press
+*Add account*; or on the server `nijasc-tpm account add NAME`. The new account starts with the
+TPM settings of an existing one (as itself, and with a Coflnet session of its own), or with
+TPM's defaults. Its TPM starts at once and asks for its Microsoft sign-in; the code appears on
+the Overview. Coflnet has to be linked for it as well, and a paid Coflnet plan covers the
+accounts Coflnet says it covers: that is decided on Coflnet's side.
+
+**Looking at them:** with more than one account the top bar of the dashboard gets a switch.
+
+- *All accounts*: the Overview shows what they have together (purse, on auction, total), and
+  every account in a row with its skin, its state, what it is worth and what it earned today,
+  with buttons to pause or restart that one. Items and Statistics show all accounts too.
+- *One account*: every page is about that account alone, as it always was.
+
+**Removing one:** *Settings > Accounts > Remove*, or `nijasc-tpm account remove NAME`. Its TPM is
+stopped and its folder is deleted: its settings, its saved login, its statistics. This cannot
+be undone.
+
+Each TPM takes a few hundred megabytes of memory; sixteen accounts is the most one scheduler
+looks after. An install from before this existed keeps working unchanged: its account is
+simply the first one.
+
 ### Reaching it
 
 The dashboard listens only on the server itself (`127.0.0.1:8717`). A
@@ -334,7 +370,7 @@ TPM only says what is going on through what it prints, so nijasc-tpm reads every
 | Situation | How it is noticed | What happens |
 | --- | --- | --- |
 | TPM crashes or exits | The process ends; exit code or signal is known | Restart after 5s, then 10s, 20s … up to `max_backoff`. Alert with the error and the last lines. A loud alert after 5 failures in a row |
-| Kicked from Hypixel | TPM prints the kick but keeps running with a dead bot | Reconnect after `kick_restart_delay`. With several accounts, the others keep flipping until then |
+| Kicked from Hypixel | TPM prints the kick but keeps running with a dead bot | Reconnect after `kick_restart_delay`. Other accounts are not touched |
 | You log into the account yourself | The kick reason says so | Stay offline for `other_location_delay` so the bot does not kick you back. `pause` for longer |
 | Possible ban | The kick reason mentions a ban | One more try to confirm. If the login is then refused: stop, alert, wait for `resume` |
 | Login never completes | No "logged in" within `startup_timeout` (TPM prints nothing when a login is refused) | Restart, with a warning that grows louder if it keeps happening |
@@ -460,7 +496,12 @@ logs/  SavedData/     written by TPM (SavedData/panel-<account>.json is what the
 .minecraft/           the saved Microsoft login (TPM runs with this folder as its home)
 .cloudflared/         tunnel credentials, when you use your own domain
 .nijasc-tpm/          control socket, logs, statistics, dashboard password hash, cloudflared
+accounts/<name>/      every further account: a folder like this one for it alone (config.json5,
+                      logs/, SavedData/, .minecraft/, .nijasc-tpm/ with its console log and
+                      statistics, and a link to the TPM program)
 ```
+
+The first account lives in the bot folder itself, where it always did.
 
 The program itself is in `/opt/nijasc-tpm` (or `~/.local/share/nijasc-tpm`), the command in
 `/usr/local/bin/nijasc-tpm` (or `~/.local/bin`).
@@ -548,8 +589,10 @@ python3 -m unittest discover -s tests   # the test-suite (standard library only)
 
 The tests run the real supervisor, CLI, guided setup, installer and self-update against stand-ins
 for TPM, Discord, GitHub, `cloudflared` and `systemctl` (`tests/fake_*.py`, `tests/support.py`);
-they need no network and no root. The dashboard's script is plain JavaScript with no build step;
-`tests/jscheck.py` checks its structure, since the project has no JavaScript runtime.
+they need no network and no root. The dashboard's script is plain JavaScript with no build step.
+`tests/jscheck.py` checks its structure, and CI runs it for real: in jsdom, a stand-in for a
+browser, against answers recorded from the real API (`tests/web/`; `cd tests/web && npm install
+&& npm test` where there is Node).
 
 ### Commits and releases
 
@@ -585,6 +628,7 @@ nijasc_tpm/messages     the Discord messages      notifier, webhook: delivery
 nijasc_tpm/updater      download and verify TPM   tunnel: cloudflared
 nijasc_tpm/selfupdate   nijasc-tpm's own updates  service: systemd, the update helper
 nijasc_tpm/wizard       guided setup (terminal)   web/: the page, with the browser wizard
+nijasc_tpm/accounts     the folders of further accounts
 nijasc_tpm/webapp       dashboard API             httpd: its small HTTP server
 nijasc_tpm/cli          the command               control: socket between CLI and supervisor
 tools/check_commit.py   commit message check      .github/: tests, TPM build, releases
