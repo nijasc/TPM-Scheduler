@@ -880,6 +880,10 @@ class ReleaseToolingTests(unittest.TestCase):
         self.assertNotIn("cache: npm", build)
         self.assertIn("npm install", build)
         ci = (support.REPO / ".github" / "workflows" / "ci.yml").read_text()
+        # a failed run says which check failed: the annotation is all that is readable without a login
+        self.assertIn('if ! python -m unittest discover -s tests 2>&1 | tee test.log; then', ci)
+        self.assertIn('echo "::error title=Python tests failed::${summary}"', ci)
+        self.assertIn("set -uo pipefail", ci)
         for needed in ['python: ["3.9", "3.13"]', "python -m unittest discover -s tests",
                        "tools/check_commit.py --range", "uses: ./.github/actions/build-tpm"]:
             self.assertIn(needed, ci, needed)

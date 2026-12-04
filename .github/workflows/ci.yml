@@ -23,7 +23,15 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: Run the test-suite (standard library only, no network)
-        run: python -m unittest discover -s tests
+        run: |
+          set -uo pipefail
+          # The output is kept so that a failure can say which check failed and why: the
+          # annotation is all that can be read of a run without signing in to GitHub.
+          if ! python -m unittest discover -s tests 2>&1 | tee test.log; then
+            summary="$(grep -A14 -E "^(FAIL|ERROR): " test.log | grep -v -E "^(-{10,}|={10,})$" | head -80 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            echo "::error title=Python tests failed::${summary}"
+            exit 1
+          fi
 
   tpm:
     name: Build TPM
