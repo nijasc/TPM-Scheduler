@@ -1,0 +1,353 @@
+#!/usr/bin/env bash
+# nijasc-tpm installer.
+#
+#   curl -fsSL https://raw.githubusercontent.com/nijasc/TPM-Scheduler/main/install.sh | bash
+#
+# Run it as root (or with sudo) for a system-wide install: the bot then runs as
+# its own unprivileged user in a sandboxed systemd service. Run it as a normal
+# user and everything stays in your home folder.
+#
+# It needs nothing but bash: a suitable Python is found or installed, the
+# program is downloaded and unpacked with Python itself (no git, tar or unzip),
+# and then `nijasc-tpm setup` guides you through the rest.
+#
+# Options (after `bash -s --` when piping):
+#   --no-setup     install only, do not start the guided setup
+#   --upgrade      update an existing install and restart it (used by self-update)
+#   --ref NAME     branch or tag to install (default: main)
+#   anything else  is passed on to `nijasc-tpm setup` (e.g. --web, --yes --ign Name)
+
+set -euo pipefail
+
+main() {
+  REPO="${NIJASC_TPM_REPO:-nijasc/TPM-Scheduler}"
+  REF="${NIJASC_TPM_REF:-main}"
+  APP_NAME="nijasc-tpm"
+  RUN_SETUP=1
+  UPGRADE=0
+  SETUP_ARGS=()
+
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --no-setup) RUN_SETUP=0 ;;
+      --upgrade) UPGRADE=1; RUN_SETUP=0 ;;
+      --ref) shift; REF="${1:-}" ;;
+      --ref=*) REF="${1#--ref=}" ;;
+      -h|--help) usage; exit 0 ;;
+      *) SETUP_ARGS+=("$1") ;;
+    esac
+    shift
+  done
+
+  setup_colours
+  case "$REF" in ''|*[!A-Za-z0-9._/-]*|*..*) die "Invalid --ref '$REF'." ;; esac
+  case "$REPO" in ''|*[!A-Za-z0-9._/-]*|*..*) die "Invalid repository '$REPO'." ;; esac
+
+  [ "$(uname -s)" = "Linux" ] || die "nijasc-tpm runs on Linux only (this is $(uname -s))."
+
+  if [ "$(id -u)" -eq 0 ]; then
+    IS_ROOT=1
+    PREFIX="${NIJASC_TPM_PREFIX:-/opt/$APP_NAME}"
+    BIN_DIR="${NIJASC_TPM_BIN_DIR:-/usr/local/bin}"
+  else
+    IS_ROOT=0
+    PREFIX="${NIJASC_TPM_PREFIX:-${XDG_DATA_HOME:-$HOME/.local/share}/$APP_NAME}"
+    BIN_DIR="${NIJASC_TPM_BIN_DIR:-$HOME/.local/bin}"
+  fi
+  case "$PREFIX$BIN_DIR" in *[!A-Za-z0-9._/@+-]*) die "The install path contains unusual characters: $PREFIX" ;; esac
+
+  say ""
+  say "${BOLD}nijasc-tpm installer${RESET}"
+  if [ "$IS_ROOT" -eq 1 ]; then
+    info "Installing system-wide into $PREFIX"
+  else
+    info "Installing for $(id -un) into $PREFIX (run with sudo for a system-wide install)"
+  fi
+
+  ensure_python
+  case "$PYTHON" in /*) ;; *) die "Unexpected Python path: $PYTHON" ;; esac
+  case "$PYTHON" in *[!A-Za-z0-9._/@+-]*) die "The Python path contains unusual characters: $PYTHON" ;; esac
+  ensure_runtime_libraries
+  install_program
+  write_launcher
+
+  ok "Installed $("$BIN_DIR/$APP_NAME" --version 2>/dev/null || echo "$APP_NAME")"
+  path_hint
+
+  if [ "$UPGRADE" -eq 1 ]; then
+    if "$BIN_DIR/$APP_NAME" status --json >/dev/null 2>&1 </dev/null; then
+      info "Restarting the scheduler so it runs the new version"
+      "$BIN_DIR/$APP_NAME" restart --service </dev/null || warn "Could not restart it. Run: $APP_NAME restart --service"
+    fi
+    ok "Update finished"
+    return 0
+  fi
+
+  if [ "$RUN_SETUP" -eq 0 ]; then
+    say ""
+    say "Next step:  ${BOLD}$APP_NAME setup${RESET}"
+    return 0
+  fi
+
+  # The guided setup asks questions. When this script is piped into bash, stdin
+  # is the script itself, so talk to the terminal directly.
+  if [ -t 0 ]; then
+    exec "$BIN_DIR/$APP_NAME" setup ${SETUP_ARGS[@]+"${SETUP_ARGS[@]}"}
+  elif wants_no_questions || ! { : </dev/tty; } 2>/dev/null; then
+    if wants_no_questions; then
+      exec "$BIN_DIR/$APP_NAME" setup ${SETUP_ARGS[@]+"${SETUP_ARGS[@]}"} </dev/null
+    fi
+    say ""
+    say "There is no terminal to ask questions on. Finish with:  ${BOLD}$APP_NAME setup${RESET}"
+    return 0
+  else
+    exec "$BIN_DIR/$APP_NAME" setup ${SETUP_ARGS[@]+"${SETUP_ARGS[@]}"} </dev/tty
+  fi
+}
+
+usage() {
+  sed -n '2,18p' "${BASH_SOURCE[0]:-/dev/null}" 2>/dev/null | sed 's/^# \{0,1\}//' || true
+}
+
+setup_colours() {
+  if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != "dumb" ]; then
+    BOLD=$'\033[1m'; RED=$'\033[31m'; GREEN=$'\033[32m'; YELLOW=$'\033[33m'; CYAN=$'\033[36m'; RESET=$'\033[0m'
+  else
+    BOLD=""; RED=""; GREEN=""; YELLOW=""; CYAN=""; RESET=""
+  fi
+}
+
+say() { printf '%s\n' "$*"; }
+info() { printf '  %s•%s %s\n' "$CYAN" "$RESET" "$*"; }
+ok() { printf '  %s✓%s %s\n' "$GREEN" "$RESET" "$*"; }
+warn() { printf '  %s!%s %s\n' "$YELLOW" "$RESET" "$*" >&2; }
+die() { printf '\n%serror:%s %s\n' "$RED" "$RESET" "$*" >&2; exit 1; }
+
+wants_no_questions() {
+  local arg
+  for arg in ${SETUP_ARGS[@]+"${SETUP_ARGS[@]}"}; do
+    case "$arg" in -y|--yes) return 0 ;; esac
+  done
+  return 1
+}
+
+# ---------------------------------------------------------------------------
+# Python
+# ---------------------------------------------------------------------------
+
+python_ok() {
+  "$1" -I -c '
+import sys
+if sys.version_info < (3, 9):
+    sys.exit(1)
+import asyncio, fcntl, hashlib, json, logging.handlers, pty, ssl, tarfile, termios, urllib.request
+' >/dev/null 2>&1
+}
+
+find_python() {
+  local candidate resolved
+  for candidate in ${NIJASC_TPM_PYTHON:-} python3 python3.13 python3.12 python3.11 python3.10 python3.9; do
+    resolved="$(command -v "$candidate" 2>/dev/null || true)"
+    if [ -n "$resolved" ] && python_ok "$resolved"; then
+      PYTHON="$resolved"
+      return 0
+    fi
+  done
+  return 1
+}
+
+pkg_install() {
+  # pkg_install <package>...  : install with whatever package manager exists.
+  if command -v dnf >/dev/null 2>&1; then
+    dnf -y -q install "$@" </dev/null
+  elif command -v yum >/dev/null 2>&1; then
+    yum -y -q install "$@" </dev/null
+  elif command -v apt-get >/dev/null 2>&1; then
+    if [ -z "${APT_UPDATED:-}" ]; then
+      DEBIAN_FRONTEND=noninteractive apt-get -qq update </dev/null || true
+      APT_UPDATED=1
+    fi
+    DEBIAN_FRONTEND=noninteractive apt-get -y -qq install --no-install-recommends "$@" </dev/null
+  elif command -v zypper >/dev/null 2>&1; then
+    zypper --non-interactive --quiet install "$@" </dev/null
+  elif command -v pacman >/dev/null 2>&1; then
+    pacman -Sy --noconfirm --needed "$@" </dev/null
+  elif command -v apk >/dev/null 2>&1; then
+    apk add --quiet "$@" </dev/null
+  else
+    return 127
+  fi
+}
+
+ensure_python() {
+  PYTHON=""
+  if find_python; then
+    ok "Python: $PYTHON ($("$PYTHON" -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])'))"
+    return 0
+  fi
+  if [ "$IS_ROOT" -ne 1 ]; then
+    die "Python 3.9 or newer is needed but was not found.
+Install it (for example: sudo dnf install python3.11, or sudo apt install python3)
+or run this installer with sudo so it can do that for you."
+  fi
+  info "Python 3.9 or newer was not found; installing it"
+  local package
+  if command -v dnf >/dev/null 2>&1 || command -v yum >/dev/null 2>&1; then
+    # RHEL/AlmaLinux/Rocky 8 ship Python 3.6 as "python3"; newer ones are separate packages.
+    for package in python3 python3.12 python3.11 python39; do
+      pkg_install "$package" >/dev/null 2>&1 || continue
+      find_python && break
+    done
+  elif command -v apt-get >/dev/null 2>&1; then
+    pkg_install python3 ca-certificates >/dev/null 2>&1 || true
+  elif command -v pacman >/dev/null 2>&1; then
+    pkg_install python >/dev/null 2>&1 || true
+  else
+    pkg_install python3 >/dev/null 2>&1 || true
+  fi
+  find_python || die "Could not install Python 3.9 or newer automatically.
+Please install it with your system's package manager and run this installer again."
+  ok "Python: $PYTHON ($("$PYTHON" -c 'import sys; print("%d.%d.%d" % sys.version_info[:3])'))"
+}
+
+ensure_runtime_libraries() {
+  # HTTPS needs certificate authorities; TPM (a Node.js program) needs libstdc++.
+  if ! "$PYTHON" -I -c 'import ssl, sys; sys.exit(0 if ssl.create_default_context().cert_store_stats()["x509_ca"] else 1)' >/dev/null 2>&1; then
+    if [ "$IS_ROOT" -eq 1 ]; then
+      info "Installing certificate authorities (needed for HTTPS)"
+      pkg_install ca-certificates >/dev/null 2>&1 || warn "Could not install ca-certificates; downloads may fail."
+    else
+      warn "No certificate authorities found; downloads may fail. Install the ca-certificates package."
+    fi
+  fi
+  if command -v ldconfig >/dev/null 2>&1 && ! ldconfig -p 2>/dev/null | grep -q 'libstdc++\.so\.6'; then
+    if [ "$IS_ROOT" -eq 1 ]; then
+      info "Installing libstdc++ (needed by TPM)"
+      if command -v apt-get >/dev/null 2>&1; then
+        pkg_install libstdc++6 >/dev/null 2>&1 || warn "Could not install libstdc++6."
+      else
+        pkg_install libstdc++ >/dev/null 2>&1 || warn "Could not install libstdc++."
+      fi
+    else
+      warn "libstdc++ was not found. TPM needs it; install the libstdc++ package."
+    fi
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# the program itself
+# ---------------------------------------------------------------------------
+
+install_program() {
+  local source_dir="" staging="$PREFIX/app.new" script_dir=""
+  if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
+    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    [ -f "$script_dir/nijasc_tpm/__init__.py" ] && [ -f "$script_dir/nijasc-tpm" ] && source_dir="$script_dir"
+  fi
+
+  umask 022
+  mkdir -p "$PREFIX" "$BIN_DIR"
+  rm -rf "$staging"
+  mkdir "$staging"
+  # Files are created inside the destination (not moved in from /tmp) so that
+  # SELinux gives them the labels of the place they live in.
+  if [ -n "$source_dir" ] && [ -z "${NIJASC_TPM_FORCE_DOWNLOAD:-}" ]; then
+    info "Copying the program from $source_dir"
+    cp -R "$source_dir/nijasc_tpm" "$staging/nijasc_tpm"
+    cp "$source_dir/nijasc-tpm" "$staging/nijasc-tpm"
+    for extra in LICENSE README.md install.sh; do
+      [ -f "$source_dir/$extra" ] && cp "$source_dir/$extra" "$staging/$extra"
+    done
+    find "$staging" -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
+  else
+    local url="${NIJASC_TPM_TARBALL_URL:-https://codeload.github.com/$REPO/tar.gz/$REF}"
+    info "Downloading nijasc-tpm ($REF)"
+    "$PYTHON" -I - "$url" "$staging" <<'PYTHON_EOF' || die "Could not download nijasc-tpm. Check the internet connection and try again."
+import io, os, sys, tarfile, urllib.request
+
+url, dest = sys.argv[1], sys.argv[2]
+KEEP = ("nijasc_tpm", "nijasc-tpm", "LICENSE", "README.md", "install.sh")
+LIMIT = 30 * 1024 * 1024
+if not (url.startswith("https://") or url.startswith("http://127.0.0.1:")):
+    sys.exit("refusing to download from %r" % url)
+try:
+    request = urllib.request.Request(url, headers={"User-Agent": "nijasc-tpm-installer"})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        data = response.read(LIMIT + 1)
+except Exception as exc:
+    sys.exit("download failed: %s" % exc)
+if len(data) > LIMIT:
+    sys.exit("the download is unexpectedly large")
+count = 0
+try:
+    archive = tarfile.open(fileobj=io.BytesIO(data), mode="r:gz")
+    for member in archive:
+        parts = member.name.split("/")[1:]          # drop the top-level folder
+        if not parts or parts[0] not in KEEP:
+            continue
+        if any(part in ("", ".", "..") for part in parts) or "__pycache__" in parts:
+            continue
+        target = os.path.join(dest, *parts)
+        if member.isdir():
+            os.makedirs(target, exist_ok=True)
+        elif member.isreg():                          # links and devices are never unpacked
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            source = archive.extractfile(member)
+            with open(target, "wb") as out:
+                out.write(source.read())
+            os.chmod(target, 0o755 if member.mode & 0o100 else 0o644)
+            count += 1
+except Exception as exc:
+    sys.exit("could not unpack the download: %s" % exc)
+if not os.path.isfile(os.path.join(dest, "nijasc_tpm", "__init__.py")) or \
+        not os.path.isfile(os.path.join(dest, "nijasc-tpm")):
+    sys.exit("the download does not contain nijasc-tpm")
+PYTHON_EOF
+  fi
+
+  [ -f "$staging/nijasc_tpm/__init__.py" ] || die "The program files are incomplete; nothing was changed."
+  chmod 755 "$staging/nijasc-tpm"
+  "$PYTHON" -I "$staging/nijasc-tpm" --version >/dev/null 2>&1 </dev/null \
+    || die "The new version does not start with $PYTHON; the previous install was left untouched."
+  "$PYTHON" -I -m compileall -q "$staging" >/dev/null 2>&1 </dev/null || true
+
+  rm -rf "$PREFIX/app.old"
+  if [ -d "$PREFIX/app" ]; then
+    mv "$PREFIX/app" "$PREFIX/app.old"
+  fi
+  mv "$staging" "$PREFIX/app"
+  rm -rf "$PREFIX/app.old"
+}
+
+write_launcher() {
+  local launcher="$BIN_DIR/$APP_NAME" tmp="$BIN_DIR/.$APP_NAME.tmp.$$"
+  # -I: Python ignores PYTHON* variables and the current folder, so nothing but
+  # the installed code can be imported, even when run through sudo.
+  printf '%s\n' '#!/bin/sh' "# $APP_NAME launcher, written by install.sh" \
+    "exec '$PYTHON' -I '$PREFIX/app/nijasc-tpm' \"\$@\"" > "$tmp"
+  chmod 755 "$tmp"
+  mv -f "$tmp" "$launcher"
+
+  if [ "$IS_ROOT" -eq 1 ]; then
+    # On RHEL-like systems sudo does not search /usr/local/bin.
+    if [ "$BIN_DIR" = "/usr/local/bin" ] && [ -r /etc/os-release ] \
+        && grep -Eqi '^(ID|ID_LIKE)=.*(rhel|fedora|centos|almalinux|rocky)' /etc/os-release; then
+      ln -sf "$launcher" "/usr/bin/$APP_NAME" 2>/dev/null || true
+    fi
+    if command -v restorecon >/dev/null 2>&1; then
+      restorecon -RF "$PREFIX" "$launcher" >/dev/null 2>&1 || true
+    fi
+  fi
+}
+
+path_hint() {
+  case ":$PATH:" in
+    *":$BIN_DIR:"*) ;;
+    *)
+      warn "$BIN_DIR is not on your PATH, so type the full path for now: $BIN_DIR/$APP_NAME"
+      info "To fix that for new shells: echo 'export PATH=\"$BIN_DIR:\$PATH\"' >> ~/.profile"
+      ;;
+  esac
+}
+
+main "$@"

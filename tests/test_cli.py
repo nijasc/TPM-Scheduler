@@ -1,0 +1,696 @@
+"""End to end: the real `nijasc-tpm` command, the guided setup and the installer."""
+
+import http.client
+import http.server
+import io
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tarfile
+import threading
+import time
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import support  # noqa: E402
+
+from nijasc_tpm import control, settings as settings_mod, tpmconfig, tunnel, updater  # noqa: E402
+from nijasc_tpm.paths import Paths  # noqa: E402
+
+REPO = support.REPO
+ENTRY = [sys.executable, "-I", str(support.ENTRY)]
+FAKE_CLOUDFLARED = str(REPO / "tests" / "fake_cloudflared.py")
+
+
+class CliBase(unittest.TestCase):
+    def setUp(self):
+        self.root = support.make_home("cli")
+        self.fake_home = self.root / "home"
+        self.fake_home.mkdir()
+        self.home = self.fake_home / "nijasc-tpm"
+        self.github = support.FakeGitHub()
+        self.discord = support.FakeDiscord()
+        self.env = support.cli_env(self.fake_home, NIJASC_TPM_RELEASE_API=self.github.api,
+                                   NIJASC_TPM_CLOUDFLARED_BIN=FAKE_CLOUDFLARED)
+        self.terminal = None
+
+    def tearDown(self):
+        if self.terminal is not None:
+            self.terminal.close()
+        for candidate in (self.home, self.root / "custom"):
+            support.stop_scheduler(candidate)
+        self.github.close()
+        self.discord.close()
+        support.cleanup(self.root)
+
+    def cli(self, *args, **kwargs):
+        return support.run_cli(list(args), self.env, **kwargs)
+
+    def status(self):
+        result = self.cli("status", "--json")
+        return json.loads(result.stdout), result.returncode
+
+    def wait_state(self, wanted, timeout=20):
+        def check():
+            data, _ = self.status()
+            return data["status"] and data["status"]["state"] == wanted
+        support.wait_blocking(check, timeout, "state %s" % wanted)
+
+    def scenario(self, *runs, home=None):
+        home = home or self.home
+        # the marker folder makes this a bot folder already (setup refuses folders with other content)
+        (home / ".nijasc-tpm").mkdir(parents=True, exist_ok=True)
+        support.write_scenario(home, *runs)
+
+
+class EverydayCommandTests(CliBase):
+    def test_whole_life_without_questions(self):
+        self.scenario("try:Notch; in:Notch; echo")
+        result = self.cli("setup", "--yes", "--ign", "Notch", "--webhook", self.discord.url,
+                          "--discord-id", "123456789012345678", "--restart-every", "6h", "--no-wait", timeout=120)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        for expected in ["Checking this machine", "Downloaded and verified TPM 1.2.3", "The scheduler is running", "Setup is complete"]:
+            self.assertIn(expected, result.stdout)
+        paths = Paths(self.home)
+        config = tpmconfig.read(paths.tpm_config)
+        self.assertEqual(config["igns"], ["Notch"])
+        self.assertEqual(config["discordID"], "123456789012345678")
+        self.assertEqual(settings_mod.load(paths.settings)[0].restart_every, 21600)
+        self.assertTrue((self.home / "TPM-1.2.3-linux").exists())
+        for private in (paths.tpm_config, paths.settings):
+            self.assertEqual(os.stat(private).st_mode & 0o777, 0o600, private)
+        self.assertEqual(os.stat(self.home).st_mode & 0o777, 0o700)
+
+        self.wait_state("online")
+        data, code = self.status()
+        self.assertEqual(code, 0)
+        self.assertEqual(data["status"]["logged_in"], ["Notch"])
+        self.assertEqual(data["service"], "none")
+        text = self.cli("status").stdout
+        for expected in ["online as Notch", "TPM", "1.2.3", "Planned restart", "Alerts", "on (Discord)", str(self.home)]:
+            self.assertIn(expected, text)
+        self.assertNotIn(self.discord.url.rsplit("/", 1)[-1], text)
+
+        self.assertIn("Paused for 30m", self.cli("pause", "30m").stdout)
+        self.wait_state("paused")
+        self.assertIn("Paused", self.cli("status").stdout)
+        self.assertEqual(self.cli("resume").returncode, 0)
+        self.wait_state("online")
+
+        self.assertEqual(self.cli("send", "/stats", "now").returncode, 0)
+        support.wait_blocking(lambda: "got: /stats now" in self.cli("logs", "-n", "20").stdout, 10, "the sent line")
+        self.assertIn("online as Notch", self.cli("logs", "--scheduler").stdout)
+
+        result = self.cli("config", "set", "restart_every", "2h")
+        self.assertIn("Saved restart_every", result.stdout)
+        self.assertIn("nijasc-tpm restart", result.stdout)
+        self.assertEqual(self.cli("config", "set", "restart_every", "whenever").returncode, 1)
+        self.assertEqual(self.cli("config", "set", "nonsense", "1").returncode, 1)
+        shown = self.cli("config").stdout
+        self.assertIn("restart_every", shown)
+        self.assertIn("2h", shown)
+        self.assertNotIn(self.discord.url.rsplit("/", 1)[-1], shown)
+        self.assertEqual(self.cli("config", "path").stdout.split(), [str(paths.settings), str(paths.tpm_config)])
+
+        self.assertEqual(self.cli("restart").returncode, 0)
+        support.wait_blocking(lambda: (self.status()[0]["status"] or {}).get("stats", {}).get("starts", 0) >= 3, 15, "the restart")
+        self.wait_state("online")
+        self.assertGreater(self.status()[0]["status"]["restart_every"], 7000)        # 2h is in effect
+
+        self.assertIn("newest version", self.cli("update").stdout)
+        self.assertEqual(self.cli("test-webhook").returncode, 0)
+        self.assertIn("✅ Webhook works", self.discord.titles())
+        doctor = self.cli("doctor")
+        self.assertIn("Scheduler: online", doctor.stdout)
+        self.assertIn("TPM config: account Notch", doctor.stdout)
+
+        self.assertEqual(self.cli("stop").returncode, 0)
+        data, code = self.status()
+        self.assertEqual((data["running"], code), (False, 3))
+        self.assertIn("not running", self.cli("status").stdout)
+        self.assertIn("Already running", (self.cli("start"), self.cli("start"))[1].stdout)
+        self.wait_state("online")
+
+        result = self.cli("uninstall", "--purge", "--yes")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertFalse(self.home.exists())
+        self.assertEqual(self.status()[1], 3)
+        self.assertIn("🛑 Stopped", self.discord.titles())
+
+    def test_helpful_errors_before_setup(self):
+        for args in (["restart"], ["pause"], ["logs"], ["config"], ["update"], ["web"], ["start"], ["console"]):
+            result = self.cli(*args)
+            self.assertNotEqual(result.returncode, 0, args)
+            self.assertIn("setup", result.stdout, args)
+            self.assertNotIn("Traceback", result.stdout)
+        self.assertIn("Not set up yet", self.cli().stdout)
+        self.assertEqual(self.cli("stop").returncode, 0)
+        self.assertEqual(self.cli("pause", "soon").returncode, 1)
+        self.assertEqual(self.cli("setup", "--yes").returncode, 2)                # no account given
+        self.assertIn("needs an answer", self.cli("setup", "--yes").stdout)
+        self.assertEqual(self.cli("setup", "--yes", "--ign", "bad name").returncode, 1)
+        self.assertIn("usage", self.cli("definitely-not-a-command").stdout)
+
+    def test_custom_folder_is_remembered(self):
+        custom = self.root / "custom"
+        self.scenario("try:Notch; in:Notch; chat", home=custom)
+        result = self.cli("--home", str(custom), "setup", "--yes", "--ign", "Notch", "--no-wait")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertFalse(self.home.exists())
+        data, _ = self.status()                                                 # no --home needed afterwards
+        self.assertEqual(data["home"], str(custom))
+        self.assertTrue(data["running"])
+        other = dict(self.env, NIJASC_TPM_HOME=str(self.root / "elsewhere"))
+        self.assertEqual(json.loads(support.run_cli(["status", "--json"], other).stdout)["home"], str(self.root / "elsewhere"))
+
+    def test_existing_tpm_folder_is_taken_over(self):
+        old = self.root / "old-tpm"
+        (old / "SavedData").mkdir(parents=True)
+        (old / "config.json5").write_text('{\n  //mine\n  "igns": ["Steve"], "delay": 123, "session": "old-session-1234",\n}')
+        (old / "SavedData" / "abc.json").write_text('{"queue": []}')
+        os.symlink("/etc/passwd", str(old / "SavedData" / "evil.json"))        # never followed
+        cache = self.fake_home / ".minecraft" / "nmp-cache"
+        cache.mkdir(parents=True)
+        (cache / "deadbeef_live-cache.json").write_text('{"token": "t"}')
+        self.scenario("try:Steve; in:Steve; chat")
+        result = self.cli("setup", "--yes", "--no-wait", cwd=old)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Imported", result.stdout)
+        config = tpmconfig.read(self.home / "config.json5")
+        self.assertEqual((config["igns"], config["delay"], config["session"]), (["Steve"], 123, "old-session-1234"))
+        self.assertEqual((self.home / "SavedData" / "abc.json").read_text(), '{"queue": []}')
+        self.assertFalse((self.home / "SavedData" / "evil.json").exists())
+        copied = self.home / ".minecraft" / "nmp-cache" / "deadbeef_live-cache.json"
+        self.assertEqual(copied.read_text(), '{"token": "t"}')
+        self.assertEqual(os.stat(copied).st_mode & 0o777, 0o600)
+        self.wait_state("online")
+
+    def test_folders_with_other_content_are_refused(self):
+        documents = self.root / "documents"
+        documents.mkdir()
+        (documents / "thesis.txt").write_text("important")
+        result = self.cli("--home", str(documents), "setup", "--yes", "--ign", "Notch", "--no-wait")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("already contains other files", result.stdout)
+        self.assertEqual(sorted(p.name for p in documents.iterdir()), ["thesis.txt"])
+        # a link to such a folder is no way around it, and "/" style paths are refused outright
+        link = self.root / "innocent"
+        os.symlink(str(documents), str(link))
+        result = self.cli("--home", str(link), "setup", "--yes", "--ign", "Notch", "--no-wait")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(str(documents), result.stdout)
+        self.assertEqual(self.cli("--home", "/etc", "setup", "--yes", "--ign", "Notch").returncode, 1)
+        self.assertEqual(sorted(p.name for p in documents.iterdir()), ["thesis.txt"])
+
+    def test_console_command(self):
+        self.scenario("try:Notch; in:Notch; echo")
+        self.assertEqual(self.cli("setup", "--yes", "--ign", "Notch", "--no-wait").returncode, 0)
+        self.wait_state("online")
+        self.terminal = support.Terminal(ENTRY + ["console"], self.env)
+        self.terminal.expect("Connected to TPM's console")
+        self.terminal.expect("Notch logged in!")
+        self.terminal.send("/ping")
+        self.terminal.expect("got: /ping")
+        os.kill(self.terminal.proc.pid, 2)                                       # Ctrl-C
+        self.assertEqual(self.terminal.finish(10), 0)
+        self.assertIn("The bot keeps running", self.terminal.output)
+        self.assertEqual(self.status()[0]["status"]["state"], "online")
+
+    def test_download_trouble_does_not_stop_the_setup(self):
+        self.github.api_status = 500
+        self.scenario("try:Notch; in:Notch; chat")
+        result = self.cli("setup", "--yes", "--ign", "Notch", "--no-wait")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Could not download TPM", result.stdout)
+        self.wait_state("waiting")                                               # the service keeps trying
+        self.github.api_status = 200
+        self.assertEqual(self.cli("resume").returncode, 0)
+        self.wait_state("online", 30)
+
+
+class GuidedSetupTests(CliBase):
+    def start(self, *args):
+        self.terminal = support.Terminal(ENTRY + ["setup"] + list(args), self.env)
+        return self.terminal
+
+    def test_terminal_setup_with_sign_in(self):
+        self.scenario("try:Notch; msa:WXYZ7788; sleep:1.5; signedin; sleep:0.3; in:Notch; chat")
+        term = self.start()
+        term.expect("Checking this machine")
+        term.expect("Bot folder")
+        term.answer("Continue?", "")
+        term.expect("How would you like to do the rest?")
+        term.answer("choice [1]:", "1")
+        term.answer("Minecraft name", "not a name!")
+        term.expect("3 to 16 letters")
+        term.answer("Minecraft name", "Notch")
+        term.answer("Add another account?", "")
+        term.answer("Your Discord user ID", "12345")
+        term.expect("17 to 20 digits")
+        term.answer("Your Discord user ID", "")
+        term.answer("Discord webhook URL for TPM", "https://example.com/not-a-webhook")
+        term.expect("not a Discord webhook URL")
+        term.answer("Discord webhook URL for TPM", self.discord.url)
+        term.answer("Restart TPM every", "6h")
+        term.expect("Where should alerts go?")
+        term.answer("choice [1]:", "")
+        term.answer("Turn on the web dashboard?", "n")
+        term.expect("Downloaded and verified TPM 1.2.3")
+        term.expect("The scheduler is running")
+        term.expect("Sign in with Microsoft")
+        term.expect("https://www.microsoft.com/link")
+        term.expect("WXYZ7788")
+        term.expect("Notch is logged in and flipping", 30)
+        term.expect("All done")
+        term.expect("nijasc-tpm status")
+        self.assertEqual(term.finish(), 0)
+        self.assertNotIn("Traceback", term.output)
+        config = tpmconfig.read(self.home / "config.json5")
+        self.assertEqual((config["igns"], config["webhook"]), (["Notch"], self.discord.url))
+        loaded = settings_mod.load(self.home / "nijasc-tpm.json")[0]
+        self.assertEqual((loaded.restart_every, loaded["web_enabled"], loaded["webhook_url"]), (21600, False, ""))
+        self.assertEqual(self.status()[0]["status"]["state"], "online")
+        titles = self.discord.titles()
+        self.assertEqual(titles[0], "🔐 Microsoft sign-in needed")
+        self.assertIn("🟢 Online", titles)
+
+    def test_running_it_again_keeps_everything(self):
+        self.scenario("try:Notch; in:Notch; chat")
+        self.assertEqual(self.cli("setup", "--yes", "--ign", "Notch", "--restart-every", "12h", "--no-wait").returncode, 0)
+        self.wait_state("online")
+        term = self.start()
+        term.answer("Continue?", "")
+        term.expect("Account: Notch")
+        term.answer("Change the account?", "")
+        term.answer("Your Discord user ID", "")
+        term.answer("Discord webhook URL for TPM", "")
+        term.answer("Restart TPM every [12h]", "")
+        term.answer("Discord webhook URL for alerts", "")
+        term.answer("Turn on the web dashboard?", "n")
+        term.expect("TPM 1.2.3 is already here")
+        term.expect("Notch is logged in and flipping", 30)
+        self.assertEqual(term.finish(), 0)
+        self.assertEqual(settings_mod.load(self.home / "nijasc-tpm.json")[0].restart_every, 43200)
+
+    def test_browser_setup_with_quick_link(self):
+        self.scenario("try:Notch; in:Notch; chat")
+        term = self.start()
+        term.answer("Continue?", "")
+        term.expect("How would you like to do the rest?")
+        term.answer("choice [1]:", "2")
+        term.expect("Web dashboard")
+        term.expect("Dashboard password")
+        term.answer("choice [1]:", "1")
+        term.expect("How do you want to reach the dashboard from outside?")
+        term.answer("choice [1]:", "1")
+        term.expect("Dashboard: on, with a quick link")
+        term.expect("The scheduler is running")
+        term.expect("The dashboard is ready. Finish the setup in your browser:")
+        term.expect("https://quiet-river-fake-1234.trycloudflare.com")
+        term.expect("Password")
+        self.assertEqual(term.finish(), 0)
+        self.assertNotIn("Traceback", term.output)
+        password = re.search(r"\b([a-z2-9]{5}(?:-[a-z2-9]{5}){3})\b", term.output).group(1)
+
+        # ... and now the rest really happens through the dashboard
+        port = settings_mod.load(self.home / "nijasc-tpm.json")[0]["web_port"]
+        self.assertEqual(self.status()[0]["status"]["state"], "needs attention")
+        self.assertFalse((self.home / "config.json5").exists())
+
+        def call(method, path, body=None, cookie=""):
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+            headers = {"Cookie": cookie} if cookie else {}
+            data = None
+            if body is not None:
+                data = json.dumps(body)
+                headers.update({"Content-Type": "application/json", "Origin": "http://127.0.0.1:%d" % port})
+            conn.request(method, path, body=data, headers=headers)
+            response = conn.getresponse()
+            payload = json.loads(response.read() or b"{}")
+            conn.close()
+            return response.status, payload, response.getheader("Set-Cookie") or ""
+
+        self.assertEqual(call("POST", "/api/login", {"password": "wrong-wrong-wrong"})[0], 401)
+        status, _, cookie = call("POST", "/api/login", {"password": password})
+        self.assertEqual(status, 200)
+        cookie = cookie.split(";")[0]
+        self.assertTrue(call("GET", "/api/state", cookie=cookie)[1]["setup_needed"])
+        self.assertEqual(call("POST", "/api/account", {"igns": ["Notch"], "discord_id": "", "webhook": "", "start": True}, cookie)[0], 200)
+        self.wait_state("online", 30)                                           # TPM was downloaded and started
+        self.assertTrue((self.home / "TPM-1.2.3-linux").exists())
+        state = call("GET", "/api/state", cookie=cookie)[1]
+        self.assertFalse(state["setup_needed"])
+        self.assertEqual(state["tunnel"]["url"], "https://quiet-river-fake-1234.trycloudflare.com")
+
+    def test_own_domain_tunnel_with_one_click(self):
+        self.scenario("try:Notch; in:Notch; chat")
+        self.assertEqual(self.cli("setup", "--yes", "--ign", "Notch", "--no-wait", "--dashboard").returncode, 0)
+        self.wait_state("online")
+        self.terminal = term = support.Terminal(ENTRY + ["web", "tunnel"], self.env)
+        term.expect("How do you want to reach the dashboard from outside?")
+        term.answer("choice [", "2")
+        term.answer("Address for the dashboard", "not a hostname")
+        term.expect("tpm.example.com")
+        term.answer("Address for the dashboard", "https://TPM.Example.com/")
+        term.expect("One click: authorise your domain")
+        term.expect("https://dash.cloudflare.com/argotunnel?aud=&callback=")
+        time.sleep(0.5)
+        self.assertIsNone(term.proc.poll())                                     # waiting for the click
+        (self.home / "dns-exists").write_text("")
+        (self.home / "approve-login").write_text("")                            # the user clicked
+        term.expect("Cloudflare authorised the domain")
+        term.expect("Created the tunnel nijasc-tpm-")
+        term.answer("already has a DNS record", "y")
+        term.expect("Created the DNS record for tpm.example.com")
+        term.expect("Tunnel: your own domain")
+        term.expect("https://tpm.example.com")
+        self.assertEqual(term.finish(), 0)
+        folder = self.home / ".cloudflared"
+        self.assertFalse((folder / "cert.pem").exists())                        # the account-wide key is not kept
+        secrets = tunnel.load_secrets(Paths(self.home))
+        self.assertTrue((folder / (secrets["tunnel_id"] + ".json")).exists())
+        self.assertEqual(self.status()[0]["status"]["tunnel"]["state"], "running")
+        calls = [json.loads(line)["argv"] for line in (self.home / "fake-cloudflared.log").read_text().splitlines()]
+        self.assertIn(["tunnel", "route", "dns", "--overwrite-dns", secrets["tunnel_id"], "tpm.example.com"], calls)
+        self.assertIn("https://tpm.example.com", self.cli("web").stdout)
+
+    def test_token_tunnel_and_password_commands(self):
+        self.scenario("try:Notch; in:Notch; chat")
+        self.assertEqual(self.cli("setup", "--yes", "--ign", "Notch", "--no-wait").returncode, 0)
+        self.wait_state("online")
+        token = "eyJ" + "A" * 180
+        result = self.cli("web", "tunnel", "token", "--token", "cloudflared service install " + token,
+                          "--hostname", "bot.example.org", "--yes")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Dashboard password (shown only once)", result.stdout)     # one was created on the way
+        self.assertIn("https://bot.example.org", result.stdout)
+        self.assertNotIn(token, result.stdout)
+        self.assertNotIn(token, (self.home / "nijasc-tpm.json").read_text())
+        self.assertEqual(os.stat(self.home / ".nijasc-tpm" / "web.json").st_mode & 0o777, 0o600)
+        first_hash = tunnel.load_secrets(Paths(self.home))["password"]
+        self.assertTrue(first_hash.startswith("pbkdf2_sha256$600000$"))
+        result = self.cli("web", "password", "--generate")
+        self.assertIn("Everyone is signed out", result.stdout)
+        self.assertNotEqual(tunnel.load_secrets(Paths(self.home))["password"], first_hash)
+        self.assertEqual(self.cli("web", "tunnel", "token", "--token", "short", "--yes").returncode, 1)
+        self.assertEqual(self.cli("web", "disable").returncode, 0)
+        support.wait_blocking(lambda: not self.status()[0]["status"]["web"]["listening"], 10, "the dashboard to stop")
+        self.assertIn("The dashboard is off", self.cli("web").stdout)
+
+
+class FakeSystemdTests(CliBase):
+    """The systemd user-service path, with stand-ins for systemctl and loginctl."""
+
+    def test_user_service_is_written_enabled_and_started(self):
+        bin_dir = self.root / "bin"
+        bin_dir.mkdir()
+        log = self.root / "systemctl.log"
+        (bin_dir / "systemctl").write_text("""#!%s
+import os, subprocess, sys
+args = sys.argv[1:]
+open(%r, "a").write(" ".join(args) + "\\n")
+if args == ["--version"]:
+    print("systemd 252 (252.4-1)")
+elif args[:2] == ["--user", "start"] or args[:2] == ["--user", "restart"]:
+    unit = open(os.path.expanduser("~/.config/systemd/user/nijasc-tpm.service")).read()
+    command = [line.split("=", 1)[1] for line in unit.splitlines() if line.startswith("ExecStart=")][0].split()
+    home = [line.split("NIJASC_TPM_HOME=", 1)[1] for line in unit.splitlines() if "NIJASC_TPM_HOME=" in line][0]
+    subprocess.Popen(command + ["--no-echo"], env=dict(os.environ, NIJASC_TPM_HOME=home), cwd=home,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+elif args[:2] == ["--user", "is-active"]:
+    print("active")
+elif args[:2] == ["--user", "is-enabled"]:
+    print("enabled")
+""" % (sys.executable, str(log)))
+        (bin_dir / "loginctl").write_text("#!/bin/sh\necho \"$@\" >> %s\ncase \"$1\" in show-user) echo Linger=no;; esac\n" % (str(log) + ".loginctl"))
+        for tool in ("systemctl", "loginctl"):
+            (bin_dir / tool).chmod(0o755)
+        self.env["PATH"] = "%s:%s" % (bin_dir, self.env["PATH"])
+        self.scenario("try:Notch; in:Notch; chat")
+        if not os.path.isdir("/run/systemd/system"):
+            self.skipTest("this machine has no systemd")
+        result = self.cli("setup", "--yes", "--ign", "Notch", "--no-wait")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("systemd user service", result.stdout)
+        self.assertIn("The service will stop when you log out", result.stdout)
+        self.assertIn("loginctl enable-linger", result.stdout)
+        unit_path = self.fake_home / ".config" / "systemd" / "user" / "nijasc-tpm.service"
+        unit = unit_path.read_text()
+        self.assertIn("ExecStart=%s -I %s run" % (sys.executable, support.ENTRY), unit)
+        self.assertIn("WorkingDirectory=%s" % self.home, unit)
+        self.assertIn("Type=notify", unit)
+        self.assertEqual(os.stat(unit_path).st_mode & 0o777, 0o644)
+        calls = log.read_text().splitlines()
+        for expected in ["--user daemon-reload", "--user enable nijasc-tpm.service", "--user start nijasc-tpm.service"]:
+            self.assertIn(expected, calls)
+        self.wait_state("online")
+        status = self.cli("status").stdout
+        self.assertIn("systemd (user): active, enabled", status)
+        result = self.cli("uninstall", "--yes")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertFalse(unit_path.exists())
+        self.assertIn("--user disable --now nijasc-tpm.service", log.read_text())
+        self.assertTrue(self.home.exists())                                     # kept without --purge
+
+
+class NotifyProtocolTests(CliBase):
+    def test_systemd_is_told_ready_status_and_alive(self):
+        import socket
+
+        self.scenario("try:Notch; in:Notch; chat")
+        support.configure(self.home)
+        support.install_fake_tpm(self.home)
+        address = self.root / "notify.sock"
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        with control._usable_address(address) as usable:
+            listener.bind(usable)
+        listener.settimeout(0.2)
+        environment = dict(self.env, NOTIFY_SOCKET=str(address), WATCHDOG_USEC="1500000")
+        proc = subprocess.Popen(ENTRY + ["--home", str(self.home), "run", "--no-echo"], env=environment,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        messages = []
+        try:
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                try:
+                    messages.append(listener.recv(4096).decode())
+                except OSError:
+                    pass
+                if "READY=1" in messages and messages.count("WATCHDOG=1") >= 3 and "STATUS=online as Notch" in messages:
+                    break
+            proc.terminate()
+            proc.wait(20)
+            try:
+                while True:
+                    messages.append(listener.recv(4096).decode())
+            except OSError:
+                pass
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            listener.close()
+        self.assertIn("READY=1", messages)
+        self.assertGreaterEqual(messages.count("WATCHDOG=1"), 3)
+        self.assertIn("STATUS=online as Notch", messages)
+        self.assertIn("STOPPING=1", messages)
+        self.assertEqual(proc.returncode, 0)
+        # TPM itself must not see systemd's notification socket
+        self.assertEqual(support.runs(self.home)[0]["env_leak"], [])
+
+
+class InstallerTests(unittest.TestCase):
+    def setUp(self):
+        self.root = support.make_home("inst")
+        self.fake_home = self.root / "home"
+        self.fake_home.mkdir()
+        self.env = support.cli_env(self.fake_home)
+        self.prefix = self.fake_home / ".local" / "share" / "nijasc-tpm"
+        self.launcher = self.fake_home / ".local" / "bin" / "nijasc-tpm"
+        self.server = None
+
+    def tearDown(self):
+        if self.server is not None:
+            self.server.shutdown()
+            self.server.server_close()
+        support.cleanup(self.root)
+
+    def install(self, *args, env=None, script=None, piped=False):
+        environment = dict(self.env)
+        environment.update(env or {})
+        script = script or str(REPO / "install.sh")
+        if piped:
+            return subprocess.run(["bash", "-s", "--"] + list(args), input=Path(script).read_text(), env=environment,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=120,
+                                  cwd=str(self.root))
+        return subprocess.run(["bash", script] + list(args), env=environment, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=120)
+
+    def tarball(self, hostile=False, broken=False):
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+            top = "TPM-Scheduler-main"
+            for path in sorted(list((REPO / "nijasc_tpm").rglob("*")) + [REPO / "nijasc-tpm", REPO / "LICENSE", REPO / "README.md", REPO / "install.sh"]):
+                if "__pycache__" in path.parts or not path.is_file():
+                    continue
+                name = "%s/%s" % (top, path.relative_to(REPO))
+                data = path.read_bytes()
+                if broken and path.name == "cli.py":
+                    data = b"def broken(:\n"
+                info = tarfile.TarInfo(name)
+                info.size = len(data)
+                info.mode = 0o755 if os.access(str(path), os.X_OK) else 0o644
+                archive.addfile(info, io.BytesIO(data))
+            extra = tarfile.TarInfo(top + "/tests/should_not_be_installed.py")
+            extra.size = 1
+            archive.addfile(extra, io.BytesIO(b"x"))
+            if hostile:
+                for name in ["%s/nijasc_tpm/../../escaped.txt" % top, "/abs-escaped.txt", "%s/../escaped2.txt" % top]:
+                    info = tarfile.TarInfo(name)
+                    info.size = 4
+                    archive.addfile(info, io.BytesIO(b"evil"))
+                link = tarfile.TarInfo(top + "/nijasc_tpm/passwd-link")
+                link.type = tarfile.SYMTYPE
+                link.linkname = "/etc/passwd"
+                archive.addfile(link)
+                device = tarfile.TarInfo(top + "/nijasc_tpm/device")
+                device.type = tarfile.CHRTYPE
+                archive.addfile(device)
+        return buffer.getvalue()
+
+    def serve(self, payload):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):  # noqa: N802
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        return "http://127.0.0.1:%d/main.tar.gz" % self.server.server_address[1]
+
+    def test_install_from_a_checkout(self):
+        result = self.install("--no-setup")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Installed nijasc-tpm 2", result.stdout)
+        self.assertIn("is not on your PATH", result.stdout)
+        self.assertIn("nijasc-tpm setup", result.stdout)
+        self.assertTrue((self.prefix / "app" / "nijasc_tpm" / "cli.py").exists())
+        self.assertTrue((self.prefix / "app" / "nijasc_tpm" / "web" / "app.js").exists())
+        self.assertFalse((self.prefix / "app" / "tests").exists())
+        self.assertFalse(list(self.prefix.glob("app.new")) + list(self.prefix.glob("app.old")))
+        launcher = self.launcher.read_text()
+        self.assertIn(" -I ", launcher)
+        version = subprocess.run([str(self.launcher), "version"], env=self.env, stdout=subprocess.PIPE, universal_newlines=True)
+        self.assertIn(str(self.prefix / "app"), version.stdout)
+
+    def test_installed_copy_ignores_hostile_surroundings(self):
+        self.assertEqual(self.install("--no-setup").returncode, 0)
+        trap = self.root / "trap"
+        trap.mkdir()
+        for name in ("json.py", "argparse.py", "nijasc_tpm.py"):
+            (trap / name).write_text("raise SystemExit('HIJACKED by %s')\n" % name)
+        environment = dict(self.env, PYTHONPATH=str(trap), PYTHONSTARTUP=str(trap / "json.py"), PYTHONHOME="/nonexistent")
+        result = subprocess.run([str(self.launcher), "version"], env=environment, cwd=str(trap),
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertNotIn("HIJACKED", result.stdout)
+
+    def test_download_install_skips_everything_dangerous(self):
+        url = self.serve(self.tarball(hostile=True))
+        result = self.install("--no-setup", env={"NIJASC_TPM_FORCE_DOWNLOAD": "1", "NIJASC_TPM_TARBALL_URL": url})
+        self.assertEqual(result.returncode, 0, result.stdout)
+        app = self.prefix / "app"
+        self.assertTrue((app / "nijasc_tpm" / "supervisor.py").exists())
+        for unwanted in [app / "tests", app / "nijasc_tpm" / "passwd-link", app / "nijasc_tpm" / "device",
+                         self.prefix / "escaped.txt", self.prefix / "escaped2.txt", app / "escaped.txt", Path("/abs-escaped.txt")]:
+            self.assertFalse(os.path.lexists(str(unwanted)), unwanted)
+        found = [p for p in self.root.rglob("*escaped*")]
+        self.assertEqual(found, [])
+        self.assertEqual(subprocess.run([str(self.launcher), "--version"], env=self.env, stdout=subprocess.PIPE).returncode, 0)
+
+    def test_piped_like_curl(self):
+        url = self.serve(self.tarball())
+        result = self.install("--no-setup", env={"NIJASC_TPM_TARBALL_URL": url}, piped=True)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Downloading nijasc-tpm (main)", result.stdout)
+        self.assertTrue(self.launcher.exists())
+        # with setup: no terminal on stdin and --yes given, so it runs without asking
+        result = self.install("--yes", "--ign", "Notch", "--no-service", "--no-download", env={"NIJASC_TPM_TARBALL_URL": url}, piped=True)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Setup is complete", result.stdout)
+        self.assertEqual(tpmconfig.read(self.fake_home / "nijasc-tpm" / "config.json5")["igns"], ["Notch"])
+
+    def test_broken_update_leaves_the_working_install_alone(self):
+        self.assertEqual(self.install("--no-setup").returncode, 0)
+        before = (self.prefix / "app" / "nijasc_tpm" / "cli.py").read_bytes()
+        url = self.serve(self.tarball(broken=True))
+        result = self.install("--upgrade", env={"NIJASC_TPM_FORCE_DOWNLOAD": "1", "NIJASC_TPM_TARBALL_URL": url})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("previous install was left untouched", result.stdout)
+        self.assertEqual((self.prefix / "app" / "nijasc_tpm" / "cli.py").read_bytes(), before)
+        self.assertEqual(subprocess.run([str(self.launcher), "--version"], env=self.env, stdout=subprocess.PIPE).returncode, 0)
+        for bad_url in ["http://127.0.0.1:19/none.tar.gz", "ftp://example.com/x", "file:///etc/passwd"]:
+            result = self.install("--upgrade", env={"NIJASC_TPM_FORCE_DOWNLOAD": "1", "NIJASC_TPM_TARBALL_URL": bad_url})
+            self.assertNotEqual(result.returncode, 0, bad_url)
+        self.assertEqual((self.prefix / "app" / "nijasc_tpm" / "cli.py").read_bytes(), before)
+
+    def test_upgrade_and_uninstall(self):
+        self.assertEqual(self.install("--no-setup").returncode, 0)
+        marker = self.prefix / "app" / "stale-file"
+        marker.write_text("old")
+        result = self.install("--upgrade")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Update finished", result.stdout)
+        self.assertFalse(marker.exists())                                       # replaced, not merged
+        result = subprocess.run([str(self.launcher), "uninstall", "--yes"], env=self.env, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertFalse(self.prefix.exists())
+        self.assertFalse(self.launcher.exists())
+
+    def test_too_old_python_is_explained(self):
+        bin_dir = self.root / "oldbin"
+        bin_dir.mkdir()
+        for name in ("python3", "python3.9", "python3.10", "python3.11", "python3.12", "python3.13"):
+            (bin_dir / name).write_text("#!/bin/sh\nexit 1\n")       # like Python 3.6: fails the version check
+            (bin_dir / name).chmod(0o755)
+        tools = self.root / "tools"
+        tools.mkdir()
+        for tool in ("bash", "sh", "id", "uname", "sed", "mkdir", "rm", "cp", "mv", "chmod", "find", "dirname", "cat", "grep", "ln", "printf"):
+            target = shutil.which(tool)
+            if target:
+                os.symlink(target, str(tools / tool))
+        result = self.install("--no-setup", env={"PATH": "%s:%s" % (bin_dir, tools)})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Python 3.9 or newer is needed", result.stdout)
+        self.assertIn("sudo", result.stdout)
+        self.assertFalse(self.prefix.exists())
+
+    def test_bad_arguments(self):
+        for args in (["--ref", "main; rm -rf /"], ["--ref", "../x"], ["--ref", ""]):
+            result = self.install(*args, "--no-setup")
+            self.assertNotEqual(result.returncode, 0, args)
+            self.assertIn("Invalid --ref", result.stdout)
+        result = self.install("--no-setup", env={"NIJASC_TPM_PREFIX": str(self.root / "has space")})
+        self.assertNotEqual(result.returncode, 0)
+
+    def test_entry_point_refuses_old_python_politely(self):
+        source = (REPO / "nijasc-tpm").read_text()
+        import ast
+        ast.parse(source, feature_version=(3, 6))                                # must at least parse on old Pythons
+        self.assertIn("needs Python 3.9 or newer", source)
+        shim = (REPO / "nijasc_tpm" / "_ptyshim.py").read_text()
+        ast.parse(shim, feature_version=(3, 6))
+
+
+if __name__ == "__main__":
+    unittest.main()

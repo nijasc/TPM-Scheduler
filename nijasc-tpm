@@ -1,0 +1,24 @@
+#!/usr/bin/env python3
+"""Entry point of nijasc-tpm. Kept free of modern syntax so that an old Python
+can still print a helpful message instead of a syntax error."""
+
+import os
+import sys
+
+if sys.version_info < (3, 9):
+    sys.stderr.write(
+        "nijasc-tpm needs Python 3.9 or newer, but this is Python %d.%d.\n"
+        "Run the installer again; it finds or installs a newer Python:\n"
+        "  curl -fsSL https://raw.githubusercontent.com/nijasc/TPM-Scheduler/main/install.sh | bash\n"
+        % (sys.version_info[0], sys.version_info[1])
+    )
+    sys.exit(1)
+
+# Started with `python3 -I`: nothing from the environment or the current folder
+# is importable, only the code that sits next to this file.
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+
+from nijasc_tpm.cli import main  # noqa: E402
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,7 +1,12 @@
-# IDEA
-.idea
-.venv
+# Python
+__pycache__/
+*.py[cod]
 
-# PyInstaller
-build
-dist
+# Editors
+.idea/
+.vscode/
+.venv/
+
+# Local test output
+/build/
+/dist/

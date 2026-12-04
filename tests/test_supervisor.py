@@ -1,0 +1,510 @@
+"""The supervisor against a stand-in TPM: every situation it has to handle."""
+
+import asyncio
+import json
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import support  # noqa: E402
+from support import RunningSupervisor, wait_for  # noqa: E402
+
+from nijasc_tpm import control, settings as settings_mod, supervisor as sup_mod, tpmconfig  # noqa: E402
+
+MSA = ("To sign in, use a web browser to open the page https://www.microsoft.com/link "
+       "and use the code %s or visit http://microsoft.com/link?otc=%s")
+
+
+class Base(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.home = support.make_home("sup")
+        support.install_fake_tpm(self.home)
+        self.discord = support.FakeDiscord()
+
+    def tearDown(self):
+        self.discord.close()
+        support.cleanup(self.home)
+
+    def configure(self, *runs, settings=None, igns=None, tpm=None, discord=True):
+        support.write_scenario(self.home, *runs)
+        tpm = dict(tpm or {})
+        if discord:
+            tpm.setdefault("webhook", self.discord.url)
+        return support.configure(self.home, igns=igns, settings=settings, tpm=tpm)
+
+    async def titles(self, count, timeout=10.0):
+        await wait_for(lambda: len(self.discord.titles()) >= count, timeout,
+                       "%d Discord messages (have %s)" % (count, self.discord.titles()))
+        return self.discord.titles()
+
+
+class LifecycleTests(Base):
+    async def test_login_planned_restart_and_clean_stop(self):
+        paths = self.configure("try:Notch; sleep:0.2; in:Notch; chat", settings={"restart_every": "2s"})
+        async with RunningSupervisor(paths) as running:
+            sup = running.sup
+            await running.state(sup_mod.ONLINE)
+            self.assertEqual(sup.logged_in, ["Notch"])
+            status = control.status  # the same call the CLI makes, through the socket
+            reply = await asyncio.get_running_loop().run_in_executor(None, status, paths)
+            self.assertEqual(reply["state"], "online")
+            self.assertEqual(reply["tpm_version"], "0.0.1")
+            self.assertGreater(reply["next_restart_at"], time.time())
+            first_pid = reply["tpm_pid"]
+            await running.starts(2)
+            await running.state(sup_mod.ONLINE)
+            self.assertEqual(sup.stats["planned_restarts"], 1)
+            self.assertNotEqual(sup.status()["tpm_pid"], first_pid)
+            self.assertEqual(sup.failures, 0)
+            titles = await self.titles(3)
+            self.assertEqual(titles[:3], ["🟢 Online", "🔄 Planned restart", "edit:🔄 Restarted"])
+        self.assertEqual(self.discord.titles()[-1], "🛑 Stopped")
+        # the child got a real terminal, its own session, the bot folder as HOME, no leaked variables
+        for run in support.runs(self.home):
+            self.assertTrue(run["tty"] and run["sid_leader"])
+            self.assertEqual(run["home"], str(self.home))
+            self.assertEqual(run["env_leak"], [])
+        self.assertFalse(paths.socket.exists())
+        log = paths.console_log.read_text()
+        self.assertIn("Notch logged in!", log)
+        self.assertNotIn("\x1b", log)
+        self.assertEqual(os.stat(paths.console_log).st_mode & 0o777, 0o600)
+
+    async def test_quiet_planned_restarts(self):
+        paths = self.configure("try:Notch; in:Notch; chat",
+                               settings={"restart_every": "1.5s", "notify_scheduled_restarts": False})
+        async with RunningSupervisor(paths) as running:
+            await running.starts(3)
+            await running.state(sup_mod.ONLINE)
+        self.assertEqual(self.discord.titles(), ["🟢 Online", "🛑 Stopped"])
+
+    async def test_crash_is_reported_and_recovered(self):
+        paths = self.configure("try:Notch; in:Notch; sleep:0.3; crash:TypeError: boom", "try:Notch; in:Notch; chat")
+        async with RunningSupervisor(paths) as running:
+            sup = running.sup
+            await running.starts(2)
+            await running.state(sup_mod.ONLINE)
+            self.assertEqual(sup.stats["crashes"], 1)
+            self.assertEqual(sup.failures, 1)
+            self.assertEqual(sup.last_end["exit_code"], 1)
+            titles = await self.titles(3)
+            self.assertEqual(titles[:3], ["🟢 Online", "💥 TPM crashed", "🟢 Back online"])
+            crash = self.discord.bodies()[1]["embeds"][0]
+            self.assertIn("exited with code 1", crash["description"])
+            fields = {field["name"]: field["value"] for field in crash["fields"]}
+            self.assertIn("TypeError: boom", fields["Error"])
+            self.assertIn("Stack trace", fields["Last output"])
+            self.assertNotIn(self.discord.url.rsplit("/", 1)[-1], json.dumps(self.discord.bodies()))
+
+    async def test_crash_loop_backs_off_and_alerts_once(self):
+        paths = self.configure("try:Notch; crash:broken", settings={"max_backoff": "5s", "ping_on_alert": True},
+                               tpm={"discordID": "123456789012345678"})
+        async with RunningSupervisor(paths, base_backoff=0.05) as running:
+            await running.starts(7, timeout=30)
+            self.assertGreaterEqual(running.sup.failures, 6)
+            self.assertGreaterEqual(running.sup._backoff(), 1.6)      # doubled every time ...
+            running.sup.failures = 40
+            self.assertEqual(running.sup._backoff(), 5.0)             # ... up to max_backoff
+        titles = self.discord.titles()
+        self.assertEqual(titles.count("🚨 TPM keeps failing"), 1)
+        loop_alert = next(b for b in self.discord.bodies() if b["embeds"][0]["title"] == "🚨 TPM keeps failing")
+        self.assertEqual(loop_alert["content"], "<@123456789012345678>")
+        self.assertNotIn("🟢 Online", titles)
+
+    async def test_signal_exit_is_described(self):
+        paths = self.configure("try:Notch; in:Notch; hang", "try:Notch; in:Notch; chat")
+        async with RunningSupervisor(paths) as running:
+            await running.state(sup_mod.ONLINE)
+            os.kill(running.sup.status()["tpm_pid"], signal.SIGKILL)
+            await running.starts(2)
+            self.assertEqual(running.sup.last_end["signal"], signal.SIGKILL)
+            await self.titles(2)
+            self.assertIn("was killed by SIGKILL", self.discord.bodies()[1]["embeds"][0]["description"])
+
+    async def test_missing_program_is_a_failure_not_a_crash_of_ours(self):
+        paths = self.configure("hang", settings={"command": "/nonexistent/tpm-binary"})
+        async with RunningSupervisor(paths) as running:
+            await running.starts(2)
+            self.assertIn(running.sup.last_end["exit_code"], (126, 127))
+
+
+class KickTests(Base):
+    async def test_generic_kick_reconnects(self):
+        paths = self.configure("try:Notch; in:Notch; sleep:0.3; kick:Notch:Server closed; hang", "try:Notch; in:Notch; chat")
+        async with RunningSupervisor(paths) as running:
+            await running.starts(2)
+            await running.state(sup_mod.ONLINE)
+            self.assertEqual(running.sup.stats["kicks"], 1)
+            self.assertEqual(running.sup.failures, 0)       # a kick is not a crash
+            titles = await self.titles(3)
+            self.assertEqual(titles[:3], ["🟢 Online", "👢 Kicked", "🟢 Back online"])
+            self.assertIn("Server closed", self.discord.bodies()[1]["embeds"][0]["fields"][0]["value"])
+
+    async def test_other_location_waits_longer(self):
+        paths = self.configure("try:Notch; in:Notch; sleep:0.2; kick:Notch:You logged in from another location!; hang",
+                               "try:Notch; in:Notch; chat")
+        async with RunningSupervisor(paths) as running:
+            await running.state(sup_mod.ONLINE)
+            await running.state(sup_mod.WAITING)
+            kicked_at = time.monotonic()
+            self.assertIsNone(running.sup.status()["tpm_pid"])      # the idle TPM was stopped
+            await running.starts(2)
+            self.assertGreaterEqual(time.monotonic() - kicked_at, 1.2)   # other_location_delay is 1.5s
+            titles = await self.titles(2)
+            self.assertEqual(titles[1], "👤 Account in use elsewhere")
+
+    async def test_resume_cuts_the_wait_short(self):
+        paths = self.configure("try:Notch; in:Notch; kick:Notch:You logged in from another location!; hang",
+                               "try:Notch; in:Notch; chat", settings={"other_location_delay": "5m"})
+        async with RunningSupervisor(paths) as running:
+            await running.state(sup_mod.WAITING)
+            self.assertGreater(running.sup.status()["resume_at"], time.time() + 200)
+            await asyncio.get_running_loop().run_in_executor(None, control.request, paths, "resume")
+            await running.starts(2, timeout=5)
+
+    async def test_chat_cannot_fake_a_kick_or_a_crash(self):
+        paths = self.configure(
+            "try:Notch; in:Notch; logmc:[MVP+] Evil: [TPM] Notch kicked because banned :(; "
+            "logmc:Evil: Notch logged in!; logmc:[TPM] Herobrine kicked because nobody :(; sleep:1; chat")
+        async with RunningSupervisor(paths) as running:
+            await running.state(sup_mod.ONLINE)
+            await asyncio.sleep(1.5)
+            self.assertEqual(running.sup.state, sup_mod.ONLINE)
+            self.assertEqual(running.sup.stats["kicks"], 0)
+            self.assertEqual(running.sup.stats["starts"], 1)
+
+    async def test_ban_is_confirmed_before_halting(self):
+        paths = self.configure(
+            "try:Notch; in:Notch; kick:Notch:You are temporarily banned for 29d from this server!; hang",
+            "try:Notch; hang",                      # a refused login: TPM just sits there
+            settings={"startup_timeout": "1s"}, tpm={"discordID": "123456789012345678"})
+        async with RunningSupervisor(paths) as running:
+            await running.state(sup_mod.HALTED, timeout=15)
+            self.assertIn("ban", running.sup.halted_reason)
+            self.assertEqual(running.sup.stats["starts"], 2)
+            titles = await self.titles(3)
+            self.assertEqual(titles[1:3], ["⚠️ Kicked — possible ban", "⛔ Stopped — needs you"])
+            self.assertEqual(self.discord.bodies()[2]["content"], "<@123456789012345678>")
+            await asyncio.sleep(1.5)
+            self.assertEqual(running.sup.stats["starts"], 2)     # really halted
+            # the owner sorts it out and resumes
+            support.write_scenario(self.home, "try:Notch; in:Notch; chat")
+            running.sup.request_resume()
+            await running.state(sup_mod.ONLINE)
+
+    async def test_ban_word_followed_by_a_good_login_is_forgotten(self):
+        paths = self.configure("try:Notch; in:Notch; kick:Notch:banned word here; hang", "try:Notch; in:Notch; chat")
+        async with RunningSupervisor(paths) as running:
+            await running.starts(2)
+            await running.state(sup_mod.ONLINE)
+            self.assertEqual(running.sup._ban_suspected, "")
+
+    async def test_one_of_two_accounts_kicked_keeps_the_other_flipping(self):
+        paths = self.configure(
+            "try:Notch; in:Notch; try:jeb_; in:jeb_; sleep:0.3; kick:jeb_:Server closed; chat",
+            "try:Notch; in:Notch; try:jeb_; in:jeb_; chat", igns=["Notch", "jeb_"],
+            settings={"kick_restart_delay": "1.5s"})
+        async with RunningSupervisor(paths) as running:
+            await wait_for(lambda: running.sup.stats["kicks"] == 1, 10, "the kick")
+            self.assertEqual(running.sup.logged_in, ["Notch"])
+            self.assertEqual(running.sup.state, sup_mod.ONLINE)       # still running for Notch
+            self.assertIsNotNone(running.sup.status()["tpm_pid"])
+            await running.starts(2, timeout=8)
+            await wait_for(lambda: running.sup.logged_in == ["Notch", "jeb_"], 8, "both accounts back")
+
+
+class SignInTests(Base):
+    async def test_code_is_shown_then_login_completes(self):
+        paths = self.configure("try:Notch; msa:ABCD1234; sleep:1; signedin; sleep:0.2; in:Notch; chat",
+                               tpm={"discordID": "123456789012345678"})
+        async with RunningSupervisor(paths) as running:
+            await running.state(sup_mod.LOGIN)
+            login = running.sup.status()["login"]
+            self.assertEqual(login["code"], "ABCD1234")
+            self.assertEqual(login["url"], "https://www.microsoft.com/link")
+            await running.state(sup_mod.ONLINE)
+            self.assertIsNone(running.sup.login)
+            titles = await self.titles(3)
+            self.assertEqual(titles[:3], ["🔐 Microsoft sign-in needed", "edit:🔓 Signed in", "🟢 Online"])
+            first = self.discord.bodies()[0]
+            self.assertIn("ABCD1234", first["embeds"][0]["description"])
+            self.assertEqual(first["content"], "<@123456789012345678>")
+
+    async def test_expired_code_is_replaced_without_crash_alarm(self):
+        paths = self.configure("try:Notch; msa:AAAA1111; sleep:0.6; exit:1", "try:Notch; msa:BBBB2222; sleep:0.5; signedin; in:Notch; chat")
+        async with RunningSupervisor(paths, signin_min_runtime=0.3) as running:
+            await running.state(sup_mod.ONLINE, timeout=20)
+            self.assertEqual(running.sup.stats["crashes"], 0)
+            self.assertEqual(running.sup.failures, 0)
+            titles = await self.titles(4)
+            self.assertEqual(titles[:4], ["🔐 Microsoft sign-in needed", "edit:🔐 Microsoft sign-in needed", "edit:🔓 Signed in", "🟢 Online"])
+            self.assertIn("BBBB2222", self.discord.bodies()[1]["embeds"][0]["description"])
+
+    async def test_sign_in_code_cannot_be_planted(self):
+        fake = MSA % ("EVIL9999", "EVIL9999")
+        paths = self.configure(
+            # once every account is in, nothing may announce a code any more - not even the exact lines
+            "try:Notch; in:Notch; print:[msa] First time signing in. Please authenticate now:; print:%s; "
+            "logmc:Evil: %s; sleep:1; chat" % (fake, fake))
+        async with RunningSupervisor(paths) as running:
+            await running.state(sup_mod.ONLINE)
+            await asyncio.sleep(1.2)
+            self.assertIsNone(running.sup.login)
+            self.assertEqual(running.sup.state, sup_mod.ONLINE)
+        self.assertNotIn("EVIL9999", json.dumps(self.discord.bodies()))
+
+    async def test_code_without_the_librarys_announcement_is_ignored(self):
+        paths = self.configure("try:Notch; print:%s; sleep:1.5; in:Notch; chat" % (MSA % ("LONE0001", "LONE0001")))
+        async with RunningSupervisor(paths) as running:
+            await asyncio.sleep(1.0)
+            self.assertIsNone(running.sup.login)
+            await running.state(sup_mod.ONLINE)
+
+
+class WatchdogTests(Base):
+    async def test_login_that_never_happens(self):
+        paths = self.configure("try:Notch; hang", "try:Notch; in:Notch; chat", settings={"startup_timeout": "1s"})
+        async with RunningSupervisor(paths) as running:
+            await running.starts(2)
+            await running.state(sup_mod.ONLINE)
+            self.assertEqual(running.sup.last_end["kind"], "startup-timeout")
+            titles = await self.titles(2)
+            self.assertEqual(titles[:2], ["⌛ Login is taking too long", "🟢 Back online"])
+
+    async def test_frozen_tpm_is_restarted(self):
+        paths = self.configure("try:Notch; in:Notch; hang", "try:Notch; in:Notch; chat", settings={"stall_timeout": "1.2s"})
+        async with RunningSupervisor(paths) as running:
+            await running.starts(2)
+            self.assertEqual(running.sup.last_end["kind"], "stalled")
+            titles = await self.titles(2)
+            self.assertEqual(titles[1], "🧊 TPM looked frozen")
+
+    async def test_quiet_console_but_busy_log_file_is_not_frozen(self):
+        paths = self.configure("try:Notch; in:Notch; touchlog:3; hang", settings={"stall_timeout": "1s"})
+        async with RunningSupervisor(paths) as running:
+            await running.state(sup_mod.ONLINE)
+            await asyncio.sleep(2.4)
+            self.assertEqual(running.sup.stats["starts"], 1)        # latest.log kept changing
+            await running.starts(2, timeout=8)                       # ... until it stopped too
+
+    async def test_rotation_switches_the_watchdogs_off(self):
+        paths = self.configure("try:Notch; hang", settings={"startup_timeout": "1s", "stall_timeout": "1s"},
+                               tpm={"autoRotate": {"ign": "12r:12f", "Notch": "12r:12f"}})
+        async with RunningSupervisor(paths) as running:
+            await asyncio.sleep(2.5)
+            self.assertEqual(running.sup.stats["starts"], 1)
+
+    async def test_stubborn_tpm_is_killed_with_everything_it_started(self):
+        paths = self.configure("try:Notch; in:Notch; child; stubborn", settings={"stop_timeout": "1s"})
+        async with RunningSupervisor(paths) as running:
+            await running.state(sup_mod.ONLINE)
+            await wait_for(lambda: "grandchild" in paths.console_log.read_text(), 5, "the grandchild")
+            grandchild = int(paths.console_log.read_text().split("grandchild ")[1].split()[0])
+            tpm_pid = running.sup.status()["tpm_pid"]
+        for pid in (tpm_pid, grandchild):
+            with self.assertRaises(ProcessLookupError, msg="process %d survived" % pid):
+                os.kill(pid, 0)
+
+    async def test_name_prompt_means_not_set_up(self):
+        paths = self.configure("prompt")
+        async with RunningSupervisor(paths) as running:
+            await running.state(sup_mod.HALTED)
+            self.assertIn("setup", running.sup.halted_reason)
+            self.assertIsNone(running.sup.status()["tpm_pid"])
+
+    async def test_leftover_copy_of_our_tpm_is_stopped_first(self):
+        paths = self.configure("try:Notch; in:Notch; chat")
+        # A real program under TPM's file name inside the bot folder (a copy of bash).
+        stray_binary = self.home / "TPM-0.0.0-linux"
+        shutil.copy(shutil.which("bash"), str(stray_binary))
+        stray = subprocess.Popen([str(stray_binary), "-c", "while true; do sleep 1; done"])
+        other = subprocess.Popen(["sleep", "300"])                 # unrelated: must be left alone
+        try:
+            await asyncio.sleep(0.3)
+            self.assertIsNone(stray.poll(), "the stand-in stray did not keep running")
+            async with RunningSupervisor(paths) as running:
+                await running.state(sup_mod.ONLINE)
+                self.assertEqual(stray.wait(timeout=5), -signal.SIGTERM)
+                self.assertIsNone(other.poll())
+        finally:
+            for proc in (stray, other):
+                if proc.poll() is None:
+                    proc.kill()
+                proc.wait()
+
+
+class ControlTests(Base):
+    async def call(self, paths, cmd, **args):
+        return await asyncio.get_running_loop().run_in_executor(None, lambda: control.request(paths, cmd, **args))
+
+    async def test_pause_resume_restart(self):
+        paths = self.configure("try:Notch; in:Notch; chat")
+        async with RunningSupervisor(paths) as running:
+            sup = running.sup
+            await running.state(sup_mod.ONLINE)
+            await self.call(paths, "pause", seconds=1.5)
+            await running.state(sup_mod.PAUSED)
+            self.assertIsNone(sup.status()["tpm_pid"])
+            self.assertTrue(sup.status()["paused"])
+            await running.state(sup_mod.ONLINE, timeout=8)            # came back by itself
+            self.assertEqual(sup.stats["starts"], 2)
+            await self.call(paths, "pause")
+            await running.state(sup_mod.PAUSED)
+            await asyncio.sleep(0.5)
+            self.assertEqual(sup.state, sup_mod.PAUSED)
+            await self.call(paths, "resume")
+            await running.state(sup_mod.ONLINE)
+            await self.call(paths, "restart")
+            await running.starts(4)
+            await running.state(sup_mod.ONLINE)
+            self.assertEqual(sup.stats["crashes"], 0)
+            self.assertIn("⏸️ Paused", self.discord.titles())
+
+    async def test_send_and_console_stream(self):
+        paths = self.configure("try:Notch; in:Notch; escape; echo")
+        async with RunningSupervisor(paths) as running:
+            await running.state(sup_mod.ONLINE)
+            await wait_for(lambda: "ready for input" in paths.console_log.read_text(), 5, "the echo loop")
+
+            def session():
+                sock, reader, hello = control.open_attach(paths)
+                try:
+                    control.send_line(sock, {"i": "/stats \x1b[2J\x07now"})
+                    deadline = time.monotonic() + 5
+                    seen = []
+                    while time.monotonic() < deadline:
+                        item = reader.read()
+                        if item is None:
+                            break
+                        seen.append(item.get("o", ""))
+                        if any("got: /stats" in line for line in seen):
+                            break
+                    return hello, seen
+                finally:
+                    sock.close()
+
+            hello, seen = await asyncio.get_running_loop().run_in_executor(None, session)
+            self.assertEqual(hello["state"], "online")
+            joined = "\n".join(seen)
+            self.assertIn("Notch logged in!", joined)                 # the replay of earlier output
+            self.assertIn("got: /stats [2Jnow", joined)               # control characters were dropped from input
+            hostile = next(line for line in seen if "evil" in line)
+            self.assertNotIn("\x1b]", hostile)                        # no title/clipboard sequences
+            self.assertNotIn("\x1b[2J", hostile)
+            self.assertIn("\x1b[", joined)                            # colours survive
+            await self.call(paths, "send", text="hello there")
+            await wait_for(lambda: "got: hello there" in paths.console_log.read_text(), 5, "the sent line")
+
+    async def test_bad_requests_do_not_hurt(self):
+        paths = self.configure("try:Notch; in:Notch; chat")
+        async with RunningSupervisor(paths) as running:
+            await running.state(sup_mod.ONLINE)
+
+            def poke(raw):
+                sock = control.connect(paths)
+                try:
+                    sock.sendall(raw)
+                    sock.settimeout(3)
+                    try:
+                        return sock.recv(65536)
+                    except OSError:
+                        return b""
+                finally:
+                    sock.close()
+
+            loop = asyncio.get_running_loop()
+            for raw in [b"\n", b"not json\n", b"[]\n", b'{"cmd": 5}\n', b'{"cmd": "nope"}\n', b"x" * 200000 + b"\n", b'{"cmd":"send"}\n', b"\xff\xfe\n"]:
+                reply = await loop.run_in_executor(None, poke, raw)
+                if reply:
+                    self.assertFalse(json.loads(reply.split(b"\n")[0])["ok"])
+            with self.assertRaises(control.ControlError):
+                await self.call(paths, "send", text="")
+            self.assertEqual(running.sup.state, sup_mod.ONLINE)
+            self.assertEqual(os.stat(paths.socket).st_mode & 0o777, 0o600)
+            self.assertEqual(os.stat(paths.runtime).st_mode & 0o777, 0o700)
+
+    async def test_only_one_supervisor_per_folder(self):
+        paths = self.configure("try:Notch; in:Notch; chat")
+        async with RunningSupervisor(paths) as running:
+            await running.state(sup_mod.ONLINE)
+            second = sup_mod.Supervisor(paths, echo=False)
+            with self.assertRaises(sup_mod.AlreadyRunning):
+                await second.run()
+            self.assertEqual(running.sup.state, sup_mod.ONLINE)
+            self.assertTrue(paths.socket.exists())                    # the loser did not remove our socket
+
+    async def test_not_configured_waits_then_starts(self):
+        paths = self.configure("try:Notch; in:Notch; chat", igns=[], discord=False)
+        async with RunningSupervisor(paths) as running:
+            await running.state(sup_mod.HALTED)
+            self.assertIn("setup", running.sup.halted_reason)
+            self.assertEqual(support.runs(self.home), [])
+            tpmconfig.update(paths.tpm_config, {"igns": ["Notch"]})
+            running.sup.reload_config()
+            running.sup.request_restart("reload")
+            await running.state(sup_mod.ONLINE)
+
+    async def test_broken_tpm_config_is_explained(self):
+        paths = self.configure("try:Notch; in:Notch; chat")
+        paths.tpm_config.write_text('{ "igns": ["Notch" ')
+        async with RunningSupervisor(paths) as running:
+            await running.state(sup_mod.HALTED)
+            self.assertIn("config.json5", running.sup.halted_reason)
+
+    async def test_settings_are_reread_on_restart(self):
+        paths = self.configure("try:Notch; in:Notch; chat")
+        async with RunningSupervisor(paths) as running:
+            await running.state(sup_mod.ONLINE)
+            self.assertIsNone(running.sup.status()["next_restart_at"])
+            settings_mod.update(paths.settings, {"restart_every": "10m"})
+            os.kill(os.getpid(), signal.SIGHUP)                       # what `systemctl reload` sends
+            await running.starts(2)
+            await running.state(sup_mod.ONLINE)
+            self.assertGreater(running.sup.status()["next_restart_at"], time.time() + 500)
+
+
+class NotifierTests(Base):
+    async def test_discord_trouble_never_stops_the_bot(self):
+        paths = self.configure("try:Notch; in:Notch; chat")
+        self.discord.fail_next = [(429, {"retry_after": 0.3}), (500, {})]
+        async with RunningSupervisor(paths) as running:
+            await running.state(sup_mod.ONLINE)
+            titles = await self.titles(1, timeout=15)
+            self.assertEqual(titles, ["🟢 Online"])                    # delivered on the third try
+            self.assertEqual(len(self.discord.requests), 3)
+
+    async def test_deleted_webhook_is_logged_once_and_ignored(self):
+        paths = self.configure("try:Notch; in:Notch; sleep:0.3; crash:x", "try:Notch; in:Notch; chat")
+        self.discord.fail_next = [(404, {"message": "Unknown Webhook"})] * 20
+        async with RunningSupervisor(paths) as running:
+            await running.starts(2)
+            await running.state(sup_mod.ONLINE)
+            await wait_for(lambda: running.sup._notifier.failed >= 3, 10, "the failed sends")
+        log = paths.scheduler_log.read_text() if paths.scheduler_log.exists() else ""
+        self.assertNotIn(self.discord.url.rsplit("/", 1)[-1], log)
+
+    async def test_edit_falls_back_to_a_new_message(self):
+        paths = self.configure("try:Notch; in:Notch; chat", settings={"restart_every": "1.5s"})
+        async with RunningSupervisor(paths) as running:
+            await self.titles(2)                                        # online + planned restart
+            self.discord.missing_messages.add(self.discord.requests[1]["id"])
+            titles = await self.titles(3)
+            # the edit hit a deleted message (not counted), so the news was posted fresh
+            await wait_for(lambda: "🔄 Restarted" in self.discord.titles(), 10, "the fallback post")
+
+    async def test_no_webhook_means_silence_not_errors(self):
+        paths = self.configure("try:Notch; in:Notch; chat", discord=False)
+        async with RunningSupervisor(paths) as running:
+            await running.state(sup_mod.ONLINE)
+            self.assertFalse(running.sup.status()["notifications"])
+        self.assertEqual(self.discord.requests, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

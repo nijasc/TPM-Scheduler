@@ -1,0 +1,625 @@
+"""The dashboard's backend: login, sessions and the JSON API.
+
+Security model in short:
+* nothing works without logging in (one password, stored only as a PBKDF2 hash);
+* sessions are random tokens in an HttpOnly, SameSite=Strict cookie;
+* every state-changing request must be same-origin JSON (no cross-site forms);
+* repeated wrong passwords lock the login for a while;
+* secrets (webhook URLs, Coflnet session, login tokens) never reach the browser;
+* settings that could run commands or lock you out are command-line only.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import collections
+import copy
+import hashlib
+import hmac
+import json
+import math
+import os
+import secrets as secrets_mod
+import time
+import re
+import urllib.parse
+from pathlib import Path
+from typing import Any, AsyncIterator, Deque, Dict, List, Optional, Tuple, Union
+
+from . import REPO_URL, TPM_REPO, __version__, json5, settings as settings_mod, tpmconfig
+from .fsutil import mask_webhook
+from .httpd import BadRequest, EventStream, Request, Response
+from .tunnel import load_secrets
+from .webhook import validate_webhook_url
+
+_SESSION_ID = re.compile(r"^[A-Za-z0-9-]{8,128}$")
+
+PBKDF2_ROUNDS = 600_000
+SESSION_LIFETIME = 7 * 86400
+COOKIE = "nt_session"
+MAX_FAILURES = 8            # wrong passwords from one visitor ...
+MAX_FAILURES_TOTAL = 40     # ... and from everybody together
+FAILURE_WINDOW = 600.0      # ... within ten minutes
+HIDDEN = "•••••• hidden (leave as is to keep it)"
+SECRET_KEYS = ("session", "webhook", "sendAllFlips")
+WEB_ROOT = Path(__file__).with_name("web")
+
+_STATIC = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/index.html": ("index.html", "text/html; charset=utf-8"),
+    "/app.css": ("app.css", "text/css; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/favicon.svg": ("favicon.svg", "image/svg+xml"),
+}
+
+SECURITY_HEADERS: List[Tuple[str, str]] = [
+    ("X-Content-Type-Options", "nosniff"),
+    ("X-Frame-Options", "DENY"),
+    ("Referrer-Policy", "no-referrer"),
+    ("Cross-Origin-Opener-Policy", "same-origin"),
+    ("Cross-Origin-Resource-Policy", "same-origin"),
+    ("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()"),
+    ("Content-Security-Policy",
+     "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: "
+     "https://mc-heads.net; connect-src 'self'; font-src 'self'; base-uri 'none'; "
+     "form-action 'self'; frame-ancestors 'none'"),
+]
+
+
+# -- passwords ---------------------------------------------------------------
+
+
+def hash_password(password: str, rounds: int = PBKDF2_ROUNDS) -> str:
+    salt = secrets_mod.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, rounds)
+    return "pbkdf2_sha256$%d$%s$%s" % (
+        rounds, base64.b64encode(salt).decode("ascii"), base64.b64encode(digest).decode("ascii"))
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        scheme, rounds_text, salt_text, digest_text = stored.split("$")
+        rounds = int(rounds_text)
+        if scheme != "pbkdf2_sha256" or not 1000 <= rounds <= 5_000_000:
+            return False
+        salt = base64.b64decode(salt_text)
+        expected = base64.b64decode(digest_text)
+    except (ValueError, TypeError):
+        return False
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, rounds)
+    return hmac.compare_digest(digest, expected)
+
+
+def generate_password() -> str:
+    """A strong password that is still easy to type: four groups of five characters."""
+    alphabet = "abcdefghjkmnpqrstuvwxyz23456789"
+    groups = ["".join(secrets_mod.choice(alphabet) for _ in range(5)) for _ in range(4)]
+    return "-".join(groups)
+
+
+def check_new_password(password: str) -> str:
+    if len(password) < 10:
+        raise ValueError("Use at least 10 characters.")
+    if len(password) > 200:
+        raise ValueError("That is too long (200 characters at most).")
+    if password.lower() in ("password12", "1234567890", "0123456789", "qwertyuiop"):
+        raise ValueError("That password is too easy to guess.")
+    return password
+
+
+# -- hiding secrets ----------------------------------------------------------
+
+
+def mask_config(config: Dict[str, Any]) -> Dict[str, Any]:
+    """A copy of TPM's config that is safe to show in a browser."""
+    shown = copy.deepcopy(config)
+    for key in SECRET_KEYS:
+        value = shown.get(key)
+        if isinstance(value, str) and value:
+            shown[key] = HIDDEN
+        elif isinstance(value, list):
+            shown[key] = [HIDDEN if isinstance(item, str) and item else item for item in value]
+    igns = shown.get("igns")
+    if isinstance(igns, list):
+        shown["igns"] = [HIDDEN if isinstance(item, str) and len(item) > 16 else item for item in igns]
+    return shown
+
+
+def unmask_config(edited: Dict[str, Any], original: Dict[str, Any]) -> Dict[str, Any]:
+    """Put the real secrets back where the placeholder was left untouched."""
+    result = copy.deepcopy(edited)
+    for key in SECRET_KEYS + ("igns",):
+        value = result.get(key)
+        old = original.get(key)
+        if value == HIDDEN:
+            result[key] = old if isinstance(old, str) else ""
+        elif isinstance(value, list):
+            restored = []
+            for index, item in enumerate(value):
+                if item == HIDDEN:
+                    if isinstance(old, list) and index < len(old) and isinstance(old[index], str):
+                        restored.append(old[index])
+                else:
+                    restored.append(item)
+            result[key] = restored
+    return result
+
+
+class WebApp:
+    def __init__(self, supervisor: Any):
+        self.sup = supervisor
+        self.paths = supervisor.paths
+        self._sessions: Dict[str, Tuple[float, str]] = {}
+        self._failures: Deque[Tuple[float, str]] = collections.deque(maxlen=400)
+        self._verify_lock = asyncio.Lock()
+        self._static_cache: Dict[str, Tuple[float, bytes]] = {}
+        self._streams = 0
+        self._last_lookup = 0.0
+
+    # -- helpers --------------------------------------------------------
+
+    def _password_hash(self) -> str:
+        value = load_secrets(self.paths).get("password")
+        return value if isinstance(value, str) else ""
+
+    @staticmethod
+    def _tag(stored: str) -> str:
+        return hashlib.sha256(stored.encode("utf-8")).hexdigest()[:16]
+
+    def _authenticated(self, request: Request) -> bool:
+        token = request.cookie(COOKIE)
+        if not token or len(token) > 200:
+            return False
+        key = hashlib.sha256(token.encode("utf-8", "replace")).hexdigest()
+        entry = self._sessions.get(key)
+        if entry is None:
+            return False
+        expires, tag = entry
+        stored = self._password_hash()
+        if time.time() > expires or not stored or tag != self._tag(stored):
+            self._sessions.pop(key, None)
+            return False
+        return True
+
+    @staticmethod
+    def _visitor(request: Request) -> str:
+        """Who is knocking. Behind the tunnel every connection comes from this
+        machine, and Cloudflare (which overwrites this header) names the visitor."""
+        if request.peer in ("127.0.0.1", "::1"):
+            forwarded = request.headers.get("cf-connecting-ip", "").strip()
+            if forwarded and len(forwarded) <= 45:
+                return forwarded
+        return request.peer or "?"
+
+    def _locked_for(self, visitor: str) -> float:
+        now = time.monotonic()
+        while self._failures and now - self._failures[0][0] > FAILURE_WINDOW:
+            self._failures.popleft()
+        mine = [stamp for stamp, who in self._failures if who == visitor]
+        if len(mine) >= MAX_FAILURES:
+            return max(1.0, FAILURE_WINDOW - (now - mine[0]))
+        if len(self._failures) >= MAX_FAILURES_TOTAL:
+            return max(1.0, FAILURE_WINDOW - (now - self._failures[0][0]))
+        return 0.0
+
+    @staticmethod
+    def _same_origin_json(request: Request) -> bool:
+        site = request.headers.get("sec-fetch-site")
+        if site and site != "same-origin":
+            return False
+        origin = request.headers.get("origin")
+        if origin:
+            host = request.headers.get("host", "").lower()
+            if urllib.parse.urlsplit(origin).netloc.lower() != host or not host:
+                return False
+        kind = request.headers.get("content-type", "").split(";")[0].strip().lower()
+        return kind == "application/json"
+
+    @staticmethod
+    def _body(request: Request) -> Dict[str, Any]:
+        try:
+            return request.json()
+        except (ValueError, UnicodeDecodeError):
+            raise BadRequest(400, "The request was not valid JSON.") from None
+
+    def _static(self, name: str, content_type: str) -> Response:
+        path = WEB_ROOT / name
+        try:
+            mtime = path.stat().st_mtime
+            cached = self._static_cache.get(name)
+            if cached is None or cached[0] != mtime:
+                cached = (mtime, path.read_bytes())
+                self._static_cache[name] = cached
+        except OSError:
+            return Response(404, "not found")
+        return Response(200, cached[1], content_type, [("Cache-Control", "no-cache")])
+
+    # -- routing --------------------------------------------------------
+
+    async def handle(self, request: Request) -> Union[Response, EventStream]:
+        path = request.path
+        if request.method in ("GET", "HEAD") and path in _STATIC:
+            return self._static(*_STATIC[path])
+        if not path.startswith("/api/"):
+            return Response(404, "not found")
+
+        no_store = [("Cache-Control", "no-store")]
+        if request.method == "POST" and not self._same_origin_json(request):
+            return Response.json({"error": "Cross-site requests are not allowed."}, 403, no_store)
+
+        if path == "/api/session" and request.method == "GET":
+            authenticated = self._authenticated(request)
+            return Response.json({
+                "authenticated": authenticated,
+                "password_set": bool(self._password_hash()),
+                "version": __version__ if authenticated else "",
+            }, headers=no_store)
+        if path == "/api/login" and request.method == "POST":
+            return await self._login(request)
+        if path == "/api/logout" and request.method == "POST":
+            token = request.cookie(COOKIE)
+            if token:
+                self._sessions.pop(hashlib.sha256(token.encode("utf-8", "replace")).hexdigest(), None)
+            return Response.json({"ok": True}, headers=no_store + [
+                ("Set-Cookie", "%s=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" % COOKIE)])
+
+        if not self._authenticated(request):
+            return Response.json({"error": "Please log in."}, 401, no_store)
+
+        if request.method == "GET":
+            if path == "/api/state":
+                return Response.json(self.state(), headers=no_store)
+            if path == "/api/stream":
+                if self._streams >= 24:
+                    return Response.json({"error": "Too many open dashboards."}, 503, no_store)
+                return EventStream(self._events())
+            if path == "/api/settings":
+                return Response.json(self._settings_view(), headers=no_store)
+            if path == "/api/tpm-config":
+                return Response.json(self._tpm_config_view(), headers=no_store)
+            if path == "/api/account":
+                return Response.json(self._account_view(), headers=no_store)
+            if path == "/api/check-name":
+                return Response.json(await self._check_name(request), headers=no_store)
+        elif request.method == "POST":
+            body = self._body(request)
+            if path == "/api/action":
+                return Response.json(self._action(body), headers=no_store)
+            if path == "/api/send":
+                return Response.json(self._send(body), headers=no_store)
+            if path == "/api/settings":
+                return Response.json(self._save_settings(body), headers=no_store)
+            if path == "/api/tpm-config":
+                return Response.json(self._save_tpm_config(body), headers=no_store)
+            if path == "/api/account":
+                return Response.json(self._save_account(body), headers=no_store)
+        return Response.json({"error": "Not found."}, 404, no_store)
+
+    # -- login ----------------------------------------------------------
+
+    async def _login(self, request: Request) -> Response:
+        no_store = [("Cache-Control", "no-store")]
+        body = self._body(request)
+        password = body.get("password")
+        if not isinstance(password, str) or not password or len(password) > 200:
+            return Response.json({"error": "Type the dashboard password."}, 400, no_store)
+        visitor = self._visitor(request)
+        async with self._verify_lock:
+            locked = self._locked_for(visitor)
+            if locked:
+                minutes = int(math.ceil(locked / 60))
+                return Response.json(
+                    {"error": "Too many wrong passwords. Try again in %d minute%s."
+                              % (minutes, "" if minutes == 1 else "s")},
+                    429, no_store + [("Retry-After", str(int(locked)))])
+            stored = self._password_hash()
+            if not stored:
+                return Response.json(
+                    {"error": "No password is set yet. On the server run: nijasc-tpm web password"},
+                    403, no_store)
+            loop = asyncio.get_running_loop()
+            valid = await loop.run_in_executor(None, verify_password, password, stored)
+            if not valid:
+                self._failures.append((time.monotonic(), visitor))
+                await asyncio.sleep(0.4)
+                return Response.json({"error": "Wrong password."}, 401, no_store)
+        self._failures = collections.deque(
+            (item for item in self._failures if item[1] != visitor), maxlen=400)
+        now = time.time()
+        for key in [key for key, (expires, _tag) in self._sessions.items() if expires < now]:
+            del self._sessions[key]
+        if len(self._sessions) > 200:
+            self._sessions.clear()
+        token = secrets_mod.token_urlsafe(32)
+        self._sessions[hashlib.sha256(token.encode("utf-8")).hexdigest()] = (
+            now + SESSION_LIFETIME, self._tag(stored))
+        secure = "; Secure" if request.headers.get("x-forwarded-proto", "").lower() == "https" else ""
+        cookie = "%s=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=%d%s" % (
+            COOKIE, token, SESSION_LIFETIME, secure)
+        return Response.json({"ok": True}, headers=no_store + [("Set-Cookie", cookie)])
+
+    # -- reading --------------------------------------------------------
+
+    def state(self) -> Dict[str, Any]:
+        sup = self.sup
+        status = sup.status()
+        status.pop("home", None)
+        names = [name for name in status.get("accounts", []) if tpmconfig.IGN_RE.match(name)]
+        return {
+            "status": status,
+            "stats": sup.flips.snapshot(),
+            "tunnel": sup.tunnel_status(),
+            "links": self._links(names),
+            "host": sup.host,
+            "version": __version__,
+            "time": time.time(),
+            # True until an account is configured: the page then shows the set-up form.
+            "setup_needed": not sup.expected and not sup.settings["command"],
+            "download": sup.download_percent,
+        }
+
+    @staticmethod
+    def _links(names: List[str]) -> List[Dict[str, str]]:
+        links = [
+            {"group": "Coflnet", "label": "Flip settings and filters", "url": "https://sky.coflnet.com/flipper"},
+            {"group": "Coflnet", "label": "Premium and account", "url": "https://sky.coflnet.com/premium"},
+        ]
+        for name in names[:4]:
+            links.append({"group": name, "label": "SkyCrypt profile",
+                          "url": "https://sky.shiiyu.moe/stats/%s" % name})
+            links.append({"group": name, "label": "NameMC", "url": "https://namemc.com/profile/%s" % name})
+        links += [
+            {"group": "More", "label": "Hypixel status", "url": "https://status.hypixel.net"},
+            {"group": "More", "label": "TPM on GitHub", "url": "https://github.com/%s" % TPM_REPO},
+            {"group": "More", "label": "nijasc-tpm docs", "url": REPO_URL},
+        ]
+        return links
+
+    async def _events(self) -> AsyncIterator[Tuple[str, Any]]:
+        queue: "asyncio.Queue[str]" = asyncio.Queue(maxsize=2000)
+        self.sup.subscribe(queue)
+        self._streams += 1
+        try:
+            yield ("backlog", self.sup.recent_lines())
+            yield ("state", self.state())
+            last_state = time.monotonic()
+            last_any = last_state
+            while True:
+                try:
+                    first = await asyncio.wait_for(queue.get(), 1.0)
+                except asyncio.TimeoutError:
+                    first = None
+                now = time.monotonic()
+                if first is not None:
+                    lines = [first]
+                    while not queue.empty() and len(lines) < 300:
+                        lines.append(queue.get_nowait())
+                    yield ("lines", lines)
+                    last_any = now
+                if now - last_state >= 2.0:
+                    yield ("state", self.state())
+                    last_state = last_any = now
+                elif now - last_any >= 15.0:
+                    yield ("", None)
+                    last_any = now
+        finally:
+            self._streams -= 1
+            self.sup.unsubscribe(queue)
+
+    def _settings_view(self) -> Dict[str, Any]:
+        current, problems = settings_mod.load(self.paths.settings)
+        fields = []
+        for key, spec in settings_mod.SPECS.items():
+            if not spec.web:
+                continue
+            value = current[key]
+            if spec.kind == "webhook":
+                value = mask_webhook(value) if value else ""
+            fields.append({"key": key, "kind": spec.kind, "value": value, "help": spec.help,
+                           "default": spec.default})
+        return {"fields": fields, "problems": problems}
+
+    def _tpm_config_view(self) -> Dict[str, Any]:
+        path = self.paths.tpm_config
+        try:
+            config = tpmconfig.read(path)
+        except tpmconfig.TPMConfigError as exc:
+            return {"exists": path.exists(), "text": "", "values": {}, "problems": [str(exc)]}
+        shown = mask_config(config)
+        return {
+            "exists": True,
+            "text": json.dumps(shown, indent=4, ensure_ascii=False),
+            "values": shown,
+            "problems": tpmconfig.problems(config),
+        }
+
+    def _account_view(self) -> Dict[str, Any]:
+        path = self.paths.tpm_config
+        problems: List[str] = []
+        try:
+            config = tpmconfig.read(path)
+            exists = True
+            problems = tpmconfig.problems(config)
+        except tpmconfig.TPMConfigError as exc:
+            config = {}
+            exists = path.exists()
+            if exists:
+                problems = [str(exc)]
+
+        def hooks(key: str) -> Dict[str, Any]:
+            value = config.get(key)
+            items = [value] if isinstance(value, str) else value if isinstance(value, list) else []
+            items = [item for item in items if isinstance(item, str) and item.strip()]
+            return {"set": bool(items), "shown": mask_webhook(items[0]) if items else "", "count": len(items)}
+
+        raw_id = config.get("discordID")
+        return {
+            "exists": exists,
+            "configured": bool(tpmconfig.igns(config)),
+            "igns": [{"name": name if len(name) <= 16 else "", "token": len(name) > 16}
+                     for name in tpmconfig.igns(config)],
+            "discord_id": tpmconfig.discord_id(config) or (raw_id.strip()[:30] if isinstance(raw_id, str) else ""),
+            "webhook": hooks("webhook"),
+            "flips_webhook": hooks("sendAllFlips"),
+            "cofl": {"session_set": bool(tpmconfig.session(config))},
+            "problems": problems,
+        }
+
+    async def _check_name(self, request: Request) -> Dict[str, Any]:
+        name = request.query.get("name", "")
+        if not tpmconfig.IGN_RE.match(name):
+            return {"found": False, "name": name[:16]}
+        wait = 0.6 - (time.monotonic() - self._last_lookup)
+        if wait > 0:
+            await asyncio.sleep(wait)
+        self._last_lookup = time.monotonic()
+        loop = asyncio.get_running_loop()
+        try:
+            exact = await loop.run_in_executor(None, tpmconfig.lookup_minecraft_name, name)
+        except OSError:
+            return {"found": None, "name": name}
+        return {"found": exact is not None, "name": exact or name}
+
+    # -- changing -------------------------------------------------------
+
+    def _save_account(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        path = self.paths.tpm_config
+        original: Dict[str, Any] = {}
+        if path.exists():
+            try:
+                original = tpmconfig.read(path)
+            except tpmconfig.TPMConfigError as exc:
+                raise BadRequest(400, "%s. Fix it under TPM config > Edit as text first." % exc) from None
+        old_names = tpmconfig.igns(original)
+        wanted = body.get("igns")
+        if not isinstance(wanted, list) or len(wanted) > 20:
+            raise BadRequest(400, "Send the list of Minecraft accounts.")
+        names: List[str] = []
+        for item in wanted:
+            if isinstance(item, str):
+                name = item.strip()
+                if not tpmconfig.IGN_RE.match(name):
+                    raise BadRequest(400, "'%s' is not a Minecraft name." % name[:20])
+            elif isinstance(item, dict) and isinstance(item.get("keep"), int) \
+                    and not isinstance(item.get("keep"), bool):
+                index = item["keep"]
+                if not 0 <= index < len(old_names) or len(old_names[index]) <= 16:
+                    raise BadRequest(400, "That saved login no longer exists. Reload the page.")
+                name = old_names[index]
+            else:
+                raise BadRequest(400, "Send the list of Minecraft accounts.")
+            if name not in names:
+                names.append(name)
+        if not names:
+            raise BadRequest(400, "Add at least one Minecraft account.")
+        changes: Dict[str, Any] = {"igns": names}
+
+        discord = body.get("discord_id")
+        if isinstance(discord, str):
+            discord = discord.strip().strip("<@!>")
+            if discord and not tpmconfig.DISCORD_ID_RE.match(discord):
+                raise BadRequest(400, "A Discord user ID is a number with 17 to 20 digits.")
+            changes["discordID"] = discord
+
+        for field, key in (("webhook", "webhook"), ("flips_webhook", "sendAllFlips")):
+            value = body.get(field)
+            if value is None:
+                continue
+            if not isinstance(value, str):
+                raise BadRequest(400, "The webhook must be text.")
+            if value.strip():
+                try:
+                    changes[key] = validate_webhook_url(value)
+                except ValueError as exc:
+                    raise BadRequest(400, str(exc)[0].upper() + str(exc)[1:] + ".") from None
+            else:
+                changes[key] = ""
+
+        session = body.get("cofl_session")
+        if isinstance(session, str):
+            session = session.strip()
+            if session and not _SESSION_ID.match(session):
+                raise BadRequest(400, "That does not look like a Coflnet session ID.")
+            changes["session"] = session
+
+        tpmconfig.update(path, changes)
+        self.sup.reload_config()
+        if body.get("start") or body.get("restart"):
+            self.sup.request_restart("reload")
+        view = self._account_view()
+        view["ok"] = True
+        return view
+
+    def _action(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        sup = self.sup
+        action = body.get("action")
+        if action == "restart":
+            sup.request_restart("manual")
+        elif action == "update":
+            sup.request_update()
+        elif action == "resume":
+            sup.request_resume()
+        elif action == "pause":
+            seconds = body.get("seconds")
+            if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or seconds <= 0:
+                sup.request_pause(None)
+            else:
+                sup.request_pause(min(float(seconds), 365 * 86400.0))
+        else:
+            raise BadRequest(400, "Unknown action.")
+        return {"ok": True}
+
+    def _send(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        text = body.get("text")
+        if not isinstance(text, str) or not text.strip():
+            raise BadRequest(400, "Nothing to send.")
+        if not self.sup.write_input(text.strip()):
+            raise BadRequest(400, "TPM is not running right now.")
+        return {"ok": True}
+
+    def _save_settings(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        changes = body.get("changes")
+        if not isinstance(changes, dict) or not changes:
+            raise BadRequest(400, "Nothing to change.")
+        clean: Dict[str, Any] = {}
+        for key, value in changes.items():
+            spec = settings_mod.SPECS.get(key) if isinstance(key, str) else None
+            if spec is None or not spec.web:
+                raise BadRequest(400, "'%s' cannot be changed here. Use the command line." % str(key)[:40])
+            if spec.kind == "webhook" and isinstance(value, str) and "…" in value:
+                continue  # the masked value was sent back unchanged
+            try:
+                clean[key] = settings_mod.normalize(key, value)
+            except settings_mod.SettingError as exc:
+                raise BadRequest(400, str(exc)) from None
+        if clean:
+            settings_mod.update(self.paths.settings, clean)
+            self.sup.reload_config()
+        view = self._settings_view()
+        view["ok"] = True
+        return view
+
+    def _save_tpm_config(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        text = body.get("text")
+        if not isinstance(text, str) or len(text) > 200_000:
+            raise BadRequest(400, "No config was sent.")
+        try:
+            edited = json5.loads(text)
+        except json5.JSON5Error as exc:
+            raise BadRequest(400, "Syntax error: %s" % exc) from None
+        except RecursionError:
+            raise BadRequest(400, "The config is nested too deeply.") from None
+        if not isinstance(edited, dict):
+            raise BadRequest(400, "The config must be an object: { … }")
+        original = tpmconfig.read_or_empty(self.paths.tpm_config)
+        final = unmask_config(edited, original)
+        if not tpmconfig.igns(final):
+            raise BadRequest(400, "At least one Minecraft name is needed in \"igns\".")
+        tpmconfig.write(self.paths.tpm_config, final)
+        self.sup.reload_config()
+        if body.get("restart"):
+            self.sup.request_restart("reload")
+        view = self._tpm_config_view()
+        view["ok"] = True
+        return view
