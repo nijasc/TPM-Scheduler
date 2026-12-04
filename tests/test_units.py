@@ -1118,6 +1118,14 @@ class PanelTests(unittest.TestCase):
     def tearDown(self):
         support.cleanup(self.home)
 
+    def test_the_rank_is_one_of_hypixels_or_none(self):
+        for written, read in (("MVP+", "MVP+"), ("VIP", "VIP"), ("MVP++", "MVP++"), ("YOUTUBE", "YOUTUBE"), (None, None), ("ADMIN", None),
+                              ("<b>MVP+</b>", None), ("mvp+", None), (["MVP+"], None), (5, None), ("MVP+ ", None)):
+            support.write_panel(self.paths, "Notch", at=self.now, rank=written)
+            self.assertEqual(panel.read(self.paths.saved_data, "Notch", self.now)["rank"], read, written)
+        support.write_panel(self.paths, "Notch", at=self.now)                       # a TPM that does not say it
+        self.assertIsNone(panel.read(self.paths.saved_data, "Notch", self.now)["rank"])
+
     def test_reads_it_and_sums_it_up(self):
         support.write_panel(self.paths, "Notch", at=self.now)
         view = panel.read(self.paths.saved_data, "Notch", self.now)

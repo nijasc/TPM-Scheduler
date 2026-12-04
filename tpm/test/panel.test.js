@@ -11,7 +11,7 @@ const { EventEmitter } = require('node:events');
 
 const compat = require('../TPM-bot/Compat.js');
 const registry = require('prismarine-registry')(compat.MINECRAFT_VERSION);
-const { Panel, itemView, keepReason, itemKey, fingerprint, auctionView, settingsView, finderNames, readPurse, coins } = require('../TPM-bot/Panel.js');
+const { Panel, itemView, keepReason, itemKey, fingerprint, auctionView, settingsView, finderNames, readPurse, readRank, coins } = require('../TPM-bot/Panel.js');
 const { Ledger } = require('../TPM-bot/Ledger.js');
 const { config } = require('../config.js');
 
@@ -242,6 +242,41 @@ test('the purse is read from the scoreboard without touching anything', () => {
     assert.strictEqual(readPurse(panelBot({ scoreboard: ['§fSkyBlock', 'Bits: 5'] })), null);
     assert.strictEqual(readPurse(panelBot({ scoreboard: null })), null);
     assert.strictEqual(readPurse(null), null);
+});
+
+test("the rank is read off the account's own name tag, and is still known in the next run", () => {
+    const bot = panelBot();
+    assert.strictEqual(readRank(bot), null);                        // no name tags known yet
+    assert.strictEqual(readRank(null), null);
+    bot.teamMap = { Tester: { prefix: { toString: () => '[MVP+] ' } }, Other: { prefix: '[VIP] ' } };
+    assert.strictEqual(readRank(bot), 'MVP+');                      // its own, not somebody else's
+    const tags = [['§a[VIP] ', 'VIP'], ['[VIP+] ', 'VIP+'], ['§b[MVP] ', 'MVP'], ['§b[MVP§c++§b] ', 'MVP++'], ['§c[§fYOUTUBE§c] ', 'YOUTUBE'],
+        ['§7', null], ['', null], ['[123] ', null], ['[ADMIN] ', null], ['[MVP+] and more', null], [null, null], [undefined, null]];
+    for (const [prefix, rank] of tags) {
+        bot.teamMap.Tester.prefix = prefix;
+        assert.strictEqual(readRank(bot), rank, String(prefix));
+    }
+    // seen in the lobby, written with the rest
+    bot.teamMap.Tester.prefix = '§b[MVP§c+§b] ';
+    const made = panel(bot);
+    made.panel.tick();
+    assert.strictEqual(made.read().rank, 'MVP+');
+    // in SkyBlock the tag shows other things: what was seen stays
+    bot.teamMap.Tester.prefix = '§8[§a312§8] ';
+    made.panel.tick();
+    assert.strictEqual(made.read().rank, 'MVP+');
+    // a new run that goes straight to SkyBlock still knows it, from the file
+    const next = new Panel(panelBot(), 'Tester', fakeState(), fakeRelist(), { getWs: () => new EventEmitter(), handleCommand: () => { } },
+        { onIslandCheck: () => true }, { folder: made.folder, timers: false });
+    assert.strictEqual(next.data.rank, 'MVP+');
+    next.tick();
+    assert.strictEqual(made.read().rank, 'MVP+');
+    // a file somebody else wrote into does not put a rank of its own making on the account
+    fs.writeFileSync(path.join(made.folder, 'panel-Tester.json'), JSON.stringify({ rank: '<b>OWNER</b>' }));
+    const careful = new Panel(panelBot(), 'Tester', fakeState(), fakeRelist(), { getWs: () => new EventEmitter(), handleCommand: () => { } },
+        { onIslandCheck: () => true }, { folder: made.folder, timers: false });
+    assert.strictEqual(careful.data.rank, null);
+    assert.strictEqual(panel(panelBot()).panel.data.rank, null);    // an account whose tag never showed one
 });
 
 test('purse, slots and inventory are written to the file the dashboard reads', async () => {

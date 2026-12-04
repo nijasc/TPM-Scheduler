@@ -19,6 +19,7 @@ const { planCut } = require('./Ledger.js');
 //     auctions    the account's own auctions as last seen in "Manage Auctions"
 //     cofl        the flip settings Coflnet uses for this connection
 //     note        what the last action asked for from the dashboard did
+//     rank        the account's Hypixel rank ("MVP+"), once its name tag has shown one
 //
 // nijasc-tpm reads that file; nothing is printed for it. The dashboard's buttons arrive
 // as console commands:
@@ -228,6 +229,22 @@ function settingsView(raw) {
     return view;
 }
 
+const RANKS = ['VIP', 'VIP+', 'MVP', 'MVP+', 'MVP++', 'YOUTUBE'];
+
+/* The account's Hypixel rank, read off its own name tag. Outside of SkyBlock Hypixel puts
+   every player into a team whose prefix is the rank ("[MVP+] "); in SkyBlock the tag shows
+   other things, and an account without a rank has none. Reads only; null where no rank shows. */
+function readRank(bot) {
+    try {
+        const team = bot && bot.teamMap ? bot.teamMap[bot.username] : null;
+        if (!team || team.prefix === null || team.prefix === undefined) return null;
+        const match = /^\[(VIP\+?|MVP\+{0,2}|YOUTUBE)\]$/.exec(plain(String(team.prefix)));
+        return match ? match[1] : null;
+    } catch (e) {
+        return null;
+    }
+}
+
 /* The purse as the scoreboard shows it, or null. Reads only. */
 function readPurse(bot) {
     try {
@@ -271,7 +288,14 @@ class Panel {
         const base = options.folder || path.join(process.pkg ? path.dirname(process.execPath) : __dirname, 'SavedData');
         this.folder = base;
         this.file = path.join(base, `panel-${this.name.replace(/[^A-Za-z0-9_]/g, '_')}.json`);
-        this.data = { v: VERSION, name: this.name, at: 0, purse: null, slots: null, inventory: null, auctions: null, cofl: null, note: null, cuts: null };
+        this.data = { v: VERSION, name: this.name, at: 0, purse: null, slots: null, inventory: null, auctions: null, cofl: null, note: null, cuts: null, rank: null };
+        // The rank shows on the way through the lobby only. What an earlier run saw still holds.
+        try {
+            const before = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+            if (before && RANKS.includes(before.rank)) this.data.rank = before.rank;
+        } catch (e) {
+            // no file yet
+        }
         this.prices = new Map();        // item key -> { value, at }
         this.pricing = false;
         this.busy = false;
@@ -304,6 +328,7 @@ class Panel {
             this.timers.push(setInterval(() => { this.tick(); }, options.every || WRITE_EVERY));
             this.timers.push(setInterval(() => { this.priceOne(); }, options.priceEvery || PRICE_EVERY));
             this.timers.push(setInterval(() => { this.unstick(); }, 5000));
+            this.timers.push(setInterval(() => { this.lookForRank(); }, 1000));     // the lobby is passed in seconds
         }
         try {
             bot.once('end', () => this.stop());
@@ -351,9 +376,15 @@ class Panel {
 
     // -- what is written down --------------------------------------------------------
 
+    lookForRank() {
+        const rank = readRank(this.bot);
+        if (rank) this.data.rank = rank;
+    }
+
     /* Purse, inventory and auction slots as they are right now. */
     look() {
         try {
+            this.lookForRank();
             const purse = readPurse(this.bot);
             if (purse !== null) this.data.purse = purse;
             this.readInventory();
@@ -895,4 +926,4 @@ class Panel {
     }
 }
 
-module.exports = { Panel, itemView, keepReason, itemKey, fingerprint, auctionView, settingsView, finderNames, readPurse, coins };
+module.exports = { Panel, itemView, keepReason, itemKey, fingerprint, auctionView, settingsView, finderNames, readPurse, readRank, coins };

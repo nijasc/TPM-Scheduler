@@ -211,6 +211,8 @@ def read(saved_data: Path, name: str, now: Optional[float] = None) -> Optional[D
         "cofl": _cofl(raw.get("cofl")),
         "note": None,
         "cuts": None,       # TPM's "priceCuts" settings, when it says them
+        # The account's Hypixel rank, once TPM has seen it on the account's name tag.
+        "rank": raw.get("rank") if isinstance(raw.get("rank"), str) and raw.get("rank") in RANKS else None,
     }
     slots = raw.get("slots")
     if isinstance(slots, dict):
@@ -267,6 +269,9 @@ def totals(view: Dict[str, Any]) -> Dict[str, Any]:
     }
     result["total"] = (result["purse"] or 0) + result["listed"] + result["sold"] + result["expired"]
     return result
+
+
+RANKS = ("VIP", "VIP+", "MVP", "MVP+", "MVP++", "YOUTUBE")
 
 
 def overview(saved_data: Path, names: Sequence[str], now: Optional[float] = None) -> Dict[str, Any]:
