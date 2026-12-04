@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from . import APP_NAME, MIN_PYTHON, REPO, REPO_URL, __version__
-from . import control, detectors, fsutil, service, settings as settings_mod, tpmconfig, tunnel, updater
+from . import accounts, control, detectors, fsutil, service, settings as settings_mod, tpmconfig, tunnel, updater
 from .durations import DurationError, format_duration, parse_duration
 from .paths import SERVICE_USER, SYSTEM_HOME, SYSTEM_POINTER, Paths, is_home, resolve_home, user_pointer
 from .ui import UI, DownloadBar, NoInput
@@ -40,6 +40,7 @@ commands:
   send TEXT           type one line into TPM's console, e.g. send /stats
   config              show settings; `config set KEY VALUE`, `config edit`, `config tpm`
   web                 the web dashboard: `web enable`, `web password`, `web tunnel`
+  account             the accounts: `account add NAME`, `account remove NAME` (each is a bot of its own)
   update              look for a new TPM version now
   test-webhook        send a test message to Discord
   doctor              check that everything is in order
@@ -69,13 +70,15 @@ def build_parser() -> argparse.ArgumentParser:
         usage="%(prog)s COMMAND [options]   (see: %(prog)s help)", add_help=False)
     parser.add_argument("-h", "--help", action="store_true", dest="want_help", help=argparse.SUPPRESS)
     parser.add_argument("--home", metavar="DIR", help="bot folder (default: found automatically)")
+    parser.add_argument("--account", metavar="NAME", help="which account a command is for, by its Minecraft name "
+                                                          "(with several accounts; default: all of them)")
     parser.add_argument("--no-color", action="store_true", help="plain output without colours")
     parser.add_argument("--version", action="version", version="%s %s" % (APP_NAME, __version__))
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
 
     p = sub.add_parser("setup", help="guided setup")
     p.add_argument("-y", "--yes", action="store_true", help="do not ask; use defaults and the options below")
-    p.add_argument("--ign", action="append", default=[], metavar="NAME", help="Minecraft account name (repeat for several)")
+    p.add_argument("--ign", action="append", default=[], metavar="NAME", help="Minecraft account name (repeat for several: each gets a bot of its own)")
     p.add_argument("--discord-id", metavar="ID", help="your Discord user ID")
     p.add_argument("--webhook", metavar="URL", help="Discord webhook for TPM")
     p.add_argument("--alerts-webhook", metavar="URL", help="separate webhook for alerts ('off' for none)")
@@ -131,6 +134,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--generate", action="store_true", help="`web password`: create one instead of asking")
     p.add_argument("-y", "--yes", action="store_true", help="do not ask")
 
+    p = sub.add_parser("account", help="list, add or remove accounts")
+    p.add_argument("action", nargs="?", choices=["list", "add", "remove"], default="list")
+    p.add_argument("name", nargs="?", help="Minecraft name of the account")
+    p.add_argument("--like", metavar="NAME", help="`account add`: start with the TPM settings of this account "
+                                                  "(default: the first one; 'none' for TPM's own)")
+    p.add_argument("-y", "--yes", action="store_true", help="do not ask")
+
     p = sub.add_parser("update", help="look for a new TPM version")
     sub.add_parser("test-webhook", help="send a test message to Discord")
     sub.add_parser("doctor", help="check that everything is in order")
@@ -181,6 +191,37 @@ def _backend() -> str:
 
 def _clock(timestamp: float) -> str:
     return time.strftime("%H:%M:%S", time.localtime(timestamp))
+
+
+def _named(args: argparse.Namespace) -> Dict[str, Any]:
+    """What a request to the scheduler carries when --account names one."""
+    name = getattr(args, "account", None)
+    return {"account": name} if name else {}
+
+
+def _whose(args: argparse.Namespace) -> str:
+    name = getattr(args, "account", None)
+    return " of %s" % name if name else ""
+
+
+def _account_paths(args: argparse.Namespace, paths: Paths) -> Paths:
+    """The folder of the account a command that reads files is about: the one named with
+    --account, or the only one there is."""
+    known = accounts.all_ids(paths)
+    name = getattr(args, "account", None)
+    if name:
+        ident = accounts.find(paths, name)
+        if ident is None:
+            raise CliError("There is no account '%s'. Accounts: %s" % (name, _account_names(paths)))
+        return accounts.account_paths(paths, ident)
+    if len(known) > 1:
+        raise CliError("Several accounts are set up. Say which one: %s --account NAME %s   (accounts: %s)"
+                       % (APP_NAME, args.command, _account_names(paths)))
+    return accounts.account_paths(paths, known[0])
+
+
+def _account_names(paths: Paths) -> str:
+    return ", ".join(", ".join(accounts.names_of(paths, ident)) or ident for ident in accounts.all_ids(paths))
 
 
 # ---------------------------------------------------------------------------
@@ -272,8 +313,8 @@ def cmd_restart(args: argparse.Namespace, paths: Paths, ui: UI) -> int:
         service.restart(backend)
         ui.ok("The scheduler was restarted")
         return 0
-    control.request(paths, "restart")
-    ui.ok("Restarting TPM")
+    control.request(paths, "restart", **_named(args))
+    ui.ok("Restarting TPM%s" % _whose(args))
     return 0
 
 
@@ -284,7 +325,7 @@ def cmd_pause(args: argparse.Namespace, paths: Paths, ui: UI) -> int:
             seconds = parse_duration(args.duration)
         except DurationError as exc:
             raise CliError(str(exc)) from None
-    control.request(paths, "pause", seconds=seconds)
+    control.request(paths, "pause", seconds=seconds, **_named(args))
     if seconds:
         ui.ok("Paused for %s (until %s). Back earlier with: %s resume"
               % (format_duration(seconds), _clock(time.time() + seconds), APP_NAME))
@@ -294,13 +335,13 @@ def cmd_pause(args: argparse.Namespace, paths: Paths, ui: UI) -> int:
 
 
 def cmd_resume(args: argparse.Namespace, paths: Paths, ui: UI) -> int:
-    control.request(paths, "resume")
+    control.request(paths, "resume", **_named(args))
     ui.ok("Resuming")
     return 0
 
 
 def cmd_send(args: argparse.Namespace, paths: Paths, ui: UI) -> int:
-    control.request(paths, "send", text=" ".join(args.text))
+    control.request(paths, "send", text=" ".join(args.text), **_named(args))
     ui.ok("Sent. See the answer with: %s logs" % APP_NAME)
     return 0
 
@@ -322,9 +363,13 @@ def _state_line(ui: UI, status: Dict[str, Any]) -> str:
 def cmd_status(args: argparse.Namespace, paths: Paths, ui: UI) -> int:
     backend = _backend()
     try:
-        status = _status_or_none(paths)
+        status = control.request(paths, "status", **_named(args))
         problem = ""
+    except control.NotRunning:
+        status, problem = None, ""
     except control.ControlError as exc:
+        if getattr(args, "account", None):
+            raise CliError(str(exc)[:1].upper() + str(exc)[1:]) from None      # no such account: say that, not "not running"
         status, problem = None, str(exc)
     service_state = ""
     if backend != service.NONE:
@@ -353,11 +398,26 @@ def cmd_status(args: argparse.Namespace, paths: Paths, ui: UI) -> int:
         return 3
 
     now = float(status.get("now") or time.time())
+    everybody = status.get("instances") or []
+    if len(everybody) > 1 and not getattr(args, "account", None):
+        # Several accounts: each in short, then what they share. One of them in full:
+        # nijasc-tpm --account NAME status
+        for entry in everybody:
+            ui.write("  %s  %s" % (_state_line(ui, entry), ui.style(str(entry.get("label")), "bold")))
+            ui.rows(_account_rows(ui, entry, now))
+            ui.blank()
+        ui.rows(_shared_rows(ui, status, paths, backend, service_state))
+        for entry in everybody:
+            for item in entry.get("problems") or []:
+                ui.warn("%s: %s" % (entry.get("label"), item))
+        ui.note("One account in full: %s --account NAME status" % APP_NAME)
+        ui.blank()
+        return 0
     ui.write("  " + _state_line(ui, status))
     rows: List[Tuple[str, str]] = []
-    accounts = status.get("accounts") or []
-    if accounts:
-        rows.append(("Account" if len(accounts) == 1 else "Accounts", ", ".join(accounts)))
+    shown = status.get("accounts") or []
+    if shown:
+        rows.append(("Account" if len(shown) == 1 else "Accounts", ", ".join(shown)))
     if status.get("tpm_version"):
         pid = status.get("tpm_pid")
         rows.append(("TPM", "%s%s" % (status["tpm_version"], " (process %d)" % pid if pid else "")))
@@ -422,6 +482,55 @@ def cmd_status(args: argparse.Namespace, paths: Paths, ui: UI) -> int:
     return 0
 
 
+def _account_rows(ui: UI, entry: Dict[str, Any], now: float) -> List[Tuple[str, str]]:
+    """One account in the list of several: what matters about it right now."""
+    rows: List[Tuple[str, str]] = []
+    if entry.get("online_since"):
+        rows.append(("Online since", "%s (%s)" % (_clock(entry["online_since"]),
+                                                  format_duration(now - entry["online_since"], off="0s"))))
+    if entry.get("next_restart_at"):
+        rows.append(("Planned restart", "%s (in %s)" % (_clock(entry["next_restart_at"]),
+                                                        format_duration(entry["next_restart_at"] - now, off="now"))))
+    login = entry.get("login")
+    if isinstance(login, dict):
+        rows.append(("Sign in", "open %s and enter %s" % (login.get("url"), ui.style(str(login.get("code")), "bold"))))
+    if entry.get("paused"):
+        until = entry.get("paused_until")
+        rows.append(("Paused", "until %s" % _clock(until) if until else "until you run: %s resume" % APP_NAME))
+    if entry.get("halted_reason"):
+        rows.append(("Needs you", ui.style(str(entry["halted_reason"]), "red")))
+    if entry.get("resume_at"):
+        rows.append(("Next start", "%s (in %s)" % (_clock(entry["resume_at"]),
+                                                   format_duration(entry["resume_at"] - now, off="now"))))
+    money = entry.get("money")
+    if isinstance(money, dict) and money.get("total") is not None:
+        rows.append(("Worth", "%s coins (purse and auctions)" % format(int(money["total"]), ",")))
+    counts = entry.get("stats") or {}
+    rows.append(("So far", "%d planned restarts, %d crashes, %d kicks" % (
+        counts.get("planned_restarts", 0), counts.get("crashes", 0), counts.get("kicks", 0))))
+    return rows
+
+
+def _shared_rows(ui: UI, status: Dict[str, Any], paths: Paths, backend: str, service_state: str) -> List[Tuple[str, str]]:
+    """What all accounts share: the dashboard, the service, the bot folder, a waiting update."""
+    rows: List[Tuple[str, str]] = []
+    web = status.get("web") or {}
+    tunnel_state = status.get("tunnel") or {}
+    if web.get("enabled"):
+        where = tunnel_state.get("url") or "http://%s:%s" % (web.get("bind"), web.get("port"))
+        rows.append(("Dashboard", "%s%s" % (where, "" if web.get("listening") else "  (not listening: %s)" % web.get("error"))))
+    if backend != service.NONE:
+        rows.append(("Service", "systemd (%s): %s" % (backend, service_state)))
+    else:
+        rows.append(("Service", "background process (no systemd)"))
+    rows.append(("Bot folder", str(paths.home)))
+    update = status.get("update") or {}
+    if update.get("available"):
+        rows.append(("Update", ui.style("%s %s is available. Install it from the dashboard or with: %s self-update"
+                                        % (APP_NAME, update.get("latest"), APP_NAME), "yellow")))
+    return rows
+
+
 def _tail(path: Path, count: int) -> List[str]:
     try:
         with open(str(path), "rb") as handle:
@@ -436,7 +545,7 @@ def _tail(path: Path, count: int) -> List[str]:
 
 def cmd_logs(args: argparse.Namespace, paths: Paths, ui: UI) -> int:
     _require_home(paths)
-    path = paths.scheduler_log if args.scheduler else paths.console_log
+    path = paths.scheduler_log if args.scheduler else _account_paths(args, paths).console_log
     if not path.exists():
         ui.info("Nothing logged yet (%s)." % path)
         if not args.follow:
@@ -470,10 +579,10 @@ def cmd_logs(args: argparse.Namespace, paths: Paths, ui: UI) -> int:
 
 
 def cmd_console(args: argparse.Namespace, paths: Paths, ui: UI) -> int:
-    sock, reader, hello = control.open_attach(paths)
+    sock, reader, hello = control.open_attach(paths, getattr(args, "account", None))
     interactive = sys.stdin is not None and sys.stdin.isatty()
-    ui.write(ui.style("Connected to TPM's console (%s). Type commands such as /stats; Ctrl-C leaves, "
-                      "the bot keeps running." % hello.get("state"), "dim"))
+    ui.write(ui.style("Connected to TPM's console%s (%s). Type commands such as /stats; Ctrl-C leaves, "
+                      "the bot keeps running." % (_whose(args), hello.get("state")), "dim"))
     sock.setblocking(False)
     watch = [sock] + ([sys.stdin] if interactive else [])
     try:
@@ -532,7 +641,8 @@ def cmd_config(args: argparse.Namespace, paths: Paths, ui: UI) -> int:
     action = args.action
     if action == "path":
         print(paths.settings)
-        print(paths.tpm_config)
+        for ident in accounts.all_ids(paths):
+            print(accounts.account_paths(paths, ident).tpm_config)
         return 0
     _require_home(paths)
     if action == "show":
@@ -547,17 +657,20 @@ def cmd_config(args: argparse.Namespace, paths: Paths, ui: UI) -> int:
             ui.note(spec.help)
         for problem in problems:
             ui.warn(problem)
-        try:
-            tpm = tpmconfig.read(paths.tpm_config)
-            ui.heading("TPM settings  %s" % ui.style(str(paths.tpm_config), "dim"))
-            hooks = tpmconfig.webhooks(tpm)
-            ui.rows([("Accounts", tpmconfig.summary(tpm) or "(none)"),
-                     ("Discord ID", tpmconfig.discord_id(tpm) or "(not set)"),
-                     ("Webhook", fsutil.mask_webhook(hooks[0]) if hooks else "(not set)")])
-            for problem in tpmconfig.problems(tpm):
-                ui.warn(problem)
-        except tpmconfig.TPMConfigError as exc:
-            ui.warn(str(exc))
+        # TPM's own settings: one file per account
+        for ident in accounts.all_ids(paths):
+            mine = accounts.account_paths(paths, ident)
+            try:
+                tpm = tpmconfig.read(mine.tpm_config)
+                ui.heading("TPM settings  %s" % ui.style(str(mine.tpm_config), "dim"))
+                hooks = tpmconfig.webhooks(tpm)
+                ui.rows([("Account", tpmconfig.summary(tpm) or "(none)"),
+                         ("Discord ID", tpmconfig.discord_id(tpm) or "(not set)"),
+                         ("Webhook", fsutil.mask_webhook(hooks[0]) if hooks else "(not set)")])
+                for problem in tpmconfig.problems(tpm):
+                    ui.warn(problem)
+            except tpmconfig.TPMConfigError as exc:
+                ui.warn(str(exc))
         ui.blank()
         ui.note("Change: %s config set KEY VALUE   ·   %s config edit   ·   %s config tpm"
                 % (APP_NAME, APP_NAME, APP_NAME))
@@ -578,7 +691,7 @@ def cmd_config(args: argparse.Namespace, paths: Paths, ui: UI) -> int:
         else:
             _apply_hint(paths, ui)
         return 0
-    target = paths.tpm_config if action == "tpm" else paths.settings
+    target = _account_paths(args, paths).tpm_config if action == "tpm" else paths.settings
     if action == "tpm" and not target.exists():
         raise CliError("TPM has no config yet. Run: %s setup" % APP_NAME)
     if action == "edit" and not target.exists():
@@ -650,6 +763,78 @@ def cmd_web(args: argparse.Namespace, paths: Paths, ui: UI) -> int:
     return 0
 
 
+def cmd_account(args: argparse.Namespace, paths: Paths, ui: UI) -> int:
+    """`account`: list the accounts, add one, remove one. Each is a bot of its own."""
+    _require_home(paths)
+    ui.assume_yes = ui.assume_yes or args.yes
+    action = args.action
+    try:
+        running = control.status(paths) is not None
+    except control.ControlError:
+        running = False
+
+    if action == "list":
+        ui.heading("Accounts")
+        for ident in accounts.all_ids(paths):
+            mine = accounts.account_paths(paths, ident)
+            names = ", ".join(accounts.names_of(paths, ident)) or ("(a login by token)" if mine.tpm_config.exists() else "(not set up yet)")
+            ui.write("  %s  %s" % (ui.style(names.ljust(18), "bold"), ui.style(str(mine.home), "dim")))
+        ui.blank()
+        ui.note("Add one: %s account add NAME   ·   remove one: %s account remove NAME" % (APP_NAME, APP_NAME))
+        return 0
+
+    if not args.name:
+        raise CliError("Usage: %s account %s NAME" % (APP_NAME, action))
+
+    if action == "add":
+        name = args.name.strip()
+        if not tpmconfig.IGN_RE.match(name):
+            raise CliError("'%s' is not a Minecraft name (2 to 16 letters, digits or underscores)." % name[:20])
+        if accounts.find(paths, name) is not None:
+            raise CliError("%s is already set up." % name)
+        if not accounts.has_main(paths) and not accounts.ids(paths):
+            raise CliError("Set up the first account first: %s setup" % APP_NAME)
+        like = None if (args.like or "").lower() == "none" else (args.like or accounts.all_ids(paths)[0])
+        if like is not None and accounts.find(paths, like) is None:
+            raise CliError("There is no account '%s' to take the settings from. Accounts: %s" % (like, _account_names(paths)))
+        if running:
+            reply = control.request(paths, "account-add", name=name, like=like)
+            where = reply.get("folder")
+        else:
+            template = tpmconfig.read_or_empty(accounts.account_paths(paths, accounts.find(paths, like)).tpm_config) if like else None
+            try:
+                where = accounts.account_paths(paths, accounts.create(paths, name, template)).home
+            except accounts.AccountError as exc:
+                raise CliError(str(exc)) from None
+        ui.ok("Added %s as a bot of its own (%s)" % (name, where))
+        if running:
+            ui.note("Its TPM is starting. It asks for a Microsoft sign-in once: see `%s status` or the dashboard." % APP_NAME)
+        else:
+            ui.note("It starts with the scheduler: %s start" % APP_NAME)
+        return 0
+
+    # remove
+    ident = accounts.find(paths, args.name)
+    if ident is None:
+        raise CliError("There is no account '%s'. Accounts: %s" % (args.name, _account_names(paths)))
+    label = ", ".join(accounts.names_of(paths, ident)) or ident
+    ui.warn("This deletes everything that belongs to %s: its settings, its saved Microsoft login, its "
+            "statistics (%s). The other accounts are not touched." % (label, accounts.account_paths(paths, ident).home
+                                                                    if ident != accounts.MAIN else "in the bot folder"))
+    if not ui.assume_yes and not ui.confirm("Remove %s?" % label, False):
+        ui.write("Nothing was changed.")
+        return 0
+    if running:
+        control.request(paths, "account-remove", timeout=60.0, account=ident)
+    else:
+        try:
+            accounts.remove(paths, ident)
+        except accounts.AccountError as exc:
+            raise CliError(str(exc)) from None
+    ui.ok("Removed %s" % label)
+    return 0
+
+
 def cmd_update(args: argparse.Namespace, paths: Paths, ui: UI) -> int:
     _require_home(paths)
     current, _ = settings_mod.load(paths.settings)
@@ -680,7 +865,9 @@ def cmd_test_webhook(args: argparse.Namespace, paths: Paths, ui: UI) -> int:
 
     _require_home(paths)
     current, _ = settings_mod.load(paths.settings)
-    config = tpmconfig.read_or_empty(paths.tpm_config)
+    # every account may post to its own channel: the one named, else the first
+    mine = _account_paths(args, paths) if getattr(args, "account", None) else accounts.account_paths(paths, accounts.all_ids(paths)[0])
+    config = tpmconfig.read_or_empty(mine.tpm_config)
     url = current["webhook_url"] or next((h for h in tpmconfig.webhooks(config) if is_webhook_url(h)), "")
     if not url:
         raise CliError("No webhook is configured. Set one with: %s config set webhook_url <url>" % APP_NAME)
@@ -741,17 +928,23 @@ def cmd_doctor(args: argparse.Namespace, paths: Paths, ui: UI) -> int:
 
     current, problems = settings_mod.load(paths.settings)
     check(not problems, "Settings: %s" % paths.settings, "; ".join(problems))
-    try:
-        config = tpmconfig.read(paths.tpm_config)
-        issues = tpmconfig.problems(config)
-        check(not issues, "TPM config: account %s" % (tpmconfig.summary(config) or "(none)"), "; ".join(issues))
-        rotating = tpmconfig.auto_rotate_accounts(config)
-        if rotating and current.restart_every:
-            check(None, "autoRotate is set for %s while planned restarts are on" % ", ".join(rotating),
-                  "Every restart resets TPM's rotation timers. Consider: %s config set restart_every off" % APP_NAME)
-    except tpmconfig.TPMConfigError as exc:
-        config = {}
-        check(False, "TPM config: %s" % exc, "Run: %s setup" % APP_NAME)
+    known = accounts.all_ids(paths)
+    config: Dict[str, Any] = {}
+    for position, ident in enumerate(known):
+        mine = accounts.account_paths(paths, ident)
+        try:
+            theirs = tpmconfig.read(mine.tpm_config)
+            issues = tpmconfig.problems(theirs)
+            check(not issues, "TPM config: account %s" % (tpmconfig.summary(theirs) or "(none)"), "; ".join(issues))
+            rotating = tpmconfig.auto_rotate_accounts(theirs)
+            if rotating and current.restart_every:
+                check(None, "autoRotate is set for %s while planned restarts are on" % ", ".join(rotating),
+                      "Every restart resets TPM's rotation timers. Consider: %s config set restart_every off" % APP_NAME)
+        except tpmconfig.TPMConfigError as exc:
+            theirs = {}
+            check(False, "TPM config: %s" % exc, "Run: %s setup" % APP_NAME)
+        if position == 0:
+            config = theirs
 
     if current["command"]:
         check(None, "Custom start command: %s" % current["command"])
@@ -759,9 +952,12 @@ def cmd_doctor(args: argparse.Namespace, paths: Paths, ui: UI) -> int:
         local = updater.newest_installed(paths.home)
         check(local is not None, "TPM program: %s" % (local[0] if local else "not downloaded yet"),
               "It is downloaded when the scheduler starts, or now with: %s update" % APP_NAME)
-    saved_login = any(name.endswith(".json") for name in _listdir(paths.auth_cache))
-    check(None if not saved_login else True,
-          "Microsoft login: %s" % ("saved" if saved_login else "none saved yet (TPM will ask to sign in)"))
+    for ident in known:
+        mine = accounts.account_paths(paths, ident)
+        saved_login = any(name.endswith(".json") for name in _listdir(mine.auth_cache))
+        whose = " of %s" % (", ".join(accounts.names_of(paths, ident)) or ident) if len(known) > 1 else ""
+        check(None if not saved_login else True,
+              "Microsoft login%s: %s" % (whose, "saved" if saved_login else "none saved yet (TPM will ask to sign in)"))
 
     from .webhook import is_webhook_url
 
@@ -808,7 +1004,8 @@ def cmd_doctor(args: argparse.Namespace, paths: Paths, ui: UI) -> int:
     except control.ControlError as exc:
         check(False, "Scheduler: %s" % exc)
 
-    others = service.find_tpm_processes(exclude_dir=paths.home)
+    others = [found for found in service.find_tpm_processes(exclude_dir=paths.home)
+              if not os.path.realpath(found[1]).startswith(os.path.realpath(str(accounts.folder(paths))) + os.sep)]
     check(None if others else True, "Other TPM copies running: %s" % (
         ", ".join("process %d" % pid for pid, _ in others) if others else "none"),
         "Two copies on the same account kick each other off.")
@@ -1096,7 +1293,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "run": cmd_run, "start": cmd_start, "stop": cmd_stop, "restart": cmd_restart,
             "status": cmd_status, "pause": cmd_pause, "resume": cmd_resume, "console": cmd_console,
             "send": cmd_send, "logs": cmd_logs, "config": cmd_config, "web": cmd_web,
-            "update": cmd_update, "test-webhook": cmd_test_webhook, "doctor": cmd_doctor,
+            "account": cmd_account, "update": cmd_update, "test-webhook": cmd_test_webhook, "doctor": cmd_doctor,
             "uninstall": cmd_uninstall,
         }
         return handlers[command](args, paths, ui)

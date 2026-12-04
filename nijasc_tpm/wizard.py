@@ -29,7 +29,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, ContextManager, Dict, List, Optional, Tuple
 
-from . import APP_NAME, control, fsutil, service, settings as settings_mod, tpmconfig, updater
+from . import APP_NAME, accounts, control, fsutil, service, settings as settings_mod, tpmconfig, updater
 from .durations import format_duration
 from .paths import (SERVICE_USER, SYSTEM_HOME, SYSTEM_POINTER, Paths, resolve_home,
                     user_default_home, user_home_dir, user_pointer)
@@ -673,6 +673,12 @@ class Wizard:
             ui.ok("Account: %s" % tpmconfig.summary(current))
             if not o.yes and exists and not changes and ui.confirm("Change the account?", False):
                 changes["igns"] = self._ask_accounts()
+        # Every account is a bot of its own. The first one lives in the bot folder; each
+        # further name gets a folder in accounts/ with the same TPM settings (see below).
+        further: List[str] = []
+        if "igns" in changes and len(changes["igns"]) > 1 and all(len(name) <= 16 for name in changes["igns"]):
+            further = changes["igns"][1:]
+            changes["igns"] = changes["igns"][:1]
         merged = dict(current)
         merged.update(changes)
 
@@ -706,6 +712,10 @@ class Wizard:
         with self._as_owner():
             if changes or not path.exists():
                 tpmconfig.update(path, changes)
+            for name in further:
+                if accounts.find(self.paths, name) is None:
+                    ident = accounts.create(self.paths, name, merged)
+                    ui.ok("%s gets a bot of its own (%s)" % (name, accounts.account_paths(self.paths, ident).home))
         for problem in tpmconfig.problems(merged):
             ui.warn(problem[0].upper() + problem[1:])
         rotating = tpmconfig.auto_rotate_accounts(merged)

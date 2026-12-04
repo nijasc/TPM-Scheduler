@@ -16,6 +16,7 @@ from support import RunningSupervisor, cleanup, configure, install_fake_tpm, mak
 
 from nijasc_tpm import accounts, control, panel, stats, supervisor as sup_mod, tpmconfig, updater, worth  # noqa: E402
 from nijasc_tpm.paths import Paths  # noqa: E402
+from test_cli import CliBase  # noqa: E402
 from test_web import WebBase  # noqa: E402
 
 
@@ -712,6 +713,105 @@ class DashboardOneAccountTests(WebBase):
         self.assertEqual([entry["id"] for entry in data["instances"]], ["main"])            # the empty place to set up again
         status, data, _ = await self.call("GET", "/api/state")
         self.assertTrue(data["setup_needed"])
+
+
+class CommandLineTests(CliBase):
+    """The real command with two accounts, from the setup to the uninstall."""
+
+    def states(self):
+        data, _ = self.status()
+        return {entry["label"]: entry["state"] for entry in (data["status"] or {}).get("instances", [])}
+
+    def test_two_accounts_from_setup_to_removal(self):
+        self.scenario("try:Notch; in:Notch; echo")
+        result = self.cli("setup", "--yes", "--ign", "Notch", "--ign", "Steve", "--webhook", self.discord.url,
+                          "--no-start", "--no-wait", timeout=120)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        his = self.home / "accounts" / "steve"
+        self.assertIn("Steve gets a bot of its own (%s)" % his, result.stdout)
+        paths = Paths(self.home)
+        self.assertEqual(tpmconfig.read(paths.tpm_config)["igns"], ["Notch"])                 # one account per bot
+        theirs = tpmconfig.read(his / "config.json5")
+        self.assertEqual((theirs["igns"], theirs["webhook"]), (["Steve"], self.discord.url))
+        support.write_scenario(his, "try:Steve; in:Steve; echo")
+        self.assertEqual(self.cli("start").returncode, 0)
+        support.wait_blocking(lambda: self.states() == {"Notch": "online", "Steve": "online"}, 30, "both online")
+
+        # status: each in short, then what they share; one of them in full when it is named
+        text = self.cli("status").stdout
+        for expected in ["online as Notch", "online as Steve", "Bot folder", str(self.home), "--account NAME status"]:
+            self.assertIn(expected, text)
+        text = self.cli("--account", "steve", "status").stdout
+        self.assertIn("online as Steve", text)
+        self.assertNotIn("Notch", text)
+        self.assertIn("TPM", text)
+        result = self.cli("--account", "herobrine", "status")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("There is no account 'herobrine' (accounts: Notch, Steve)", result.stdout)
+        self.assertNotIn("not running", result.stdout)
+
+        # a command names an account, or means every one
+        self.assertIn("Paused for 30m", self.cli("--account", "Steve", "pause", "30m").stdout)
+        support.wait_blocking(lambda: self.states() == {"Notch": "online", "Steve": "paused"}, 15, "only Steve paused")
+        self.assertEqual(self.cli("resume").returncode, 0)
+        support.wait_blocking(lambda: self.states() == {"Notch": "online", "Steve": "online"}, 15, "both online again")
+        result = self.cli("--account", "herobrine", "restart")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("there is no account 'herobrine'", result.stdout)
+
+        # typing and reading need to know whose console
+        result = self.cli("send", "/stats")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("--account NAME", result.stdout)
+        self.assertEqual(self.cli("--account", "Steve", "send", "hello", "steve").returncode, 0)
+        support.wait_blocking(lambda: "got: hello steve" in self.cli("--account", "Steve", "logs", "-n", "20").stdout, 10, "the sent line")
+        self.assertNotIn("hello steve", self.cli("--account", "Notch", "logs").stdout)
+        result = self.cli("logs")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Several accounts are set up", result.stdout)
+        self.assertIn("online as", self.cli("logs", "--scheduler").stdout)                     # the scheduler's own log is one
+        self.assertEqual(self.cli("config", "path").stdout.split(),
+                         [str(paths.settings), str(paths.tpm_config), str(his / "config.json5")])
+        shown = self.cli("config").stdout
+        self.assertIn(str(his / "config.json5"), shown)
+        self.assertNotIn(self.discord.url.rsplit("/", 1)[-1], shown)
+
+        # the accounts themselves
+        listed = self.cli("account").stdout
+        for expected in ["Notch", "Steve", str(his)]:
+            self.assertIn(expected, listed)
+        result = self.cli("account", "add", "Alex")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Added Alex as a bot of its own", result.stdout)
+        alex = self.home / "accounts" / "alex"
+        self.assertEqual(tpmconfig.read(alex / "config.json5")["webhook"], self.discord.url)   # like the first one
+        support.wait_blocking(lambda: "Alex" in self.states(), 10, "Alex in the list")
+        for bad, why in (("notch", "already set up"), ("no good", "not a Minecraft name")):
+            result = self.cli("account", "add", bad)
+            self.assertEqual(result.returncode, 1, bad)
+            self.assertIn(why, result.stdout)
+        self.assertEqual(self.cli("account", "add", "Zed", "--like", "herobrine").returncode, 1)
+        doctor = self.cli("doctor").stdout
+        for expected in ["TPM config: account Notch", "TPM config: account Steve", "Microsoft login of Steve", "Other TPM copies running: none"]:
+            self.assertIn(expected, doctor)
+        result = self.cli("account", "remove", "Alex", "--yes")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertFalse(alex.exists())
+        self.assertEqual(self.states(), {"Notch": "online", "Steve": "online"})
+        self.assertEqual(self.cli("account", "remove", "Alex", "--yes").returncode, 1)
+
+        # with the scheduler stopped the folders are changed directly
+        self.assertEqual(self.cli("stop").returncode, 0)
+        result = self.cli("account", "add", "Zed", "--like", "none")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(tpmconfig.read(self.home / "accounts" / "zed" / "config.json5"), {"igns": ["Zed"]})
+        self.assertEqual(self.cli("account", "remove", "zed", "-y").returncode, 0)
+        self.assertFalse((self.home / "accounts" / "zed").exists())
+        self.assertTrue(his.exists())
+
+        result = self.cli("uninstall", "--purge", "--yes")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertFalse(self.home.exists())
 
 
 if __name__ == "__main__":

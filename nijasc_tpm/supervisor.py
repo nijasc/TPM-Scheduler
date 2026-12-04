@@ -757,7 +757,30 @@ class Supervisor:
                 instance.label for instance in self.instances.values())
 
             if cmd == "status":
-                reply(self.status())
+                reply(self.status(chosen))
+            elif cmd == "account-add":
+                name, like = request.get("name"), request.get("like")
+                model = self.find_instance(like) if like else None
+                if not isinstance(name, str) or not name.strip():
+                    reply({"ok": False, "error": "no Minecraft name was given"})
+                elif like and model is None:
+                    reply({"ok": False, "error": "there is no account '%s' to take the settings from" % str(like)[:40]})
+                else:
+                    try:
+                        created = self.add_account(name, model)
+                        reply({"ok": True, "id": created.id, "folder": str(created.paths.home)})
+                    except Refused as exc:
+                        reply({"ok": False, "error": str(exc)})
+            elif cmd == "account-remove":
+                if chosen is None:
+                    reply({"ok": False, "error": "say which account"})
+                else:
+                    label = chosen.label
+                    try:
+                        await self.remove_account(chosen)
+                        reply({"ok": True, "label": label})
+                    except Refused as exc:
+                        reply({"ok": False, "error": str(exc)})
             elif cmd == "restart":
                 for instance in targets:
                     instance.request_restart("manual")

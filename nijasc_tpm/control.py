@@ -186,11 +186,12 @@ def status(paths: Paths) -> Optional[Dict[str, Any]]:
         return None
 
 
-def open_attach(paths: Paths) -> Tuple[socket.socket, LineReader, Dict[str, Any]]:
-    """Start streaming the console. Returns the socket, a reader and the hello reply."""
+def open_attach(paths: Paths, account: Optional[str] = None) -> Tuple[socket.socket, LineReader, Dict[str, Any]]:
+    """Start streaming the console (of ``account``, where there are several). Returns the
+    socket, a reader and the hello reply."""
     sock = connect(paths)
     try:
-        send_line(sock, {"cmd": "attach"})
+        send_line(sock, {"cmd": "attach", "account": account} if account else {"cmd": "attach"})
         reader = LineReader(sock)
         hello = reader.read()
     except BaseException:
