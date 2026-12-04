@@ -170,7 +170,9 @@ test('the next, lower price of an auction that does not sell', () => {
     assert.match(refused.skip, /at 1,018,500 coins it would lose 12,370 coins/);
     assert.strictEqual(refused.price, undefined);
     assert.strictEqual(refused.floor, breakEven(tight));
-    assert.ok(refused.floor > tight.price, 'even its present price loses: there is nothing to cut to');
+    // the lowest price that still loses nothing lies between the refused one and the present one
+    assert.strictEqual(refused.floor, 1_031_122);
+    assert.ok(refused.floor > 1_018_500 && refused.floor < tight.price);
     assert.deepStrictEqual(planCut(tight, { ...settings, allowLoss: true }), { price: 1_018_500 });
     // and never when nobody knows what it cost
     assert.strictEqual(planCut({ ...entry, paid: null }, settings).skip, 'what it cost is not known');
