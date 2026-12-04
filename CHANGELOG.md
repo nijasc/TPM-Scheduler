@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.2.1](https://github.com/nijasc/TPM-Scheduler/compare/v2.2.0...v2.2.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **tpm:** build TPM when there is no lock file ([ebc96b3](https://github.com/nijasc/TPM-Scheduler/commit/ebc96b3ec9f8f598e343283003d09d048e554589))
+
 ## [2.2.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.1.0...v2.2.0) (2026-12-04)
 
 
