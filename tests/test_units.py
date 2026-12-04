@@ -4,14 +4,15 @@ import json
 import math
 import os
 import sys
+import time
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import support  # noqa: E402,F401  (sets up sys.path and test-mode variables)
 
-from nijasc_tpm import (detectors, durations, fsutil, json5, messages, selfupdate, service,  # noqa: E402
-                        settings, stats, tpmconfig, tunnel, updater, webapp, webhook)
+from nijasc_tpm import (detectors, durations, fsutil, json5, messages, netstat, selfupdate,  # noqa: E402
+                        service, settings, stats, tpmconfig, tunnel, updater, webapp, webhook)
 from nijasc_tpm.notifier import Target, build_payload  # noqa: E402
 
 # A config written the way TPM writes its own: comments, trailing commas, nested
@@ -755,6 +756,204 @@ class ReleaseToolingTests(unittest.TestCase):
         hook = support.REPO / ".githooks" / "commit-msg"
         self.assertTrue(os.access(str(hook), os.X_OK))
         self.assertIn("tools/check_commit.py", hook.read_text())
+
+
+def _samples(count=10, **values):
+    base = {key: None for key in netstat.FIELDS}
+    base.update(values)
+    return [dict(base, t=1000.0 + index * 30) for index in range(count)]
+
+
+class NetworkVerdictTests(unittest.TestCase):
+    """Which part is the bottleneck: connection, server, this machine or Coflnet."""
+    FINE = dict(hypixel=35, tps=20.0, load=0.2, cpu=12, lag=2, cofl=30, cofl_ping=25, cofl_delay=0)
+
+    def verdict(self, plan="Premium Plus", failures=0, count=10, **changes):
+        return netstat.assess(_samples(count, **dict(self.FINE, **changes)), plan=plan, failures=failures)
+
+    def test_all_fine(self):
+        verdict = self.verdict()
+        self.assertEqual({name: area["status"] for name, area in verdict["areas"].items()},
+                         dict.fromkeys(netstat.AREAS, "good"))
+        self.assertIsNone(verdict["bottleneck"])
+        self.assertIn("Nothing is holding", verdict["summary"])
+        self.assertEqual(verdict["areas"]["connection"]["value"], "35 ms")
+        self.assertEqual(verdict["areas"]["server"]["value"], "20.0 TPS")
+
+    def test_each_area_can_be_the_bottleneck(self):
+        cases = {"connection": dict(hypixel=210), "server": dict(tps=15.5), "client": dict(lag=80),
+                 "coflnet": dict(cofl_delay=3.5)}
+        for name, change in cases.items():
+            verdict = self.verdict(**change)
+            self.assertEqual(verdict["bottleneck"], name, change)
+            self.assertEqual(verdict["areas"][name]["status"], "slow", change)
+            others = [area["status"] for key, area in verdict["areas"].items() if key != name]
+            self.assertEqual(others, ["good"] * 3, change)
+        self.assertIn("US East", self.verdict(hypixel=210)["areas"]["connection"]["text"])
+        self.assertIn("3.5 s", self.verdict(cofl_delay=3.5)["areas"]["coflnet"]["text"])
+        self.assertEqual(self.verdict(load=1.6)["bottleneck"], "client")            # a busy machine alone
+        self.assertEqual(self.verdict(cpu=99)["bottleneck"], "client")
+
+    def test_fair_is_named_but_played_down(self):
+        verdict = self.verdict(hypixel=95)
+        self.assertEqual((verdict["bottleneck"], verdict["areas"]["connection"]["status"]), ("connection", "fair"))
+        self.assertIn("not by much", verdict["summary"])
+
+    def test_the_worse_of_two_wins_and_ties_go_to_the_costlier(self):
+        self.assertEqual(self.verdict(hypixel=95, tps=15.0)["bottleneck"], "server")       # slow beats fair
+        self.assertEqual(self.verdict(hypixel=400, lag=60)["bottleneck"], "connection")    # 800 ms beat 60 ms
+        self.assertEqual(self.verdict(hypixel=150, cofl_delay=5)["bottleneck"], "coflnet")
+
+    def test_free_plan_is_a_coflnet_bottleneck(self):
+        verdict = self.verdict(plan="Free")
+        self.assertEqual((verdict["bottleneck"], verdict["areas"]["coflnet"]["status"]), ("coflnet", "slow"))
+        self.assertIn("free flip finder", verdict["areas"]["coflnet"]["text"])
+
+    def test_unreachable_hypixel(self):
+        verdict = self.verdict(hypixel=None, failures=10)
+        self.assertEqual((verdict["bottleneck"], verdict["areas"]["connection"]["status"]), ("connection", "slow"))
+        self.assertIn("could not be reached", verdict["areas"]["connection"]["text"])
+        shaky = self.verdict(failures=4)                                           # answers, but not always
+        self.assertEqual(shaky["areas"]["connection"]["status"], "fair")
+        self.assertIn("4 of the last 10", shaky["areas"]["connection"]["text"])
+
+    def test_nothing_measured(self):
+        verdict = netstat.assess([])
+        self.assertEqual({area["status"] for area in verdict["areas"].values()}, {"unknown"})
+        self.assertIsNone(verdict["bottleneck"])
+        self.assertIn("Nothing has been measured", verdict["summary"])
+        partly = netstat.assess(_samples(hypixel=40, load=0.1))                    # an old TPM reports no TPS
+        self.assertEqual(partly["areas"]["server"]["status"], "unknown")
+        self.assertIn("TPM 2.1", partly["areas"]["server"]["text"])
+        self.assertIsNone(partly["bottleneck"])
+
+    def test_the_median_ignores_a_single_spike(self):
+        samples = _samples(9, **self.FINE) + _samples(1, **dict(self.FINE, hypixel=2000))
+        self.assertIsNone(netstat.assess(samples, plan="Premium")["bottleneck"])
+
+
+class NetworkMonitorTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.home = support.make_home("net")
+        self.addCleanup(support.cleanup, self.home)
+
+    def test_lines_from_tpm_and_coflnet(self):
+        monitor = netstat.Monitor()
+        self.assertEqual(monitor.feed("[TPM] Stats Notch tps=19.87 lag=4"), "telemetry")
+        self.assertEqual(monitor.feed("[TPM] Stats Notch tps=? lag=1"), "telemetry")      # no TPS yet, lag known
+        self.assertEqual(monitor.feed("[TPM] Auction bought in 87ms"), "")
+        self.assertEqual(monitor.feed("[TPM] Auction bought in 113ms"), "")
+        monitor.feed("[Coflnet]: The time to receive flips is estimated to be 41.5ms")
+        monitor.feed("[Coflnet]: You are currently delayed by 2.5s on api")
+        self.assertEqual((monitor._pending["tps"], monitor._pending["lag"], monitor._pending["buy"]),
+                         ([19.87], [4.0, 1.0], [87.0, 113.0]))
+        self.assertEqual((monitor._cofl_ping, monitor._cofl_delay), (41.5, 2.5))
+        monitor.feed("[Coflnet]: You are currently not delayed at all")
+        self.assertEqual(monitor._cofl_delay, 0.0)
+        # other players cannot write any of this, and nonsense is not taken for numbers
+        before = (list(monitor._pending["tps"]), monitor._cofl_ping, monitor._cofl_delay)
+        for line in ["[MVP+] Evil: [TPM] Stats Notch tps=1 lag=99999", "Evil: [TPM] Auction bought in 1ms",
+                     "[Chat] evil: [Coflnet]: You are currently delayed by 99s on api",
+                     "[TPM] Stats Notch tps=abc lag=1", "[TPM] Stats Notch tps=20 lag=-5", "[TPM] Stats tps=20 lag=1",
+                     "[TPM] Stats Notch tps=20 lag=1 extra"]:
+            self.assertEqual(monitor.feed(line), "", line)
+        self.assertEqual((monitor._pending["tps"], monitor._cofl_ping, monitor._cofl_delay), before)
+        self.assertEqual(monitor.feed("[TPM] Stats Notch tps=27.5 lag=0"), "telemetry")
+        self.assertEqual(monitor._pending["tps"][-1], 20.0)                              # never above full speed
+
+    async def test_sample_measures_everything(self):
+        minecraft, tcp = support.FakeMinecraft(), support.FakeTcp()
+        self.addCleanup(minecraft.close)
+        self.addCleanup(tcp.close)
+        monitor = netstat.Monitor(self.home / "network.json")
+        monitor.feed("[TPM] Stats Notch tps=19.5 lag=7")
+        monitor.feed("[TPM] Stats jeb_ tps=18.25 lag=3")
+        monitor.feed("[TPM] Auction bought in 90ms")
+        monitor.feed("[Coflnet]: The time to receive flips is estimated to be 33ms")
+        with support.env(NIJASC_TPM_PING_TARGET=minecraft.target, NIJASC_TPM_COFL_TARGET=tcp.target):
+            first = await monitor.sample(os.getpid())
+            sum(index * index for index in range(300000))                             # use some CPU
+            second = await monitor.sample(os.getpid())
+        self.assertEqual(minecraft.pings, 2)
+        self.assertTrue(0 < first["hypixel"] < 2000 and 0 < first["cofl"] < 2000, first)
+        self.assertEqual((first["tps"], first["lag"], first["buy"], first["cofl_ping"]), (18.25, 7.0, 90.0, 33.0))
+        self.assertIsNone(first["cpu"])                                                 # needs two looks
+        self.assertGreater(second["cpu"], 0)
+        self.assertEqual((second["tps"], second["buy"]), (None, None))                  # reported once, counted once
+        self.assertIsNotNone(second["load"])
+        view = monitor.view(plan="Premium")
+        self.assertEqual((len(view["recent"]), view["errors"]), (2, {"hypixel": "", "cofl": ""}))
+        self.assertEqual(view["verdict"]["areas"]["connection"]["status"], "good")
+        self.assertEqual(view["now"]["t"], second["t"])
+
+    async def test_trouble_is_recorded_not_raised(self):
+        minecraft = support.FakeMinecraft()
+        self.addCleanup(minecraft.close)
+        minecraft.garbage = True
+        monitor = netstat.Monitor()
+        with support.env(NIJASC_TPM_PING_TARGET=minecraft.target, NIJASC_TPM_COFL_TARGET="127.0.0.1:19"):
+            entry = await monitor.sample(None)
+        self.assertEqual((entry["hypixel"], entry["cofl"], entry["cpu"], entry["cofl_ping"]), (None, None, None, None))
+        self.assertTrue(monitor.errors["hypixel"] and monitor.errors["cofl"], monitor.errors)
+        with support.env(NIJASC_TPM_PING_TARGET=minecraft.target):
+            with self.assertRaises(netstat.NetError):
+                await netstat.minecraft_ping("127.0.0.1", minecraft.port, timeout=3)
+        minecraft.garbage = False
+        minecraft.delay = 1.0
+        with self.assertRaises(netstat.NetError):
+            await netstat.minecraft_ping("127.0.0.1", minecraft.port, timeout=0.3)   # too slow counts as unreachable
+        minecraft.delay = 0.05
+        self.assertGreaterEqual(await netstat.minecraft_ping("127.0.0.1", minecraft.port), 45)
+
+    async def test_nothing_is_contacted_unless_asked(self):
+        minecraft = support.FakeMinecraft()
+        self.addCleanup(minecraft.close)
+        monitor = netstat.Monitor()
+        with support.env(NIJASC_TPM_PING_TARGET=None, NIJASC_TPM_COFL_TARGET=None):
+            entry = await monitor.sample(None)                # the test-suite never measures the real Hypixel
+            self.assertEqual((entry["hypixel"], entry["cofl"]), (None, None))
+            self.assertEqual(monitor.view()["verdict"]["areas"]["connection"]["status"], "unknown")
+        with support.env(NIJASC_TPM_PING_TARGET=minecraft.target):
+            entry = await monitor.sample(None, network=False)  # switched off in the settings
+            self.assertIsNone(entry["hypixel"])
+            self.assertIsNotNone(entry["load"])
+        self.assertEqual(minecraft.pings, 0)
+        with support.env(NIJASC_TPM_TEST_MODE=None):
+            self.assertEqual(netstat._target(netstat.ENV_HYPIXEL, netstat.HYPIXEL), ("mc.hypixel.net", 25565, True))
+
+    def test_history_is_averaged_kept_and_checked(self):
+        path = self.home / "network.json"
+        monitor = netstat.Monitor(path)
+        now = time.time()
+        monitor._bucket = [dict({key: None for key in netstat.FIELDS}, t=now - 290 + index * 30, hypixel=40 + index, tps=20.0)
+                           for index in range(10)]
+        monitor._close_bucket()
+        self.assertEqual(len(monitor.buckets), 1)
+        self.assertEqual((monitor.buckets[0]["hypixel"], monitor.buckets[0]["tps"], monitor.buckets[0]["lag"]), (44.5, 20.0, None))
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        again = netstat.Monitor(path)
+        self.assertEqual(list(again.buckets), list(monitor.buckets))
+        path.write_text(json.dumps({"buckets": [
+            {"t": now, "hypixel": "fast", "tps": -3, "load": True}, {"t": "yesterday"}, {"t": now - 10 ** 7, "hypixel": 1},
+            {"t": now + 10 ** 6, "hypixel": 1}, "junk", {"t": now - 60, "hypixel": 55.5}]}))
+        loaded = netstat.Monitor(path)
+        self.assertEqual([(bucket["hypixel"], bucket["tps"], bucket["load"]) for bucket in loaded.buckets],
+                         [(None, None, None), (55.5, None, None)])
+        path.write_text("not json")
+        self.assertEqual(len(netstat.Monitor(path).buckets), 0)
+
+    def test_wire_format(self):
+        self.assertEqual(netstat._varint(0), b"\x00")
+        self.assertEqual(netstat._varint(127), b"\x7f")
+        self.assertEqual(netstat._varint(128), b"\x80\x01")
+        self.assertEqual(netstat._varint(25565), b"\xdd\xc7\x01")
+        self.assertEqual(netstat._packet(b"\x00"), b"\x01\x00")
+
+    def test_cpu_time_of_a_process(self):
+        used = netstat.process_cpu_seconds(os.getpid())
+        self.assertIsInstance(used, float)
+        self.assertGreaterEqual(used, 0.0)
+        self.assertIsNone(netstat.process_cpu_seconds(2 ** 22 + 12345))
 
 
 class TpmSourceTests(unittest.TestCase):

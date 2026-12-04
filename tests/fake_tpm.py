@@ -83,6 +83,9 @@ def main():
             out(arg)
         elif name == "logmc":
             logmc(arg)
+        elif name == "stats":
+            ign, tps, lag = arg.split(":")
+            logmc("\x1b[33m[\x1b[96mTPM\x1b[33m] \x1b[90mStats %s tps=%s lag=%s" % (ign, tps, lag))
         elif name == "kick":
             ign, _, reason = arg.partition(":")
             logmc("\x1b[33m[\x1b[96mTPM\x1b[33m] \x1b[91m%s kicked because %s :(" % (ign, reason))

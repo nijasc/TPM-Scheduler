@@ -674,6 +674,46 @@ class CoflApiTests(WebBase):
         self.assertEqual((await self.call("POST", "/api/cofl", {"action": "login"}))[0], 401)
 
 
+class NetworkApiTests(WebBase):
+    scenario = "try:Notch; in:Notch; stats:Notch:19.9:3; echo"
+    extra_settings = {"network_checks": True}
+
+    def before_start(self):
+        self.minecraft = support.FakeMinecraft()
+        self._env = support.env(NIJASC_TPM_PING_TARGET=self.minecraft.target)
+        self._env.__enter__()
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.sup.net.interval = 0.2
+
+    async def asyncTearDown(self):
+        await super().asyncTearDown()
+        self._env.__exit__(None, None, None)
+        self.minecraft.close()
+
+    async def test_network_view(self):
+        self.assertEqual((await self.call("GET", "/api/network"))[0], 401)
+        await self.login()
+        # the first sample comes after the default interval; take one right away instead
+        await self.sup.net.sample(self.sup.status()["tpm_pid"])
+        status, data, _ = await self.call("GET", "/api/network")
+        self.assertEqual(status, 200)
+        self.assertEqual(sorted(data), ["day", "enabled", "errors", "interval", "now", "recent", "verdict"])
+        self.assertTrue(data["enabled"])
+        self.assertEqual(sorted(data["verdict"]["areas"]), ["client", "coflnet", "connection", "server"])
+        for area in data["verdict"]["areas"].values():
+            self.assertIn(area["status"], ("good", "fair", "slow", "unknown"))
+            self.assertIsInstance(area["text"], str)
+        sample = data["recent"][-1]
+        self.assertEqual(sorted(sample), sorted(("t",) + tuple(__import__("nijasc_tpm.netstat", fromlist=["x"]).FIELDS)))
+        self.assertGreater(sample["hypixel"], 0)
+        status, settings, _ = await self.call("GET", "/api/settings")
+        self.assertIn("network_checks", [field["key"] for field in settings["fields"]])
+        self.assertEqual((await self.call("POST", "/api/settings", {"changes": {"network_checks": False}}))[0], 200)
+        self.assertFalse((await self.call("GET", "/api/network"))[1]["enabled"])
+
+
 class TunnelApiTests(WebBase):
     """Changing the tunnel from the dashboard."""
 

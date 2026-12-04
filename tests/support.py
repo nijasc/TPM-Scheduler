@@ -36,6 +36,7 @@ FAST_SETTINGS = {
     "restart_every": "off",
     "auto_update": False,
     "check_for_updates": False,
+    "network_checks": False,
     "startup_timeout": "4s",
     "stall_timeout": "off",
     "kick_restart_delay": "0.5s",
@@ -434,6 +435,97 @@ class FakeReleases:
     def close(self) -> None:
         self.server.shutdown()
         self.server.server_close()
+
+
+# ---------------------------------------------------------------------------
+# a stand-in for a Minecraft server (its server-list ping) and for any TCP service
+# ---------------------------------------------------------------------------
+
+
+class FakeMinecraft:
+    """Answers the server-list ping the way a Minecraft server does."""
+
+    def __init__(self) -> None:
+        import socketserver
+
+        self.pings = 0
+        self.delay = 0.0            # seconds before the ping is echoed
+        self.garbage = False        # answer the ping with something else
+        outer = self
+
+        def read_exact(sock: socket.socket, count: int) -> bytes:
+            data = b""
+            while len(data) < count:
+                chunk = sock.recv(count - len(data))
+                if not chunk:
+                    raise ConnectionError("closed")
+                data += chunk
+            return data
+
+        def read_packet(sock: socket.socket) -> bytes:
+            length, shift = 0, 0
+            while True:
+                byte = read_exact(sock, 1)[0]
+                length |= (byte & 0x7F) << shift
+                shift += 7
+                if not byte & 0x80:
+                    break
+            return read_exact(sock, length)
+
+        def varint(value: int) -> bytes:
+            out = bytearray()
+            while True:
+                byte = value & 0x7F
+                value >>= 7
+                out.append(byte | (0x80 if value else 0))
+                if not value:
+                    return bytes(out)
+
+        class Handler(socketserver.BaseRequestHandler):
+            def handle(self) -> None:
+                sock = self.request
+                try:
+                    handshake = read_packet(sock)
+                    assert handshake[0] == 0 and handshake[-1] == 1, handshake      # "status" is asked for
+                    assert read_packet(sock) == b"\x00"
+                    status = json.dumps({"version": {"name": "fake", "protocol": 47}, "players": {"max": 1, "online": 0},
+                                         "description": "x" * 300}).encode()
+                    body = b"\x00" + varint(len(status)) + status
+                    sock.sendall(varint(len(body)) + body)
+                    ping = read_packet(sock)
+                    outer.pings += 1
+                    time.sleep(outer.delay)
+                    answer = b"\x01nonsense" if outer.garbage else ping
+                    sock.sendall(varint(len(answer)) + answer)
+                except (ConnectionError, OSError, AssertionError, IndexError):
+                    pass
+
+        class Server(socketserver.ThreadingTCPServer):
+            allow_reuse_address = True
+            daemon_threads = True
+
+        self.server = Server(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        self.target = "127.0.0.1:%d" % self.port
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class FakeTcp:
+    """Accepts connections and does nothing else (what a connect-time check needs)."""
+
+    def __init__(self) -> None:
+        self.sock = socket.socket()
+        self.sock.bind(("127.0.0.1", 0))
+        self.sock.listen(16)
+        self.port = self.sock.getsockname()[1]
+        self.target = "127.0.0.1:%d" % self.port
+
+    def close(self) -> None:
+        self.sock.close()
 
 
 NOTES = """## [9.1.0](https://github.com/nijasc/TPM-Scheduler/compare/v9.0.0...v9.1.0) (2026-12-05)

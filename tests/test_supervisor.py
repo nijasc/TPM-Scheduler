@@ -347,6 +347,86 @@ class CoflnetTests(Base):
             self.assertFalse(running.sup.request_cofl_login())
 
 
+class NetworkTests(Base):
+    """Speed measurements for the dashboard's Network tab."""
+
+    def start(self, paths, **tunables):
+        running = RunningSupervisor(paths, **tunables)
+        running.sup.net.interval = 0.2
+        return running
+
+    async def test_samples_are_taken_and_tpm_statistics_stay_out_of_the_console(self):
+        minecraft, tcp = support.FakeMinecraft(), support.FakeTcp()
+        self.addCleanup(minecraft.close)
+        self.addCleanup(tcp.close)
+        paths = self.configure(
+            "try:Notch; in:Notch; stats:Notch:19.75:6; logmc:[TPM] Auction bought in 91ms; "
+            "logmc:[MVP+] Evil: [TPM] Stats Notch tps=1 lag=9999; chat", settings={"network_checks": True})
+        with support.env(NIJASC_TPM_PING_TARGET=minecraft.target, NIJASC_TPM_COFL_TARGET=tcp.target):
+            async with self.start(paths) as running:
+                sup = running.sup
+                await running.state(sup_mod.ONLINE)
+                await wait_for(lambda: any(sample["tps"] for sample in sup.net.recent), 10, "a sample with TPS")
+                sample = next(sample for sample in sup.net.recent if sample["tps"])
+                self.assertEqual((sample["tps"], sample["lag"], sample["buy"]), (19.75, 6.0, 91.0))
+                await wait_for(lambda: any(sample["cpu"] is not None for sample in sup.net.recent), 10, "CPU use")
+                self.assertTrue(all(sample["hypixel"] is not None for sample in sup.net.recent))
+                view = sup.network_view()
+                self.assertTrue(view["enabled"])
+                self.assertEqual(view["verdict"]["areas"]["server"]["value"], "19.8 TPS")
+                self.assertEqual(view["verdict"]["areas"]["connection"]["status"], "good")
+                shown = "\n".join(sup.recent_lines())
+                self.assertNotIn("Stats Notch tps=19.75", shown)                  # machine data, not for reading
+                self.assertIn("Evil: [TPM] Stats Notch tps=1", shown)             # chat stays chat
+                self.assertNotIn("tps=19.75", paths.console_log.read_text())
+        self.assertTrue((paths.runtime / "network.json").exists() or not sup.net.buckets)
+
+    async def test_statistics_lines_count_as_a_sign_of_life(self):
+        runs = "try:Notch; in:Notch; " + "stats:Notch:20:1; sleep:0.4; " * 8 + "hang"
+        paths = self.configure(runs, settings={"stall_timeout": "1s"})
+        async with RunningSupervisor(paths) as running:
+            await running.state(sup_mod.ONLINE)
+            await asyncio.sleep(2.2)
+            self.assertEqual(running.sup.stats["starts"], 1)                      # not taken for frozen
+            await running.starts(2, timeout=8)                                    # ... until it really is
+
+    async def test_coflnet_is_asked_for_its_own_figures(self):
+        paths = self.configure("try:Notch; in:Notch; echo", settings={"network_checks": True})
+        async with self.start(paths, cofl_ask_after=0.3, cofl_ask_every=30.0) as running:
+            await running.state(sup_mod.ONLINE)
+            await wait_for(lambda: "got: /cofl delay" in paths.console_log.read_text(), 10, "the questions")
+            text = paths.console_log.read_text()
+            self.assertEqual((text.count("got: /cofl ping"), text.count("got: /cofl delay")), (1, 1))
+            running.sup._emit("[Coflnet]: The time to receive flips is estimated to be 27ms")
+            running.sup._emit("[Coflnet]: You are currently not delayed at all")
+            await wait_for(lambda: running.sup.net.recent and running.sup.net.recent[-1]["cofl_ping"] == 27.0, 5, "the answer")
+            self.assertEqual(running.sup.net.recent[-1]["cofl_delay"], 0.0)
+            await asyncio.sleep(1.0)
+            self.assertEqual(paths.console_log.read_text().count("got: /cofl ping"), 1)   # not every sample
+
+    async def test_switched_off_means_no_checks_and_no_questions(self):
+        minecraft = support.FakeMinecraft()
+        self.addCleanup(minecraft.close)
+        paths = self.configure("try:Notch; in:Notch; echo", settings={"network_checks": False})
+        with support.env(NIJASC_TPM_PING_TARGET=minecraft.target):
+            async with self.start(paths, cofl_ask_after=0.1, cofl_ask_every=0.2) as running:
+                await running.state(sup_mod.ONLINE)
+                await wait_for(lambda: len(running.sup.net.recent) >= 4, 10, "samples")
+                self.assertFalse(running.sup.network_view()["enabled"])
+                self.assertTrue(all(sample["load"] is not None for sample in running.sup.net.recent))
+        self.assertEqual(minecraft.pings, 0)
+        self.assertNotIn("/cofl", paths.console_log.read_text())
+
+    async def test_several_accounts_are_not_asked(self):
+        # With more than one account TPM wants a prefix in front of every command.
+        paths = self.configure("try:Notch; in:Notch; try:jeb_; in:jeb_; echo", igns=["Notch", "jeb_"],
+                               settings={"network_checks": True})
+        async with self.start(paths, cofl_ask_after=0.1, cofl_ask_every=0.2) as running:
+            await running.state(sup_mod.ONLINE)
+            await wait_for(lambda: len(running.sup.net.recent) >= 5, 10, "samples")
+        self.assertNotIn("/cofl", paths.console_log.read_text())
+
+
 class SignInTests(Base):
     async def test_code_is_shown_then_login_completes(self):
         paths = self.configure("try:Notch; msa:ABCD1234; sleep:1; signedin; sleep:0.2; in:Notch; chat",

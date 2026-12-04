@@ -42,6 +42,9 @@ SPECS: "OrderedDict[str, Spec]" = OrderedDict(
             "Download new TPM releases automatically before each start.")),
         ("check_for_updates", Spec(True, "bool",
             "Look for new versions of nijasc-tpm itself and offer them on the dashboard.")),
+        ("network_checks", Spec(True, "bool",
+            "Measure the connection to Hypixel and Coflnet for the dashboard's Network tab: one "
+            "small check every 30 seconds, and Coflnet's own figures every 10 minutes.")),
         ("notifications", Spec(True, "bool",
             "Send Discord messages about restarts, crashes, kicks and sign-ins.")),
         ("webhook_url", Spec("", "webhook",

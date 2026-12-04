@@ -37,8 +37,8 @@ import time
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Deque, Dict, List, Optional, Set, Tuple
 
-from . import APP_NAME, REPO_URL, __version__, control, detectors, messages, sdnotify, selfupdate
-from . import tpmconfig, updater
+from . import APP_NAME, REPO_URL, __version__, control, detectors, messages, netstat, sdnotify
+from . import selfupdate, tpmconfig, updater
 from .durations import format_duration
 from .fsutil import redact
 from .notifier import Notifier, Target
@@ -155,6 +155,7 @@ class Supervisor:
         self._clients: Set[asyncio.StreamWriter] = set()
         self._console_log: Optional[logging.Logger] = None
         self.flips = Stats(paths.runtime / "stats.json")
+        self.net = netstat.Monitor(paths.runtime / "network.json")
         self._subscribers: Set["asyncio.Queue[str]"] = set()
         self._web_server: Any = None
         self._web_key: Optional[Tuple[str, int]] = None
@@ -188,6 +189,8 @@ class Supervisor:
         self.self_update_timeout = 900.0
         self.helper_timeout = 60.0
         self.restart_grace = 120.0
+        self.cofl_ask_every = netstat.ASK_COFL_EVERY
+        self.cofl_ask_after = 90.0      # online this long before Coflnet is asked for its figures
 
         self._run_started = 0.0
         self._run_started_wall = 0.0
@@ -496,6 +499,33 @@ class Supervisor:
         self._cmd_pause = time.time() + seconds if seconds else math.inf
         self._wake_up()
 
+    def network_view(self) -> Dict[str, Any]:
+        """What the dashboard's Network tab shows."""
+        return self.net.view(plan=str(self.flips.cofl.get("tier") or ""),
+                             enabled=bool(self.settings["network_checks"]))
+
+    async def _network_loop(self) -> None:
+        """Sample the speed of the connection, the machine and TPM (see netstat.py)."""
+        asked = 0.0
+        while True:
+            await asyncio.sleep(self.net.interval)
+            enabled = bool(self.settings["network_checks"])
+            pid = self._proc.pid if self._proc is not None and self._proc.returncode is None else None
+            try:
+                await self.net.sample(pid, network=enabled)
+            except Exception:
+                log.exception("could not take a network sample")
+            # Coflnet's own figures: how long flips take to arrive and whether it holds
+            # them back. TPM only takes plain commands while it runs a single account.
+            if (enabled and self.state == ONLINE and len(self.expected) == 1
+                    and self.online_since is not None
+                    and time.time() - self.online_since >= self.cofl_ask_after
+                    and time.monotonic() - asked >= self.cofl_ask_every):
+                asked = time.monotonic()
+                if self.write_input("/cofl ping"):
+                    await asyncio.sleep(2.0)
+                    self.write_input("/cofl delay")
+
     def request_cofl_login(self) -> bool:
         """Ask Coflnet (through TPM's console) for a fresh sign-in link."""
         return self.write_input("/cofl login")
@@ -575,6 +605,7 @@ class Supervisor:
             self._tunnel = TunnelManager(self.paths, lambda: self.settings, self._on_tunnel_url)
             tunnel_task = self._loop.create_task(self._tunnel.run())
             self._keep(self._self_update_loop())
+            self._keep(self._network_loop())
             await self._apply_web()
             if self.echo and sys.stdin is not None and sys.stdin.isatty():
                 with contextlib.suppress(Exception):
@@ -609,6 +640,7 @@ class Supervisor:
                     await self._web_server.stop()
                 self._web_server = None
             self.flips.save(force=True)
+            self.net.save()
             if stdin_reader:
                 with contextlib.suppress(Exception):
                     self._loop.remove_reader(sys.stdin.fileno())
@@ -939,6 +971,7 @@ class Supervisor:
         self._tail.clear()
         self._decoder.reset()
         self.flips.reset_run()
+        self.net.reset_run()
 
         rotating = tpmconfig.auto_rotate_accounts(self.tpm_config)
         if rotating and not self._rotation_warned:
@@ -1298,6 +1331,8 @@ class Supervisor:
             return
         safe = detectors.safe_for_terminal(raw)
         self._last_output = time.monotonic()
+        if self.net.feed(clean) == "telemetry":
+            return  # TPM's statistics line is machine data: kept out of the console
         self._recent.append(safe)
         self._tail.append(clean)
         if self._console_log is not None:

@@ -318,6 +318,8 @@ class WebApp:
                 return Response.json(self._tunnel_view(), headers=no_store)
             if path == "/api/update":
                 return Response.json(self.sup.update_details(), headers=no_store)
+            if path == "/api/network":
+                return Response.json(self.sup.network_view(), headers=no_store)
         elif request.method == "POST":
             body = self._body(request)
             if path == "/api/tunnel":
