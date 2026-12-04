@@ -1323,7 +1323,10 @@
   function coflButtons(cofl, small) {
     const links = coflLinks(cofl);
     const size = small ? ' sm' : '';
-    const buttons = links.map((entry) => h('a', { class: 'btn' + size, href: entry.url, target: '_blank', rel: 'noopener noreferrer' },
+    // Opening the link says that somebody is signing in right now: the bot then asks Coflnet
+    // every few seconds whether it is done, and verifies the account by itself afterwards.
+    const opened = () => { api('/api/cofl', forAccount({ action: 'opened' })).catch(() => {}); };
+    const buttons = links.map((entry) => h('a', { class: 'btn' + size, href: entry.url, target: '_blank', rel: 'noopener noreferrer', onclick: opened },
       icon('external'), links.length > 1 && entry.ign ? 'Sign in for ' + entry.ign : 'Sign in to Coflnet'));
     buttons.push(button(links.length ? 'New link' : 'Get a sign-in link', { variant: (links.length ? 'ghost' : 'outline') + size, onclick: requestCoflLink }));
     return buttons;
