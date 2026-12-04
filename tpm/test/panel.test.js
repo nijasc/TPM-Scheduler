@@ -117,6 +117,7 @@ function panelBot(options = {}) {
     bot.betterClick = (slot) => {
         const title = compat.windowTitle(bot.currentWindow ? bot.currentWindow.title : null);
         bot.clicks.push(`${title}:${slot}`);
+        if (options.onClick) options.onClick(title, slot, open);       // a test's own menus
         if (title === 'Auction House' && slot === 15) open(options.manageMenu ? options.manageMenu() : menu('Manage Auctions', auctions || {}));
     };
     bot.betterWindowClose = () => { bot.currentWindow = null; };
@@ -766,4 +767,171 @@ test('the list of auctions says what each cost and what its next price would be'
     assert.deepStrictEqual([second.status, second.cut, second.hold, second.paid], ['expired', undefined, undefined, undefined]);
     made.panel.tick();
     assert.deepStrictEqual(made.read().cuts, { afterHours: 0, percent: 3, maxCuts: 3, allowLoss: false });
+});
+
+// ------------------------------------------------------ claiming, and what was bid on
+
+const BID_RUNNING = ['§7Seller: §a[VIP] Someone', '§7Top bid: §61,000 coins', '§7Bidder: §b[MVP§c+§b] Tester', '', '§7Ends in: §e5h 30m 10s', '', '§eClick to inspect!'];
+const BID_WON = ['§7Seller: §a[VIP] Someone', '§7Top bid: §6868 coins', '§7Bidder: §b[MVP§c+§b] Tester', '', '§7Status: §aEnded!', '', '§eClick to inspect!'];
+const BID_LOST = ['§7Seller: §a[VIP] Someone', '§7Top bid: §65,000 coins', '§7Bidder: §7Other', '', '§7Status: §aEnded!', '', '§eClick to inspect!'];
+
+function houseWithBids(lore) {
+    return () => menu('Auction House', {
+        11: thing('gold_block', '§aAuctions Browser'),
+        13: thing('golden_carrot', '§aView Bids', lore || ['§7You placed §a2 bids§7.']),
+        15: thing('golden_horse_armor', '§aManage Auctions')
+    });
+}
+
+test('an account without bids: the menu says so, and nothing is opened', async () => {
+    const bot = panelBot({ ahMenu: houseWithBids(["§7You don't have any outstanding bids."]) });
+    const made = panel(bot);
+    assert.strictEqual(await made.panel.command('bids'), true);
+    assert.deepStrictEqual(made.read().bids.items, []);
+    assert.deepStrictEqual(bot.clicks, []);
+    assert.strictEqual(made.read().note.text, 'No bids.');
+    assert.strictEqual(made.state.get(), null);
+    assert.strictEqual(bot.currentWindow, null);
+});
+
+test('bids are written down with what the item would sell for, and what has ended is claimed', async () => {
+    const bids = () => menu('Your Bids', {
+        10: thing('diamond_sword', '§6Hyperion', BID_RUNNING, { id: 'HYPERION', uuid: 'aaaa1111-2222' }),
+        11: thing('stick', '§fStick', BID_WON, { id: 'STICK', uuid: 'bbbb1111-2222' }),
+        49: thing('arrow', '§aGo Back')
+    });
+    const bot = panelBot({
+        ahMenu: houseWithBids(),
+        onClick: (title, slot, open) => {
+            if (title === 'Auction House' && slot === 13) open(bids());
+            if (title === 'Your Bids' && slot === 11) {
+                open(menu('Auction View', { 13: thing('stick', '§fStick', BID_WON, { id: 'STICK', uuid: 'bbbb1111-2222' }),
+                    29: thing('gold_block', '§aCollect Auction', ['§7Click to claim the item!']), 49: thing('arrow', '§aGo Back') }));
+            }
+        }
+    });
+    const made = panel(bot);
+    assert.strictEqual(await made.panel.command('bids'), true);
+    assert.deepStrictEqual(bot.clicks, ['Auction House:13', 'Your Bids:11', 'Auction View:29']);
+    assert.strictEqual(made.read().note.text, '2 bids: 1 claimed, 1 still running.');
+    // what was claimed is no longer a bid; what runs is kept, with whose the top bid is
+    const left = made.read().bids.items;
+    assert.deepStrictEqual(left.map((entry) => [entry.name, entry.tag, entry.status, entry.price, entry.mine]), [['Hyperion', 'HYPERION', 'active', 1000, true]]);
+    assert.ok(left[0].ends > Date.now() / 1000);
+    // its worth is Coflnet's price for the item, looked up like the inventory's
+    assert.strictEqual(left[0].value, null);
+    await made.panel.priceOne();
+    assert.strictEqual(made.read().bids.items[0].value, 900000);
+    assert.strictEqual(made.read().bids.items[0].priced, true);
+    // the bot was given back
+    assert.strictEqual(made.state.get(), null);
+    assert.strictEqual(bot.currentWindow, null);
+});
+
+test('"Claim All" is one click where the list offers it', async () => {
+    const bot = panelBot({
+        ahMenu: houseWithBids(),
+        onClick: (title, slot, open) => {
+            if (title === 'Auction House' && slot === 13) {
+                open(menu('Your Bids', {
+                    10: thing('stick', '§fStick', BID_WON, { id: 'STICK', uuid: 'bbbb1111-2222' }),
+                    11: thing('stick', '§fStick', BID_LOST, { id: 'STICK', uuid: 'cccc1111-2222' }),
+                    12: thing('diamond_sword', '§6Hyperion', BID_RUNNING, { id: 'HYPERION', uuid: 'aaaa1111-2222' }),
+                    21: thing('cauldron', '§aClaim All', ['§7Click to claim them all!'])
+                }));
+            }
+        }
+    });
+    const made = panel(bot);
+    assert.strictEqual(await made.panel.command('bids'), true);
+    assert.deepStrictEqual(bot.clicks, ['Auction House:13', 'Your Bids:21']);
+    assert.strictEqual(made.read().note.text, '3 bids: 2 claimed, 1 still running.');
+    assert.deepStrictEqual(made.read().bids.items.map((entry) => [entry.tag, entry.mine]), [['HYPERION', true]]);
+});
+
+test('a menu that is not what was expected is left alone, and the bot is given back', async () => {
+    // the auction opens without anything to claim
+    let bot = panelBot({
+        ahMenu: houseWithBids(),
+        onClick: (title, slot, open) => {
+            if (title === 'Auction House' && slot === 13) open(menu('Your Bids', { 10: thing('stick', '§fStick', BID_WON, { id: 'STICK', uuid: 'bbbb1111-2222' }) }));
+            if (title === 'Your Bids' && slot === 10) open(menu('Auction View', { 13: thing('stick', '§fStick', BID_WON, { id: 'STICK' }), 29: thing('gold_nugget', '§6Submit Bid'), 31: thing('gold_ingot', '§fBid Amount') }));
+        }
+    });
+    let made = panel(bot);
+    assert.strictEqual(await made.panel.command('bids'), false);
+    assert.deepStrictEqual(bot.clicks, ['Auction House:13', 'Your Bids:10']);          // nothing was pressed in the auction
+    assert.ok(made.read().note.text.includes('could not be claimed'), made.read().note.text);
+    assert.strictEqual(made.read().note.ok, false);
+    assert.strictEqual(made.read().bids.items.length, 1);                              // still written down
+    assert.strictEqual(made.state.get(), null);
+    assert.strictEqual(bot.currentWindow, null);
+    // two things that look like a claim button: no telling which, so neither
+    bot = panelBot({
+        ahMenu: houseWithBids(),
+        onClick: (title, slot, open) => {
+            if (title === 'Auction House' && slot === 13) open(menu('Your Bids', { 10: thing('stick', '§fStick', BID_WON, { id: 'STICK', uuid: 'bbbb1111-2222' }) }));
+            if (title === 'Your Bids' && slot === 10) open(menu('Auction View', { 29: thing('gold_block', '§aCollect Auction'), 31: thing('gold_nugget', '§aCollect Coins') }));
+        }
+    });
+    made = panel(bot);
+    assert.strictEqual(await made.panel.command('bids'), false);
+    assert.deepStrictEqual(bot.clicks, ['Auction House:13', 'Your Bids:10']);
+    // something else opens instead of the list of bids
+    bot = panelBot({ ahMenu: houseWithBids(), onClick: (title, slot, open) => { if (title === 'Auction House' && slot === 13) open(menu('Auctions Browser', {})); } });
+    made = panel(bot);
+    assert.strictEqual(await made.panel.command('bids'), false);
+    assert.ok(made.read().note.text.includes('instead of the list of bids'), made.read().note.text);
+    assert.strictEqual(made.read().bids, null);
+    assert.strictEqual(made.state.get(), null);
+    // an auction house whose menu is laid out differently: nothing is clicked at all
+    bot = panelBot({ ahMenu: () => menu('Auction House', { 13: thing('golden_horse_armor', '§aManage Auctions') }) });
+    made = panel(bot);
+    assert.strictEqual(await made.panel.command('bids'), false);
+    assert.deepStrictEqual(bot.clicks, []);
+    // a SkyBlock item that happens to be called like a button is not one
+    bot = panelBot({
+        ahMenu: houseWithBids(),
+        onClick: (title, slot, open) => {
+            if (title === 'Auction House' && slot === 13) open(menu('Your Bids', { 10: thing('stick', '§fStick', BID_WON, { id: 'STICK', uuid: 'bbbb1111-2222' }) }));
+            if (title === 'Your Bids' && slot === 10) open(menu('Auction View', { 13: thing('gold_block', '§aCollect Auction', BID_WON, { id: 'ENCHANTED_GOLD_BLOCK' }) }));
+        }
+    });
+    made = panel(bot);
+    assert.strictEqual(await made.panel.command('bids'), false);
+    assert.deepStrictEqual(bot.clicks, ['Auction House:13', 'Your Bids:10']);
+});
+
+test('the coins of sold auctions are collected; expired ones are left for relisting', async () => {
+    // only sold ones: "Claim All" takes them in one click
+    let bot = panelBot({ manageMenu: () => menu('Manage Auctions', {
+        10: thing('diamond_sword', '§6Hyperion', SOLD, { id: 'HYPERION', uuid: 'aaaa1111-2222' }),
+        11: thing('diamond_axe', '§5Treecapitator', ACTIVE, { id: 'TREECAPITATOR_AXE', uuid: 'cccc1111-2222' }),
+        21: thing('cauldron', '§aClaim All')
+    }) });
+    let made = panel(bot);
+    assert.strictEqual(await made.panel.command('collect'), true);
+    assert.deepStrictEqual(bot.clicks, ['Auction House:15', 'Manage Auctions:21']);
+    assert.strictEqual(made.read().note.text, 'Collected 1 sold auction.');
+    // an expired one among them: "Claim All" would take it back too, so the sold one is opened by itself
+    bot = panelBot({
+        manageMenu: () => menu('Manage Auctions', {
+            10: thing('diamond_sword', '§6Hyperion', SOLD, { id: 'HYPERION', uuid: 'aaaa1111-2222' }),
+            11: thing('diamond_axe', '§5Treecapitator', EXPIRED, { id: 'TREECAPITATOR_AXE', uuid: 'cccc1111-2222' }),
+            21: thing('cauldron', '§aClaim All')
+        }),
+        onClick: (title, slot, open) => {
+            if (title === 'Manage Auctions' && slot === 10) open(menu('BIN Auction View', { 13: thing('diamond_sword', '§6Hyperion', SOLD, { id: 'HYPERION' }), 31: thing('gold_block', '§aCollect Auction') }));
+        }
+    });
+    made = panel(bot);
+    assert.strictEqual(await made.panel.command('collect'), true);
+    assert.deepStrictEqual(bot.clicks, ['Auction House:15', 'Manage Auctions:10', 'BIN Auction View:31']);
+    // nothing sold: nothing is clicked in the list
+    bot = panelBot();
+    made = panel(bot);
+    assert.strictEqual(await made.panel.command('collect'), true);
+    assert.deepStrictEqual(bot.clicks, ['Auction House:15']);
+    assert.strictEqual(made.read().note.text, 'No sold auctions to collect.');
+    assert.strictEqual(made.state.get(), null);
 });

@@ -22,6 +22,7 @@ const { writeHold } = require('./Hold.js');
 //     note        what the last action asked for from the dashboard did
 //     rank        the account's Hypixel rank ("MVP+"), once its name tag has shown one
 //     hold        true while the bot is on hold: it buys nothing (see Hold.js)
+//     bids        what the account bid on, as last seen in "View Bids", each with Coflnet's price
 //
 // nijasc-tpm reads that file; nothing is printed for it. The dashboard's buttons arrive
 // as console commands:
@@ -33,6 +34,8 @@ const { writeHold } = require('./Hold.js');
 //     /nt cut 1a2b3c4d     take that auction back and list it again cheaper
 //     /nt screenshot       write down what is on the bot's screen right now (see Screen.js)
 //     /nt hold on|off      stop buying, or buy again (selling and collecting go on either way)
+//     /nt collect          claim the coins of auctions that sold
+//     /nt bids             look at "View Bids", and claim what has ended there
 //     /nt record ...       write menus down for the tests (see Recorder.js)
 //
 // Rules this file keeps:
@@ -292,7 +295,8 @@ class Panel {
         this.folder = base;
         this.holdFolder = options.folder;       // where the hold is written down (Hold.js); TPM's own folder unless a test says otherwise
         this.file = path.join(base, `panel-${this.name.replace(/[^A-Za-z0-9_]/g, '_')}.json`);
-        this.data = { v: VERSION, name: this.name, at: 0, purse: null, slots: null, inventory: null, auctions: null, cofl: null, note: null, cuts: null, rank: null, hold: Boolean(state && state.hold) };
+        this.data = { v: VERSION, name: this.name, at: 0, purse: null, slots: null, inventory: null, auctions: null, cofl: null, note: null, cuts: null, rank: null, hold: Boolean(state && state.hold), bids: null };
+        this.bidItems = new Map();      // item key -> the item as "View Bids" showed it, for its price
         // The rank shows on the way through the lobby only. What an earlier run saw still holds.
         try {
             const before = JSON.parse(fs.readFileSync(this.file, 'utf8'));
@@ -504,11 +508,11 @@ class Panel {
     /* Look up one price that is missing or old. One at a time, so that a full inventory
        is a trickle of requests and not a burst. */
     async priceOne() {
-        if (this.pricing || !this.data.inventory) return;
+        if (this.pricing || (!this.data.inventory && !this.data.bids)) return;
         const slots = this.bot.inventory && Array.isArray(this.bot.inventory.slots) ? this.bot.inventory.slots : null;
         if (!slots) return;
         const now = Date.now();
-        for (const view of this.data.inventory.items) {
+        for (const view of (this.data.inventory ? this.data.inventory.items : [])) {
             if (!view.tag || view.tag === 'SKYBLOCK_MENU') continue;
             const key = itemKey(view);
             const known = this.prices.get(key);
@@ -524,7 +528,34 @@ class Panel {
             }
             return;
         }
+        // then what the account bid on: an item it may win is worth what it would sell for
+        for (const view of (this.data.bids ? this.data.bids.items : [])) {
+            const key = itemKey(view);
+            const known = this.prices.get(key);
+            const item = this.bidItems.get(key);
+            if (!view.tag || !item) continue;
+            if (!known || now - known.at >= (known.value === null ? PRICE_RETRY : PRICE_KEEP)) {
+                this.pricing = true;
+                try {
+                    this.prices.set(key, { value: await this.priceOf(item), at: Date.now() });
+                } finally {
+                    this.pricing = false;
+                }
+                this.priceBids();
+                this.write();
+                return;
+            }
+        }
         if (this.prices.size > 400) this.prices.clear();
+    }
+
+    /* Put the prices that are known onto what was bid on. */
+    priceBids() {
+        for (const view of (this.data.bids ? this.data.bids.items : [])) {
+            const known = this.prices.get(itemKey(view));
+            view.value = known && Number.isFinite(known.value) ? Math.round(known.value) : null;
+            view.priced = Boolean(known);
+        }
     }
 
     // -- the auction house -----------------------------------------------------------
@@ -612,6 +643,179 @@ class Panel {
     async scanAuctions() {
         this.lastScan = Date.now();         // also when it fails: not again right away
         return this.visitAuctions();
+    }
+
+    // -- claiming what has ended, and what the account bid on -------------------------
+
+    /* The one thing in an open menu that claims: "Claim All" in a list, or the button of an
+       auction that has ended ("Collect Auction", "Claim Item", "Collect Coins"). null when
+       there is none, or more than one and so no telling which. */
+    claimButton(window, all) {
+        const end = typeof window.inventoryStart === 'number' ? window.inventoryStart : window.slots.length - 36;
+        const found = [];
+        for (let slot = 0; slot < end; slot++) {
+            const view = itemView(window.slots[slot], slot);
+            if (!view || view.tag) continue;        // a button is not a SkyBlock item
+            const name = view.name.trim();
+            if (all ? /^claim all$/i.test(name) : (/^(claim|collect)\b/i.test(name) && ['gold_block', 'gold_nugget'].includes(view.kind))) found.push(slot);
+        }
+        return found.length === 1 ? found[0] : null;
+    }
+
+    /* Claim in an open list of auctions (the account's own, or the ones it bid on). With
+       "Claim All" on offer and `whole` true, one click; otherwise the first of `ended` is
+       opened and its button pressed. Returns how many were claimed. A menu that is not as
+       expected is left alone: the error says what was there. */
+    async claimIn(window, ended, whole) {
+        const { bot } = this;
+        if (!ended.length) return 0;
+        const everything = whole ? this.claimButton(window, true) : null;
+        if (everything !== null) {
+            bot.betterClick(everything);
+            await this.pause(900);
+            return ended.length;
+        }
+        bot.betterClick(ended[0].slot);
+        await betterOnce(bot, 'windowOpen');
+        await this.pause(300);
+        const title = getWindowName(bot.currentWindow) || '';
+        if (!title.includes('Auction View')) throw new Error(`"${title}" opened instead of the auction. Menu: ${describeWindow(bot.currentWindow)}`);
+        const button = this.claimButton(bot.currentWindow, false);
+        if (button === null) throw new Error(`the auction shows nothing to claim. Menu: ${describeWindow(bot.currentWindow)}`);
+        bot.betterClick(button);
+        await this.pause(900);
+        return 1;
+    }
+
+    /* "/nt collect": the coins of the account's own auctions that sold. Expired ones are left
+       to "/nt relist", which lists them again; "Claim All" would take them back as well, so
+       it is only pressed when nothing has expired. */
+    async collect() {
+        if (this.busy) {
+            this.note('Still busy with the last request.', false);
+            return false;
+        }
+        this.busy = true;
+        try {
+            if (!(await this.waitUntilIdle())) {
+                this.note('The bot is busy, so nothing was collected. Try again in a moment.', false);
+                return false;
+            }
+            let claimed = 0;
+            let failed = null;
+            const items = await this.visitAuctions(async (window, seen) => {
+                const sold = seen.filter((view) => view.status === 'sold' || view.status === 'ended');
+                const expired = seen.some((view) => view.status === 'expired');
+                try {
+                    claimed = await this.claimIn(window, sold, !expired);
+                } catch (e) {
+                    failed = e && e.message ? e.message : String(e);
+                }
+            });
+            if (items === null) {
+                this.note('Could not open the auction house.', false);
+                return false;
+            }
+            if (failed) {
+                this.note(`Nothing was collected: ${failed}`, false);
+                return false;
+            }
+            this.lastScan = 0;      // the list changed: look again soon
+            this.note(claimed ? `Collected ${claimed} sold auction${claimed === 1 ? '' : 's'}.` : 'No sold auctions to collect.');
+            return true;
+        } finally {
+            this.busy = false;
+        }
+    }
+
+    /* Write down what an open "Your Bids" menu shows. */
+    sawBids(window) {
+        const end = typeof window.inventoryStart === 'number' ? window.inventoryStart : window.slots.length - 36;
+        const items = [];
+        this.bidItems.clear();
+        for (let slot = 0; slot < end; slot++) {
+            const view = auctionView(window.slots[slot], slot);
+            if (!view) continue;
+            // who holds the top bid, where the menu says so
+            const lines = (getSlotLore(window.slots[slot]) || []).map(plain);
+            const holder = lines.slice().reverse().find((line) => line.startsWith('Bidder:') || line.startsWith('Buyer:')) || '';
+            view.mine = holder ? holder.split(/\s+/).pop() === this.name : null;
+            this.bidItems.set(itemKey(view), window.slots[slot]);
+            items.push(view);
+            if (items.length >= MAX_LIST) break;
+        }
+        this.data.bids = { at: Math.round(Date.now() / 1000), items: items };
+        this.priceBids();
+        return items;
+    }
+
+    /* "/nt bids": look at what the account bid on, and claim what has ended: an item that
+       was won comes into the inventory, the coins of a bid that was beaten come back. */
+    async bids() {
+        if (this.busy) {
+            this.note('Still busy with the last request.', false);
+            return false;
+        }
+        this.busy = true;
+        const { bot, state } = this;
+        let taken = false;
+        try {
+            if (!(await this.waitUntilIdle())) {
+                this.note('The bot is busy, so the bids were not looked at. Try again in a moment.', false);
+                return false;
+            }
+            state.set('checking');
+            state.setAction();
+            taken = true;
+            bot.chat('/ah');
+            await betterOnce(bot, 'windowOpen');
+            await this.pause(300);
+            let title = getWindowName(bot.currentWindow) || '';
+            if (!title.includes('Auction House')) throw new Error(`"${title}" opened instead of the Auction House`);
+            const button = itemView(bot.currentWindow.slots[13], 13);
+            if (!button || !/bids/i.test(button.name)) throw new Error(`the auction house has no "View Bids" where it was expected. Menu: ${describeWindow(bot.currentWindow)}`);
+            const about = (getSlotLore(bot.currentWindow.slots[13]) || []).map(plain).join(' ');
+            if (/don't have any|no (outstanding )?bids/i.test(about)) {
+                this.data.bids = { at: Math.round(Date.now() / 1000), items: [] };
+                this.bidItems.clear();
+                this.note('No bids.');
+                return true;
+            }
+            bot.betterClick(13);
+            await betterOnce(bot, 'windowOpen');
+            await this.pause(300);
+            title = getWindowName(bot.currentWindow) || '';
+            if (!/bids/i.test(title)) throw new Error(`"${title}" opened instead of the list of bids. Menu: ${describeWindow(bot.currentWindow)}`);
+            const items = this.sawBids(bot.currentWindow);
+            const ended = items.filter((view) => view.status !== 'active');
+            let claimed = 0;
+            let why = '';
+            try {
+                claimed = await this.claimIn(bot.currentWindow, ended, true);
+            } catch (e) {
+                why = e && e.message ? e.message : String(e);
+            }
+            if (claimed) {
+                // what was claimed is no longer a bid: the next look writes down what is left
+                const gone = new Set(ended.slice(0, claimed).map((view) => view.slot));
+                this.data.bids.items = this.data.bids.items.filter((view) => !gone.has(view.slot));
+            }
+            const running = items.length - ended.length;
+            if (why) this.note(`${items.length} bid${items.length === 1 ? '' : 's'}; what has ended could not be claimed: ${why}`, false);
+            else this.note(`${items.length} bid${items.length === 1 ? '' : 's'}: ${claimed} claimed, ${running} still running.`);
+            return !why;
+        } catch (e) {
+            this.note(`Could not look at the bids: ${e && e.message ? e.message : e}`, false);
+            return false;
+        } finally {
+            if (taken) {
+                try { bot.betterWindowClose(); } catch (e) { /* nothing open */ }
+                if (state.get() === 'checking') state.set(null);
+                state.setAction();
+            }
+            this.busy = false;
+            this.write();
+        }
     }
 
     /* Something TPM itself just listed: shown at once, the next look at the menu corrects it. */
@@ -787,6 +991,8 @@ class Panel {
             if (action === 'sell') return await this.sellInventory(words);
             if (action === 'cut') return await this.cutNow(words);
             if (action === 'hold') return this.hold(words);
+            if (action === 'collect') return await this.collect();
+            if (action === 'bids') return await this.bids();
             if (action === 'screenshot') {
                 const shot = this.screen ? this.screen.write() : null;
                 this.note(shot ? 'Wrote down what is on the screen.' : 'What is on the screen could not be written down.', Boolean(shot));
@@ -797,7 +1003,7 @@ class Panel {
                 this.note(answer.text, answer.ok);
                 return answer.ok;
             }
-            logmc(`§6[§bTPM§6] §c/nt knows: refresh, relist, sell all, sell <slot:id> ..., cut <id>, hold on|off, screenshot, record`);
+            logmc(`§6[§bTPM§6] §c/nt knows: refresh, relist, collect, bids, sell all, sell <slot:id> ..., cut <id>, hold on|off, screenshot, record`);
         } catch (e) {
             this.busy = false;
             this.note(`That did not work: ${e && e.message ? e.message : e}`, false);
