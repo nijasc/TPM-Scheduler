@@ -1,10 +1,11 @@
 const { debug } = require('../logger.js');
 const prismarineChat = require('prismarine-chat');
 
-// nijasc-tpm: the original TPM spoke the Minecraft 1.8 protocol. Hypixel now requires
-// 26.1 for SkyBlock, and almost everything TPM looks at arrives in a different shape
-// there. This file is the one place that knows about those differences, so that the
-// rest of TPM can keep reading windows, items and chat the way it always did:
+// nijasc-tpm: the original TPM spoke the Minecraft 1.8 protocol. Hypixel only lets recent
+// versions into SkyBlock (26.2 or later since December 2026), and almost everything TPM
+// looks at arrives in a different shape there. This file is the one place that knows about
+// those differences, so that the rest of TPM can keep reading windows, items and chat the
+// way it always did:
 //
 //   window titles   were JSON strings, are NBT text components       -> windowTitle()
 //   item names/lore were in the item's NBT tag (display.Name, .Lore),
@@ -20,7 +21,11 @@ const prismarineChat = require('prismarine-chat');
 //                   are one item per colour                          -> itemKind()
 //   kick reasons    were JSON strings, are NBT text components       -> reasonText()
 
-const MINECRAFT_VERSION = '26.1';
+// The version TPM joins as: the newest release of Minecraft. Hypixel raises the oldest version
+// it accepts for SkyBlock every few months, so being on the newest leaves the most time until
+// the next change. Everything else follows from this one line (the tests read it from here);
+// what has to exist for a version is in tpm/README.md, "Moving to a newer Minecraft version".
+const MINECRAFT_VERSION = '26.3';
 
 let ChatMessage = null;
 const states = new WeakMap();       // bot -> { stateId, sign }

@@ -1361,7 +1361,7 @@ class TpmSourceTests(unittest.TestCase):
 
     def test_speaks_the_current_protocol(self):
         compat = (self.TPM / "TPM-bot" / "Compat.js").read_text(encoding="utf-8")
-        self.assertIn("const MINECRAFT_VERSION = '26.1';", compat)
+        self.assertIn("const MINECRAFT_VERSION = '26.3';", compat)
         bot = (self.TPM / "TPM-bot" / "bot.js").read_text(encoding="utf-8")
         self.assertNotIn("1.8", bot)
         self.assertEqual(bot.count("version: MINECRAFT_VERSION,"), 2)            # both ways of logging in
@@ -1380,10 +1380,43 @@ class TpmSourceTests(unittest.TestCase):
             self.assertRegex(compat, r"function %s\(" % helper)
             self.assertIn(helper, others, helper)                                 # and each of them is used
         package = json.loads((self.TPM / "package.json").read_text())
-        # the mineflayer commit that can read scoreboards and window titles on 26.1, as a plain archive
-        self.assertRegex(package["dependencies"]["mineflayer"],
-                         r"^https://github\.com/PrismarineJS/mineflayer/archive/[0-9a-f]{40}\.tar\.gz$")
         self.assertIn("prismarine-chat", package["dependencies"])
+
+    def test_libraries_for_the_version_are_named_by_commit(self):
+        # No release of the libraries below TPM knows Minecraft 26.3 yet. Each one that had to
+        # learn it is taken as the commit that was read and tried, as a plain archive: never
+        # from a branch, which can move under a build.
+        import re
+
+        package = json.loads((self.TPM / "package.json").read_text())
+        pinned = {"mineflayer": package["dependencies"]["mineflayer"],
+                  "node-minecraft-protocol": package["devDependencies"]["minecraft-protocol"],
+                  "prismarine-chunk": package["overrides"]["prismarine-chunk"],
+                  "prismarine-physics": package["overrides"]["prismarine-physics"]}
+        for name, address in pinned.items():
+            self.assertRegex(address, r"^https://github\.com/PrismarineJS/%s/archive/[0-9a-f]{40}\.tar\.gz$" % name)
+        # mineflayer asks for its protocol library by branch: everything gets the one named here
+        self.assertEqual(package["overrides"]["minecraft-protocol"], "$minecraft-protocol")
+        for spec in list(package["dependencies"].values()) + list(package["devDependencies"].values()):
+            self.assertNotRegex(spec, r"^(github:|git\+|git:)", spec)
+        # The data of that version: fetched by commit, refused if it is another one, and put in
+        # place after every install.
+        self.assertEqual(package["scripts"]["postinstall"], "bash tools/minecraft-data.sh")
+        script = (self.TPM / "tools" / "minecraft-data.sh").read_text(encoding="utf-8")
+        self.assertRegex(script, r'\nCOMMIT="[0-9a-f]{40}"\n')
+        self.assertIn('fetch -q --depth 1 "$REPO" "$COMMIT"', script)
+        self.assertIn('if [ "$got" != "$COMMIT" ]; then', script)
+        self.assertLess(script.index('if [ "$got" != "$COMMIT" ]'), script.index('rm -rf "$package/minecraft-data"'))
+        self.assertIn("node bin/generate_data.js", script)
+        self.assertTrue(os.access(str(self.TPM / "tools" / "minecraft-data.sh"), os.X_OK))
+        # The version is written in one place; the checks read it from there.
+        for path in sorted((self.TPM / "test").glob("*.test.js")):
+            self.assertNotRegex(path.read_text(encoding="utf-8"), r"prismarine-registry'\)\('", path.name)
+        compat = (self.TPM / "TPM-bot" / "Compat.js").read_text(encoding="utf-8")
+        version = re.search(r"const MINECRAFT_VERSION = '([0-9.]+)';", compat).group(1)
+        self.assertIn("assert.strictEqual(VERSION, '%s');" % version,
+                      (self.TPM / "test" / "compat.test.js").read_text(encoding="utf-8"))
+        self.assertIn("Minecraft %s" % version, script)
 
     def test_node_checks_run_before_every_build(self):
         checks = (self.TPM / "test" / "compat.test.js").read_text(encoding="utf-8")

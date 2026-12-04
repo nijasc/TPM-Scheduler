@@ -9,8 +9,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
 
-const registry = require('prismarine-registry')('26.1');
 const compat = require('../TPM-bot/Compat.js');
+const registry = require('prismarine-registry')(compat.MINECRAFT_VERSION);
 const { Panel, itemView, keepReason, itemKey, fingerprint, auctionView, settingsView, finderNames, readPurse, coins } = require('../TPM-bot/Panel.js');
 const { Ledger } = require('../TPM-bot/Ledger.js');
 const { config } = require('../config.js');

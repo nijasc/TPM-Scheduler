@@ -4,17 +4,18 @@
 //     cd <an empty folder> && node --test --test-force-exit <repo>/tpm/test/compat.test.js
 //
 // (from an empty folder because TPM's logger creates ./logs wherever it is loaded).
-// The packets TPM writes itself are pushed through the real 26.1 protocol definition,
+// The packets TPM writes itself are pushed through the real protocol definition of the
+// version TPM joins as,
 // so a field that is wrong or missing fails here and not on the server.
 
 const test = require('node:test');
 const assert = require('node:assert');
 const { EventEmitter } = require('node:events');
 
-const VERSION = '26.1';
+const compat = require('../TPM-bot/Compat.js');
+const VERSION = compat.MINECRAFT_VERSION;
 const registry = require('prismarine-registry')(VERSION);
 const protocol = require('minecraft-protocol');
-const compat = require('../TPM-bot/Compat.js');
 
 function text(value) {
     return { type: 'string', value: value };
@@ -53,10 +54,21 @@ function roundTrip(name, params) {
     return parsed.params;
 }
 
-test('this is the version Hypixel asks for', () => {
-    assert.strictEqual(compat.MINECRAFT_VERSION, VERSION);
+test('this is a version Hypixel lets into SkyBlock, and every library below TPM knows it', () => {
+    assert.strictEqual(VERSION, '26.3');
+    // The data really is that version's: a registry that fell back to another one would
+    // write packets the server cannot read.
+    assert.strictEqual(registry.version.minecraftVersion, VERSION);
+    assert.ok(registry.version.version >= 776, 'Hypixel wants 26.2 (protocol 776) or later for SkyBlock');
     assert.ok(registry.supportFeature('itemsWithComponents'));
     assert.ok(registry.supportFeature('stateIdUsed'));
+    // mineflayer refuses to start on a version newer than the newest it was tested with ...
+    assert.ok(require('mineflayer/lib/version').testedVersions.includes(VERSION), 'mineflayer does not know ' + VERSION);
+    assert.ok(protocol.supportedVersions.includes(VERSION), 'minecraft-protocol does not know ' + VERSION);
+    // ... and it cannot create a bot without a chunk format for it. (Asked for the way
+    // mineflayer asks: the copy it would load, with the version's name.)
+    const chunk = require(require.resolve('prismarine-chunk', { paths: [require('node:path').dirname(require.resolve('mineflayer'))] }));
+    assert.doesNotThrow(() => chunk(VERSION));
 });
 
 test('window titles in every shape the server has used', () => {
@@ -199,6 +211,8 @@ test('a sign is answered where the server opened it, once, in plain text', () =>
 
     const read = roundTrip('update_sign', sent.params);
     assert.strictEqual(read.text1, '1234567');
+    assert.strictEqual(read.isFrontText, true);      // 26.3 moved it behind the four lines
+    assert.strictEqual(read.text4, '     hours     ');
     assert.strictEqual(read.location.x, 10);
     assert.strictEqual(read.location.y, 64);
     assert.strictEqual(read.location.z, -3);

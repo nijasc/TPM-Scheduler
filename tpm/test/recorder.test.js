@@ -8,8 +8,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
 
-const registry = require('prismarine-registry')('26.1');
 const compat = require('../TPM-bot/Compat.js');
+const registry = require('prismarine-registry')(compat.MINECRAFT_VERSION);
 const { Recorder, snapshot, scrub, toWindow, slug, plainCopy } = require('../TPM-bot/Recorder.js');
 
 function text(value) {

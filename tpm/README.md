@@ -26,7 +26,7 @@ Changes are made in ordinary commits with the scope `tpm` (`fix(tpm): …`), so
   (start and stop it, buy any auction, type into its chat). The connection is now only made when
   `backend` in `config.json5` names a server (`ws://…` or `wss://…`). Without one, nothing is sent
   and nothing is queued.
-- **Minecraft 26.1** instead of 1.8.9 (see [State](#state)).
+- **Minecraft 26.3** instead of 1.8.9 (see [State](#state)).
 - **Built for Node.js 22** (the original targeted Node.js 18, which the packaging tool no longer
   supports).
 - **A statistics line every half minute**, `[TPM] Stats <account> tps=19.98 lag=3`: how fast the
@@ -73,12 +73,14 @@ Not copied: the original's committed `node_modules` (the dependencies are instal
 
 ## State
 
-Hypixel requires Minecraft 26.1 or later for SkyBlock. The original joined as 1.8.9; this copy
-joins as **26.1**. Everything that arrives differently on the current protocol is handled in one
+Hypixel only lets recent Minecraft versions into SkyBlock, and raises the oldest one it accepts
+every few months: 26.1 or later until December 2026, 26.2 or later since. The original joined
+as 1.8.9; this copy joins as **26.3**, the newest release, which leaves the most time until the
+next such change. Everything that arrives differently on the current protocol is handled in one
 file, [`TPM-bot/Compat.js`](TPM-bot/Compat.js), so the rest of TPM reads windows, items and chat
 the way it always did:
 
-| What | On 1.8 | On 26.1 |
+| What | On 1.8 | Now |
 | --- | --- | --- |
 | Window titles | JSON strings | text components (NBT) |
 | Item names and lore | the item's NBT tag, `display.Name` and `display.Lore` | the components `custom_name` and `lore` |
@@ -89,11 +91,12 @@ the way it always did:
 | Beds and glass panes in menus | one item each | one item per colour |
 | Kick reasons | JSON strings | text components (NBT) |
 
-mineflayer is pinned to the commit of its main branch that can read scoreboards and window titles
-on 26.1 (its last release on npm, 4.39.0, cannot); `package.json` names that commit.
+No release of the libraries below TPM knows 26.3 yet; the work for it exists as pull requests
+that are not merged. TPM is built from exactly those, each named by its commit (see
+[Moving to a newer Minecraft version](#moving-to-a-newer-minecraft-version)).
 
 `test/compat.test.js` checks this layer with Node's own test runner, and pushes the packets TPM
-writes itself (clicks, sign input) through the real 26.1 protocol definition.
+writes itself (clicks, sign input) through the real protocol definition of that version.
 `test/verify.test.js` and `test/panel.test.js` play Hypixel's menus to the verification bid and
 to the dashboard's commands, and check above all what they refuse to do when a menu is not what
 it must be. `test/ledger.test.js` checks the arithmetic of fees and profit. CI runs all of them
@@ -105,25 +108,61 @@ over every file in [`test/menus/`](test/menus), which are meant to be recordings
 thing (`/nt record`). Right now that folder holds one example written by hand; each real
 recording that replaces it turns a belief into a check.
 
-What those checks cannot show is how Hypixel's own menus behave on 26.1: whether its items carry
-their data where expected, whether a menu still answers a click the same way. That only shows on
-the server:
+What those checks cannot show is how Hypixel itself behaves towards a client of this version:
+whether its items carry their data where expected, whether a menu still answers a click the
+same way. That only shows on the server:
 
-- **Seen working on Hypixel** (release 2.2.1, 4 December 2026): logging in, reaching the island,
-  reading the scoreboard, the Coflnet connection, and buying a flip (bought in 51 ms).
-- **Not yet seen on the server:** listing and relisting, collecting sold auctions, the
-  verification bid, and the dashboard's sell and relist commands. Each of them stops and says
-  what the menu looked like when it is not what was expected, so the first run shows what, if
-  anything, differs.
+- **Seen working on Hypixel as 26.1** (releases 2.2.1 to 2.10.1, December 2026): logging in,
+  reaching the island, reading the scoreboard, the Coflnet connection, buying, listing, selling
+  and collecting.
+- **Not yet seen on Hypixel as 26.3.** What changed between the two versions is how the game
+  writes some packets (teams, entity movement, light, sign input, the teleport answer); what
+  Hypixel's menus hold did not depend on the version before. The libraries' own tests pass
+  against a plain 26.3 server. The first run on Hypixel shows the rest.
+- **Never seen on the server:** the verification bid. It stops and says what the menu looked
+  like when it is not what was expected.
 
 Listing is guarded the way it always was: before an auction is confirmed, TPM reads the price and
 duration back from the menu and stops if they are not what it typed.
+
+## Moving to a newer Minecraft version
+
+When Hypixel stops accepting the version TPM joins as, it says so in the lobby (`You must be
+using Minecraft Version … or later to play SkyBlock!`); nijasc-tpm stops TPM on that line and
+waits for a newer TPM. Making one is mostly a matter of versions, in four places:
+
+| Where | What |
+| --- | --- |
+| `TPM-bot/Compat.js` | `MINECRAFT_VERSION`, the version TPM joins as. The tests read it from there |
+| `package.json` | mineflayer, `minecraft-protocol` and, under `overrides`, `prismarine-chunk` and `prismarine-physics`: each a release that knows the version, or else the commit of the pull request that teaches it |
+| `tools/minecraft-data.sh` | The commit of [minecraft-data](https://github.com/PrismarineJS/minecraft-data) that has `data/pc/<version>`. npm runs the script after every install; it puts that data into the installed package |
+| `package-lock.json` | Delete it together with a change to `package.json`: the build resolves the versions again and CI commits the new file |
+
+Where to look: the newest release is in Mojang's
+[version list](https://piston-meta.mojang.com/mc/game/version_manifest_v2.json). The
+PrismarineJS projects get a pull request named after each new version ("26.3") in
+minecraft-data, node-minecraft-protocol and mineflayer, usually months before a release of them
+carries it; the pull requests name each other and say how their own tests install the set.
+Read what the commits change before naming them here, and name commits, never branches.
+
+Then compare the packets TPM writes itself, `window_click` and `update_sign`, between the old
+and the new `protocol.json`; everything else goes through mineflayer. `test/compat.test.js`
+fails in CI when one of the libraries does not know the version or when one of those two
+packets no longer fits.
+
+Once releases of all of them carry the version: back to plain version numbers in
+`package.json`, and `tools/minecraft-data.sh` with its `postinstall` line can go.
+
+For 26.3 the set is: minecraft-data pull request 1345, node-minecraft-protocol 1553, mineflayer
+4206 (the commit TPM used for 26.1 plus seventeen more), prismarine-chunk 347 and
+prismarine-physics 145.
 
 ## Working on it
 
 ```bash
 cd tpm
-npm ci                    # the exact dependency versions from package-lock.json
+npm ci                    # the exact dependency versions from package-lock.json, then the data
+                          # of the Minecraft version (tools/minecraft-data.sh; needs git)
 npm test                  # everything in test/
 node index.js             # runs in the current folder: reads ./config.json5, writes ./logs
 ```

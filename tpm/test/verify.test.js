@@ -10,8 +10,8 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { EventEmitter } = require('node:events');
 
-const registry = require('prismarine-registry')('26.1');
 const compat = require('../TPM-bot/Compat.js');
+const registry = require('prismarine-registry')(compat.MINECRAFT_VERSION);
 const { CoflVerifier, pickAuction, coinAmounts, MAX_BID } = require('../TPM-bot/Verify.js');
 
 const OWN = 'f'.repeat(32);
