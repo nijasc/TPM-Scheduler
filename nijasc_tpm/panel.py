@@ -276,14 +276,22 @@ def overview(saved_data: Path, names: Sequence[str], now: Optional[float] = None
         view = read(saved_data, name, now)
         if view is not None:
             accounts.append(view)
-    keys = ("listed", "listed_count", "sold", "sold_count", "expired", "expired_count",
-            "inventory", "inventory_count", "unpriced", "total")
-    summed: Dict[str, Any] = {key: sum(account["totals"][key] for account in accounts) for key in keys}
-    purses = [account["purse"] for account in accounts if account["purse"] is not None]
+    return merged([{"accounts": accounts}])
+
+
+SUMMED = ("listed", "listed_count", "sold", "sold_count", "expired", "expired_count",
+          "inventory", "inventory_count", "unpriced", "total")
+
+
+def merged(views: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """Several overview() results as one: every account of every one, and the sums over all."""
+    found = [account for view in views for account in view["accounts"]]
+    summed: Dict[str, Any] = {key: sum(account["totals"][key] for account in found) for key in SUMMED}
+    purses = [account["purse"] for account in found if account["purse"] is not None]
     summed["purse"] = sum(purses) if purses else None
-    summed["accounts"] = len(accounts)
-    summed["live"] = sum(1 for account in accounts if account["live"])
-    return {"accounts": accounts, "totals": summed}
+    summed["accounts"] = len(found)
+    summed["live"] = sum(1 for account in found if account["live"])
+    return {"accounts": found, "totals": summed}
 
 
 def money(view: Dict[str, Any]) -> Optional[Dict[str, Any]]:

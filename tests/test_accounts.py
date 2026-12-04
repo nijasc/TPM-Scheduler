@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import support  # noqa: E402,F401  (sets up sys.path and test-mode variables)
 from support import RunningSupervisor, cleanup, configure, install_fake_tpm, make_home, wait_for  # noqa: E402
 
-from nijasc_tpm import accounts, control, supervisor as sup_mod, tpmconfig, updater  # noqa: E402
+from nijasc_tpm import accounts, control, panel, stats, supervisor as sup_mod, tpmconfig, updater, worth  # noqa: E402
 from nijasc_tpm.paths import Paths  # noqa: E402
 
 
@@ -182,6 +182,89 @@ class AccountFolderTests(unittest.TestCase):
         self.assertEqual(linked.read_bytes(), program.read_bytes())
         self.assertTrue(os.access(str(linked), os.X_OK))
         self.assertEqual(sorted(name for name in os.listdir(str(mine.home)) if "TPM" in name), ["TPM-1.0.0-linux"])
+
+
+class SumsTests(unittest.TestCase):
+    """What the dashboard shows over all accounts together."""
+
+    def setUp(self):
+        self.home = make_home("sums")
+        self.paths = configure(self.home)
+
+    def tearDown(self):
+        cleanup(self.home)
+
+    def test_flips_of_all_accounts_add_up(self):
+        notch, steve = stats.Stats(None), stats.Stats(None)
+        notch.feed("You purchased Hyperion for 900 coins!", ["Notch"])
+        notch.feed("[TPM] Auction bought in 40ms")
+        notch.feed_flip("[TPM] Flip sold tag=HYPERION auction=" + "a" * 32 + " price=1200 paid=900 real=264 held=1000 cuts=0 finder=SNIPER")
+        notch.feed("[Auction] Buyer bought Hyperion for 1,200 coins CLICK", ["Notch"])
+        steve.feed("You purchased Terminator for 5,000 coins!", ["Steve"])
+        steve.feed("You purchased Juju Shortbow for 2,000 coins!", ["Steve"])
+        steve.feed("[TPM] Auction bought in 60ms")
+        steve.feed("[TPM] Auction bought in 80ms")
+        steve.feed_flip("[TPM] Flip sold tag=TERMINATOR auction=" + "b" * 32 + " price=7000 paid=5000 real=1800 held=3000 cuts=1 finder=SNIPER")
+        steve.feed("[Auction] Buyer bought Terminator for 7,000 coins CLICK", ["Steve"])
+        steve.feed_flip("[TPM] Flip sold tag=JUJU_SHORTBOW auction=" + "c" * 32 + " price=1500 paid=2000 real=-530 held=500 cuts=0 finder=FLIPPER")
+        steve.feed("[Auction] Buyer bought Juju Shortbow for 1,500 coins CLICK", ["Steve"])
+
+        both = stats.combined([("Notch", notch), ("Steve", steve)]).snapshot()
+        self.assertEqual(both["today"], {"bought": 3, "spent": 7900, "sold": 3, "earned": 9700})
+        self.assertEqual(both["total"], both["today"])
+        self.assertEqual(both["days"][-1]["bought"], 3)
+        self.assertEqual((both["days"][-1]["profit"], both["days"][-1]["joined"]), (264 + 1800 - 530, 3))
+        self.assertEqual(both["buy_speed"], 60)                                       # of every purchase, not of the averages
+        self.assertEqual(both["profit"]["today"], {"sold": 3, "profit": 1534})
+        finders = {row["finder"]: row for row in both["profit"]["finders"]}
+        self.assertEqual(finders["SNIPER"], {"finder": "SNIPER", "sold": 2, "profit": 2064, "held": 2000})
+        self.assertEqual(finders["FLIPPER"]["profit"], -530)
+        # the latest flips of everybody in one list, newest first, each saying whose it is
+        self.assertEqual(len(both["recent"]), 6)
+        self.assertEqual({entry["account"] for entry in both["recent"]}, {"Notch", "Steve"})
+        times = [entry["t"] for entry in both["recent"]]
+        self.assertEqual(times, sorted(times, reverse=True))
+        self.assertEqual(both["recent"][0]["item"], "Juju Shortbow")
+        # the accounts' own numbers are what they were
+        self.assertEqual(notch.snapshot()["today"], {"bought": 1, "spent": 900, "sold": 1, "earned": 1200})
+        self.assertNotIn("account", notch.snapshot()["recent"][0])
+        self.assertEqual(stats.combined([]).snapshot()["today"], {"bought": 0, "spent": 0, "sold": 0, "earned": 0})
+
+    def test_worth_of_all_accounts_over_time(self):
+        notch, steve = worth.History(None), worth.History(None)
+        day = 1_800_000_000
+        for offset, purse in ((0, 100), (600, 110), (1200, 130)):
+            notch.add({"purse": purse, "listed": 50, "sold": 0, "expired": 0, "inventory": 7}, day + offset)
+        # the second account is added later, and written down at its own moments
+        for offset, purse in ((900, 1000), (1500, 900)):
+            steve.add({"purse": purse, "listed": 0, "sold": 100, "expired": 0, "inventory": 0}, day + offset)
+        line = worth.combined([notch, steve])
+        self.assertEqual([(point["t"] - day, point["total"]) for point in line],
+                         [(0, 150), (600, 160), (900, 160 + 1100), (1200, 180 + 1100), (1500, 180 + 1000)])
+        self.assertEqual(line[-1], {"t": day + 1500, "total": 1180, "purse": 1030, "auctions": 150, "inventory": 7})
+        self.assertEqual(worth.combined([notch]), notch.samples)
+        self.assertEqual(worth.combined([]), [])
+        # written down in the same minute: one point
+        other = worth.History(None)
+        other.add({"purse": 5, "listed": 0, "sold": 0, "expired": 0}, day + 20)
+        together = worth.combined([notch, other])
+        self.assertEqual([(point["t"] - day, point["total"]) for point in together][:2], [(0, 155), (600, 165)])
+
+    def test_money_of_all_accounts(self):
+        steve = support.add_account(self.paths, "Steve")
+        support.write_panel(self.paths, "Notch")
+        support.write_panel(steve, "Steve", purse=1000)
+        one = panel.overview(self.paths.saved_data, ["Notch"])
+        two = panel.overview(steve.saved_data, ["Steve"])
+        both = panel.merged([one, two])
+        self.assertEqual([account["name"] for account in both["accounts"]], ["Notch", "Steve"])
+        self.assertEqual(both["totals"]["purse"], 87322384 + 1000)
+        self.assertEqual(both["totals"]["total"], one["totals"]["total"] + two["totals"]["total"])
+        self.assertEqual(both["totals"]["listed_count"], 2)
+        self.assertEqual((both["totals"]["accounts"], both["totals"]["live"]), (2, 2))
+        self.assertEqual(panel.merged([one])["totals"], one["totals"])
+        self.assertIsNone(panel.merged([])["totals"]["purse"])
+        self.assertIsNone(panel.money(panel.merged([])))
 
 
 def alive(pid):

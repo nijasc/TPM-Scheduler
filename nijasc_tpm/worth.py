@@ -14,7 +14,7 @@ import contextlib
 import json
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 from .fsutil import atomic_write
 
@@ -107,3 +107,29 @@ class History:
 
     def view(self) -> Dict[str, Any]:
         return {"samples": list(self.samples), "every": EVERY, "fine_for": FINE_FOR}
+
+
+def combined(histories: Sequence[History]) -> List[Dict[str, int]]:
+    """What several accounts were worth together, over time.
+
+    Each account is written down at its own moments. At every such moment the sum takes the
+    others with what they had last; an account that had nothing written down yet does not
+    count, so the line steps up when an account is added. Samples that fall into the same
+    minute are one point.
+    """
+    events = sorted((sample["t"], index) for index, history in enumerate(histories)
+                    for sample in history.samples)
+    positions = [0] * len(histories)
+    latest: Dict[int, Dict[str, int]] = {}
+    points: List[Dict[str, int]] = []
+    for stamp, index in events:
+        latest[index] = histories[index].samples[positions[index]]
+        positions[index] += 1
+        point = {"t": stamp}
+        for key in FIELDS:
+            point[key] = sum(sample[key] for sample in latest.values())
+        if points and stamp - points[-1]["t"] < 60:
+            points[-1] = dict(point, t=points[-1]["t"])
+        else:
+            points.append(point)
+    return points[-MAX_SAMPLES:]

@@ -14,7 +14,7 @@ import re
 import time
 import urllib.parse
 from pathlib import Path
-from typing import Any, Deque, Dict, List, Optional, Sequence
+from typing import Any, Deque, Dict, List, Optional, Sequence, Tuple
 
 from .fsutil import atomic_write
 
@@ -340,6 +340,34 @@ class Stats:
             "profit": self.profit_view(now),
             "cofl": self.cofl_view(),
         }
+
+
+def combined(parts: Sequence[Tuple[str, "Stats"]]) -> "Stats":
+    """What several accounts counted, as one Stats: for the sums the dashboard shows over
+    all of them. ``parts`` are (name of the account, its Stats). The result is never saved,
+    and each of its latest flips says whose it is ("account")."""
+    total = Stats(None)
+    speeds: List[int] = []
+    recent: List[Dict[str, Any]] = []
+    for label, part in parts:
+        for day, values in part.days.items():
+            bucket = total.days.setdefault(day, dict(_EMPTY))
+            for key in _EMPTY:
+                bucket[key] += values.get(key, 0)
+        for key in _EMPTY:
+            total.total[key] += part.total.get(key, 0)
+            total.session[key] += part.session.get(key, 0)
+        for day, finders in part.profit.items():
+            for finder, values in finders.items():
+                bucket = total.profit.setdefault(day, {}).setdefault(finder, {"sold": 0, "profit": 0, "held": 0})
+                for key in bucket:
+                    bucket[key] += values.get(key, 0)
+        speeds.extend(part.speeds)
+        recent.extend(dict(entry, account=label) for entry in part.recent)
+    recent.sort(key=lambda entry: entry["t"])
+    total.recent = collections.deque(recent[-RECENT:], maxlen=RECENT)
+    total.speeds = collections.deque(speeds)        # all of them: the average is over every purchase
+    return total
 
 
 _DETAIL_KEYS = frozenset(("tag", "auction", "target", "profit", "paid", "real", "held", "cuts", "finder"))
