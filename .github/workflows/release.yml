@@ -5,11 +5,16 @@
 # Commits: fix -> patch, feat -> minor, a breaking change -> major) and writes
 # CHANGELOG.md. Merging that PR tags the release and publishes it on GitHub.
 #
-# The second half attaches two files to the release. GitHub reports their
-# SHA-256, which is what every download is checked against:
+# Two files are attached to a release. GitHub reports their SHA-256, which is what
+# every download is checked against:
 #   nijasc-tpm.tar.gz   the scheduler: `nijasc-tpm self-update`, the dashboard's
 #                       "Update now" button and install.sh
 #   TPM-rewrite-linux   TPM, built from tpm/: downloaded by the scheduler
+#
+# TPM is built and checked first, and nothing is released unless that worked. A
+# release without the TPM program (2.2.0, 2.3.0, 2.8.0 and 2.9.0 were such) is worse
+# than a release one push later: merging the release PR while the build is broken
+# leaves the release waiting, and the next push that builds publishes it.
 name: Release
 
 on:
@@ -26,7 +31,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The gate: TPM's checks and its build, for the commit that would be released.
+  tpm:
+    name: TPM builds
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/build-tpm
+
   release:
+    needs: tpm
     runs-on: ubuntu-24.04
     steps:
       - uses: googleapis/release-please-action@v5
@@ -56,8 +72,9 @@ jobs:
         if: ${{ steps.release.outputs.release_created }}
         uses: ./.github/actions/build-tpm
 
-      # Schedulers pick this up by themselves before the next start of TPM. Until it is
-      # attached (or if the build fails) they keep the TPM they have.
+      # Built a second time, from the tag, so that what is attached is exactly what was
+      # tagged. Schedulers pick it up by themselves before the next start of TPM; until
+      # it is attached they keep the TPM they have.
       - name: Attach TPM
         if: ${{ steps.release.outputs.release_created }}
         env:

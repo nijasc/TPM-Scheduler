@@ -863,6 +863,13 @@ class ReleaseToolingTests(unittest.TestCase):
             self.assertIn(needed, release, needed)
         # TPM is attached after the scheduler's archive, so a failed TPM build cannot hold that back.
         self.assertLess(release.index("nijasc-tpm.tar.gz --clobber"), release.index("TPM-rewrite-linux --clobber"))
+        # Nothing is released unless TPM built: its build is a job of its own that the release waits for.
+        self.assertIn("  release:\n    needs: tpm\n", release)
+        gate = release[release.index("  tpm:\n"):release.index("  release:\n")]
+        self.assertIn("uses: ./.github/actions/build-tpm", gate)
+        self.assertNotIn("release-please", gate)
+        self.assertLess(release.index("uses: ./.github/actions/build-tpm"), release.index("googleapis/release-please-action@v5"))
+        self.assertEqual(release.count("uses: ./.github/actions/build-tpm"), 2)        # the gate, and the build that is attached
         build = (support.REPO / ".github" / "actions" / "build-tpm" / "action.yml").read_text()
         for needed in ["working-directory: tpm", "npm ci", "--targets node22-linux-x64", "TPM-rewrite-linux",
                        "Trying to log into nijasc_ci_smoke"]:

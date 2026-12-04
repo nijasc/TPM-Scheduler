@@ -54,14 +54,16 @@ with the bid button, the profile menu and the SkyBlock menu with the cookie.
 Effort S. No risk: recording only reads. Read the files before committing them; other players'
 names are in the lore.
 
-### 3. Never release without a TPM program
+### 3. Stop a broken build before it is merged
 
-2.2.0 and 2.3.0 went out without TPM because its build failed after the release existed.
-nijasc-tpm now skips such a release. What is left is to stop one from being made:
+A release without the TPM program can no longer happen: the release workflow builds and checks
+TPM first and releases nothing unless that worked, and nijasc-tpm skips a release without TPM.
+What can still happen is that a broken commit lands on `main` and the release waits until the
+next push fixes it.
 
-- GitHub: require the "Build TPM" check before a pull request can be merged (Settings →
-  Branches → protect `main`). This is a setting of the repository, not something a commit can do.
-- The release workflow: build TPM first and create the release only if that worked.
+Require the "Build TPM" check before a pull request can be merged (GitHub: Settings → Branches →
+protect `main`). The release pull request then cannot be merged while the build is red. This is a
+setting of the repository, not something a commit can do.
 
 Effort S.
 
