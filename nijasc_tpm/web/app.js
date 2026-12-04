@@ -79,6 +79,8 @@
     wallet: [['path', { d: 'M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1' }], ['path', { d: 'M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4' }]],
     chart: [['path', { d: 'M3 3v18h18M18 17V9M13 17V5M8 17v-3' }]],
     tag: [['path', { d: 'M12.59 2.59A2 2 0 0 0 11.17 2H4a2 2 0 0 0-2 2v7.17a2 2 0 0 0 .59 1.42l8.7 8.7a2.43 2.43 0 0 0 3.42 0l6.58-6.58a2.43 2.43 0 0 0 0-3.42z' }], ['circle', { cx: 7.5, cy: 7.5, r: 0.5 }]],
+    image: [['rect', { width: 18, height: 18, x: 3, y: 3, rx: 2 }], ['circle', { cx: 9, cy: 9, r: 2 }], ['path', { d: 'm21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21' }]],
+    trash: [['path', { d: 'M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2' }]],
   };
 
   function icon(name) {
@@ -183,6 +185,7 @@
     items: { data: null, at: 0, loading: false, error: '', selected: {} },   // selected: account -> Set of inventory keys
     worth: { data: null, at: 0, loading: false, span: '2d', lines: { purse: false, auctions: false } },
     flip: { data: null, at: 0, loading: false, span: 'today' },     // flipping time and what it earned, for the period chosen
+    screens: { data: null, at: 0, loading: false, shot: null, shown: 24 },   // the library of pictures, and the one that is looked at
   };
   const now = () => Date.now() / 1000 + S.offset;
   const app = document.getElementById('app');
@@ -241,6 +244,7 @@
     S.net.data = null; S.net.at = 0; S.net.loading = false;
     S.worth.data = null; S.worth.at = 0; S.worth.loading = false;
     S.flip.data = null; S.flip.at = 0; S.flip.loading = false;
+    S.screens = { data: null, at: 0, loading: false, shot: null, shown: 24 };
     S.lines = [];
     // Asked for by its id, not through scoped(): an account that was just added is not in
     // the list this page has yet.
@@ -477,11 +481,12 @@
   /* Every page there is: id, name, icon. */
   const TABS = [
     ['overview', 'Overview', 'grid'], ['items', 'Items', 'box'], ['stats', 'Statistics', 'chart'], ['network', 'Network', 'activity'], ['console', 'Console', 'terminal'],
+    ['screens', 'Screenshots', 'image'],
     ['settings', 'Settings', 'sliders'], ['accounts', 'Accounts', 'user'], ['config', 'TPM config', 'file'], ['coflnet', 'Coflnet', 'coins'],
   ];
   /* What the row at the top shows: a page, or several pages that share one place there (the
      first one names it; the others are reached through the small row below it). */
-  const NAV = [['overview'], ['items'], ['stats', 'network'], ['console'], ['settings', 'accounts', 'config', 'coflnet']];
+  const NAV = [['overview'], ['items'], ['stats', 'network'], ['console', 'screens'], ['settings', 'accounts', 'config', 'coflnet']];
   const SUB_NAMES = { stats: 'Flips', settings: 'General' };       // a page's name inside its group, where it differs
 
   function renderShell() {
@@ -517,7 +522,7 @@
     main.append(h('div', { class: 'stack' }, banner, tabs, sub, view));
     renderUpdateBanner(banner);
     S.forms = {};
-    ({ overview: mountOverview, items: mountItems, stats: mountStats, network: mountNetwork, console: mountConsole, accounts: mountAccounts, config: mountConfig, settings: mountSettings, coflnet: mountCoflnet })[S.tab](view);
+    ({ overview: mountOverview, items: mountItems, stats: mountStats, network: mountNetwork, console: mountConsole, screens: mountScreens, accounts: mountAccounts, config: mountConfig, settings: mountSettings, coflnet: mountCoflnet })[S.tab](view);
   }
 
   /* The account switch follows what is chosen and how the accounts are doing. */
@@ -542,6 +547,7 @@
     if (view && S.tab === 'coflnet') mountCoflnet(view);
     if (view && S.tab === 'network' && Date.now() - S.net.at > 15000) loadNetwork();
     if (view && S.tab === 'items' && Date.now() - S.items.at > 10000) loadItems();
+    if (view && S.tab === 'screens' && Date.now() - S.screens.at > 60000) loadScreens();
     const banner = document.getElementById('update-banner');
     if (banner) renderUpdateBanner(banner);
     renderSwitch();
@@ -1980,6 +1986,172 @@
     input.focus();
   }
 
+  // -------------------------------------------------------------- screenshots
+  //
+  // TPM has no graphics, so these are not photographs: they are what the bot had on its
+  // screen, as data (scoreboard, chat, the open menu, the hotbar), drawn here the way the
+  // game lays it out. One is kept every quarter of an hour, and one whenever it is asked for.
+
+  /* A line of the game's text with its colour codes (§a, §l, ...) as coloured pieces. */
+  function mcText(legacy) {
+    const line = h('span', { class: 'mc-line' });
+    const parts = String(legacy === null || legacy === undefined ? '' : legacy).split('\u00a7');
+    let colour = '', bold = false;
+    const put = (piece) => {
+      if (!piece) return;
+      if (!colour && !bold) { line.append(piece); return; }
+      line.append(h('span', { class: (colour ? 'mc-' + colour : '') + (bold ? ' mc-bold' : ''), text: piece }));
+    };
+    put(parts[0]);
+    for (const part of parts.slice(1)) {
+      const code = part.charAt(0).toLowerCase();
+      if (/^[0-9a-f]$/.test(code)) { colour = code; bold = false; } else if (code === 'l') bold = true; else if (code === 'r') { colour = ''; bold = false; }
+      put(part.slice(1));
+    }
+    return line;
+  }
+
+  function screenSlot(item, held) {
+    const label = item ? item.name + (item.count > 1 ? ' \u00d7' + item.count : '') : null;
+    return h('div', { class: 'mc-slot' + (held ? ' held' : '') + (item && item.color ? ' rarity-' + item.color : ''), title: label, 'aria-label': label },
+      item ? itemIcon(item.icon || item.tag || String(item.kind || '').toUpperCase(), 'fill') : null,
+      item && item.count > 1 ? h('span', { class: 'count', text: item.count }) : null);
+  }
+
+  /* The bot's screen: the scoreboard on the right, the chat at the lower left, the open
+     menu in the middle, health, food and the hotbar at the bottom. */
+  function screenView(shot) {
+    const board = shot.scoreboard ? h('div', { class: 'mc-board' }, h('div', { class: 'mc-board-title' }, mcText(shot.scoreboard.title)),
+      shot.scoreboard.lines.map((line) => h('div', null, line ? mcText(line) : '\u00a0'))) : null;
+    let menu = null;
+    if (shot.window) {
+      const bySlot = {};
+      for (const item of shot.window.items) bySlot[item.slot] = item;
+      const cells = [];
+      for (let slot = 0; slot < shot.window.size; slot++) cells.push(screenSlot(bySlot[slot], false));
+      menu = h('div', { class: 'mc-window' }, h('div', { class: 'mc-window-title', text: shot.window.title || 'Menu' }), h('div', { class: 'mc-grid' }, cells));
+    }
+    const carried = {};
+    for (const item of shot.inventory || []) carried[item.slot] = item;
+    const hotbar = [];
+    for (let index = 0; index < 9; index++) hotbar.push(screenSlot(carried[36 + index], shot.held === index));
+    const vitals = [];
+    if (shot.health !== null && shot.health !== undefined) vitals.push(h('span', { class: 'mc-c', text: '\u2764 ' + shot.health }));
+    if (shot.food !== null && shot.food !== undefined) vitals.push(h('span', { class: 'mc-6', text: '\ud83c\udf56 ' + shot.food }));
+    return h('div', { class: 'mc-screen', role: 'img', 'aria-label': 'What ' + (shot.name || 'the bot') + ' had on its screen at ' + fmt.time(shot.at) },
+      h('div', { class: 'mc-main' }, menu || h('div', { class: 'mc-nothing', text: shot.state ? 'The bot is ' + shot.state : 'No menu open' })),
+      board,
+      h('div', { class: 'mc-chat' }, (shot.chat || []).map((line) => h('div', null, mcText(line)))),
+      h('div', { class: 'mc-hud' }, shot.bar ? h('div', { class: 'mc-bar' }, mcText(shot.bar)) : null,
+        h('div', { class: 'mc-vitals' }, vitals), h('div', { class: 'mc-hotbar' }, hotbar)));
+  }
+
+  async function loadScreens() {
+    if (S.screens.loading) return;
+    S.screens.loading = true;
+    const epoch = S.epoch;
+    let data = null;
+    try {
+      data = await api(scoped('/api/screens'));
+    } catch (failure) {
+      /* the page keeps what it had */
+    }
+    if (epoch !== S.epoch) return;          // another account was chosen meanwhile: not its pictures
+    S.screens.loading = false;
+    S.screens.at = Date.now();
+    if (data) {
+      // The picture that is looked at stays, unless it was the newest one: then the new newest is shown.
+      const followed = !S.screens.shot || !S.screens.data || !S.screens.data.shots.length || S.screens.shot.id === S.screens.data.shots[0].id;
+      S.screens.data = data;
+      if (followed || !data.shots.some((entry) => entry.id === S.screens.shot.id)) S.screens.shot = data.newest;
+    }
+    const view = document.getElementById('view');
+    if (view && S.tab === 'screens') renderScreens(view);
+  }
+
+  function mountScreens(view) {
+    view.dataset.kind = 'screens';
+    fill(view, h('div', { class: 'empty', text: 'Loading\u2026' }));
+    if (S.screens.data) renderScreens(view);
+    loadScreens();
+  }
+
+  function redrawScreens() {
+    const view = document.getElementById('view');
+    if (view && S.tab === 'screens') renderScreens(view);
+  }
+
+  async function takeShot() {
+    const result = await run(api('/api/screens', forAccount({ action: 'take' })), 'Took a picture of the screen.');
+    if (!result) return;
+    S.screens.data = result;
+    S.screens.shot = result.shot || result.newest;
+    S.screens.at = Date.now();
+    redrawScreens();
+  }
+
+  async function showShot(id) {
+    const shot = await run(api(scoped('/api/screen?id=' + encodeURIComponent(id))));
+    if (!shot) return;
+    S.screens.shot = shot;
+    redrawScreens();
+  }
+
+  async function deleteShot(shot) {
+    if (!await confirmDialog({ title: 'Delete this picture?', text: 'The picture of ' + shotTime(shot.at) + ' is removed from the library.', confirm: 'Delete', destructive: true })) return;
+    const result = await run(api('/api/screens', forAccount({ action: 'delete', id: shot.id })));
+    if (!result) return;
+    S.screens.data = result;
+    S.screens.shot = result.newest;
+    redrawScreens();
+  }
+
+  function shotTime(stamp) {
+    return new Date(stamp * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+  }
+
+  function renderScreens(view) {
+    const data = S.screens.data;
+    if (!data) { fill(view, h('div', { class: 'empty', text: 'Loading\u2026' })); return; }
+    const shot = S.screens.shot;
+    const take = button('Take screenshot', { icon: 'image', disabled: !data.online, title: data.online ? 'Keep a picture of what the bot sees right now' : 'The bot is not online right now', onclick: takeShot });
+    const rhythm = data.every ? 'One is kept by itself every ' + fmt.dur(data.every) + ' while the bot is online.' : 'None is kept by itself.';
+    const head = h('div', { class: 'row' }, take, h('span', { class: 'muted small', text: rhythm }));
+    if (!shot) {
+      fill(view, head, card('Nothing here yet', null, h('div', { class: 'stack' },
+        h('p', { class: 'muted', text: 'TPM has no graphics. What it has on its screen (scoreboard, chat, the open menu, the hotbar) is drawn here instead, as the game lays it out.' }),
+        h('p', { class: 'muted', text: 'The first picture appears once the account is in SkyBlock. It needs the TPM that comes with this version: press Update on the Overview if nothing shows up.' }))));
+      return;
+    }
+    const index = data.shots.findIndex((entry) => entry.id === shot.id);
+    const newer = index > 0 ? data.shots[index - 1] : null;
+    const older = index !== -1 && index < data.shots.length - 1 ? data.shots[index + 1] : null;
+    const caption = h('div', { class: 'row' },
+      h('span', { class: 'strong', text: shotTime(shot.at) }), badge(shot.auto ? 'Kept by itself' : 'Asked for', 'outline'),
+      h('span', { class: 'spacer' }),
+      button('', { variant: 'ghost icon-only sm', icon: 'chevron', label: 'The newer picture', title: 'Newer', disabled: !newer, onclick: () => showShot(newer.id) }),
+      button('', { variant: 'ghost icon-only sm', icon: 'chevron', label: 'The older picture', title: 'Older', disabled: !older, onclick: () => showShot(older.id) }),
+      button('', { variant: 'ghost icon-only sm', icon: 'trash', label: 'Delete this picture', title: 'Delete', onclick: () => deleteShot(shot) }));
+    caption.children[3].classList.add('turn-left');
+    caption.children[4].classList.add('turn-right');
+    // the library: every picture by its time, newest first, day by day
+    const shown = data.shots.slice(0, S.screens.shown);
+    const days = [];
+    for (const entry of shown) {
+      const day = new Date(entry.at * 1000).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' });
+      if (!days.length || days[days.length - 1][0] !== day) days.push([day, []]);
+      days[days.length - 1][1].push(entry);
+    }
+    const library = h('div', { class: 'stack' }, days.map(([day, entries]) => h('div', null, h('div', { class: 'changelog-title', text: day }),
+      h('div', { class: 'shots' }, entries.map((entry) => h('button', { type: 'button', class: 'shot' + (entry.id === shot.id ? ' here' : ''), 'aria-pressed': String(entry.id === shot.id),
+        title: entry.auto ? 'Kept by itself' : 'Asked for', onclick: () => showShot(entry.id) },
+        new Date(entry.at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), entry.auto ? null : h('span', { class: 'dot' })))))),
+      data.shots.length > shown.length ? button('Show older', { variant: 'outline sm', onclick: () => { S.screens.shown += 48; redrawScreens(); } }) : null);
+    fill(view, head,
+      h('section', { class: 'card' }, h('div', { class: 'card-content stack' }, caption, screenView(shot))),
+      card('Library', fmt.plural(data.shots.length, 'picture') + ', newest first. A dot marks one that was asked for.', library));
+  }
+
   // ----------------------------------------------------------- form controls
 
   function switchControl(value, onchange) {
@@ -2305,6 +2477,7 @@
     kick_restart_delay: 'Reconnect after a kick in', other_location_delay: 'Stay offline when I log in elsewhere',
     max_backoff: 'Longest wait between retries', stop_timeout: 'Time TPM gets to stop', tpm_log_retention_days: 'Keep TPM\'s dated logs (days)',
     check_for_updates: 'Look for nijasc-tpm updates', network_checks: 'Measure the connection',
+    screenshot_every: 'Take a screenshot every',
   };
 
   // ------------------------------------------------------------------- tunnel

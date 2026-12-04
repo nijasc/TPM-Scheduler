@@ -683,6 +683,60 @@ img.head { flex: none; }
 .flip-figures .stat-value { margin-top: 2px; }
 .flip-figures .stat-label { justify-content: flex-start; }
 
+/* ---------------------------------------------------------- screenshots */
+
+/* The bot's screen. Always dark, like the game: it does not follow the page's theme. */
+.mc-screen {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: minmax(180px, auto) auto auto;
+  grid-template-areas: "main board" "chat board" "hud hud"; gap: 12px 16px;
+  padding: 16px; border-radius: var(--radius); min-height: 380px;
+  background: linear-gradient(180deg, #1b2a3a 0%, #16212c 55%, #10161d 100%); color: #f4f4f5;
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; font-size: 12.5px; line-height: 1.45;
+  overflow: hidden;
+}
+.mc-line { text-shadow: 1px 1px 0 rgb(0 0 0 / 0.55); overflow-wrap: anywhere; }
+.mc-bold { font-weight: 700; }
+.mc-0 { color: #6b6b6b; } .mc-1 { color: #5a6bff; } .mc-2 { color: #2fbf2f; } .mc-3 { color: #2fbfbf; }
+.mc-4 { color: #e04a4a; } .mc-5 { color: #c44fc4; } .mc-6 { color: #ffb020; } .mc-7 { color: #b4b4b4; }
+.mc-8 { color: #7d7d7d; } .mc-9 { color: #7a7aff; } .mc-a { color: #55ff55; } .mc-b { color: #55ffff; }
+.mc-c { color: #ff6b6b; } .mc-d { color: #ff7bff; } .mc-e { color: #ffff66; } .mc-f { color: #ffffff; }
+.mc-main { grid-area: main; display: grid; place-items: center; min-width: 0; }
+.mc-nothing { color: rgb(255 255 255 / 0.35); }
+.mc-board { grid-area: board; align-self: center; min-width: 150px; max-width: 240px; padding: 6px 10px; background: rgb(0 0 0 / 0.38); border-radius: 4px; }
+.mc-board-title { text-align: center; margin-bottom: 2px; }
+.mc-board > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mc-chat { grid-area: chat; align-self: end; min-width: 0; padding: 6px 8px; background: rgb(0 0 0 / 0.3); border-radius: 4px; max-height: 190px; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
+.mc-chat:empty { display: none; }
+.mc-window { padding: 10px; background: #c6c6c6; color: #3f3f3f; border-radius: 6px; box-shadow: inset -2px -2px 0 #555, inset 2px 2px 0 #fff; max-width: 100%; }
+.mc-window-title { margin-bottom: 6px; font-weight: 600; }
+.mc-grid { display: grid; grid-template-columns: repeat(9, minmax(0, 34px)); gap: 2px; }
+.mc-slot { position: relative; aspect-ratio: 1; min-width: 0; padding: 3px; background: #8b8b8b; box-shadow: inset 1px 1px 0 #373737, inset -1px -1px 0 #fff; display: grid; place-items: center; }
+.mc-slot .item-icon.fill.missing::before { content: ""; }
+.mc-slot .count { position: absolute; right: 2px; bottom: 1px; font-size: 11px; font-weight: 700; color: #fff; text-shadow: 1px 1px 0 #3f3f3f; line-height: 1; }
+.mc-hud { grid-area: hud; display: grid; justify-items: center; gap: 6px; }
+.mc-bar { text-align: center; }
+.mc-vitals { display: flex; gap: 18px; }
+.mc-hotbar { display: grid; grid-template-columns: repeat(9, minmax(0, 36px)); gap: 2px; padding: 2px; background: rgb(0 0 0 / 0.45); border-radius: 3px; }
+.mc-hotbar .mc-slot { background: rgb(139 139 139 / 0.45); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.25); }
+.mc-hotbar .mc-slot.held { box-shadow: inset 0 0 0 2px #fff; }
+.turn-left svg.icon { transform: rotate(90deg); }
+.turn-right svg.icon { transform: rotate(-90deg); }
+/* the library: one small button per picture */
+.shots { display: flex; flex-wrap: wrap; gap: 6px; }
+.shot {
+  display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid hsl(var(--border)); border-radius: 999px;
+  background: transparent; color: hsl(var(--foreground)); font: inherit; font-size: 12px; font-variant-numeric: tabular-nums; cursor: pointer;
+}
+.shot:hover { background: hsl(var(--accent)); }
+.shot.here { background: hsl(var(--primary)); color: hsl(var(--primary-foreground)); border-color: hsl(var(--primary)); }
+.shot .dot { width: 6px; height: 6px; }
+@media (max-width: 720px) {
+  .mc-screen { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; grid-template-areas: "board" "main" "chat" "hud"; padding: 10px; min-height: 0; font-size: 11.5px; }
+  .mc-board { max-width: none; justify-self: stretch; }
+  .mc-grid { grid-template-columns: repeat(9, minmax(0, 1fr)); }
+  .mc-hotbar { grid-template-columns: repeat(9, minmax(0, 1fr)); width: 100%; }
+}
+
 /* ------------------------------------------------- navigation and phones */
 
 /* the small row under the top row, for the pages that share one place there */

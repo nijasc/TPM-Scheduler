@@ -49,6 +49,13 @@ FLIPPING = "; ".join([
 ])
 
 
+def support_shot(paths, name, at):
+    """A picture as the scheduler reads it, also of a moment that is no longer "now"."""
+    from nijasc_tpm import screens
+
+    return screens.read(paths.saved_data, name, now=at)
+
+
 def same_shape(now, kept, where="answer"):
     """Why two answers do not have the same fields, or None. Values are not compared, and a
     missing value (null) fits anything: whether something is known yet is not a shape."""
@@ -89,7 +96,8 @@ class FixtureSet:
     by each set; not a test case by itself.)"""
     name = ""
     asked = ()
-    extra_settings = {"network_checks": True, "check_for_updates": True}
+    extra = {}      # further answers: the name they are kept under -> what is really asked (set by prepare)
+    extra_settings = {"network_checks": True, "check_for_updates": True, "screenshot_every": "off"}
     tunables = {"self_check_delay": 0.05}
 
     def before_start(self):
@@ -115,10 +123,10 @@ class FixtureSet:
         await wait_for(lambda: self.sup.update["checked_at"], 10, "the first look for updates")
         await self.prepare()
         answers = {}
-        for path in self.asked:
+        for key, path in [(path, path) for path in self.asked] + sorted(self.extra.items()):
             status, data, _ = await self.call("GET", path)
             self.assertEqual(status, 200, path)
-            answers[path] = data
+            answers[key] = data
         if WRITE:
             kept = json.loads(FIXTURES.read_text(encoding="utf-8")) if FIXTURES.exists() else {}
             # nothing of the machine the data is written on: not its folders either
@@ -130,7 +138,7 @@ class FixtureSet:
         kept = json.loads(FIXTURES.read_text(encoding="utf-8")).get(self.name)
         self.assertIsNotNone(kept, "tests/web/fixtures.json has no set '%s'. Write it with: %s" % (self.name, HOW))
         self.assertEqual(sorted(kept), sorted(answers), "the set '%s' asks other things now. Write it anew with: %s" % (self.name, HOW))
-        for path in self.asked:
+        for path in sorted(answers):
             problem = same_shape(answers[path], kept[path], path)
             self.assertIsNone(problem, "The API answers differently than the data the dashboard is tested against (%s). "
                               "Look at whether the page still fits, then write the data anew with: %s" % (problem, HOW))
@@ -147,11 +155,17 @@ class FixtureSet:
             instance._panel_cache = None
             instance.sample_worth(now - age)
         instance.clock.spans.insert(0, [now - 2000, now - 100])      # it flipped for a good half hour before
+        # three pictures of its screen: two kept by themselves, the newest asked for
+        for age, auto in ((1800, True), (900, True), (0, False)):
+            support.write_screen(paths, name, at=now - age)
+            shot = instance.screen_now() or support_shot(paths, name, now - age)
+            instance.shots.add(shot, auto)
+        support.write_screen(paths, name)
         await instance.net.sample(instance.status()["tpm_pid"])
         await instance.net.sample(instance.status()["tpm_pid"])
 
 
-ONE_ACCOUNT = ("/api/session", "/api/state", "/api/items", "/api/worth", "/api/flipping", "/api/network", "/api/settings",
+ONE_ACCOUNT = ("/api/session", "/api/state", "/api/items", "/api/worth", "/api/flipping", "/api/screens", "/api/network", "/api/settings",
                "/api/tunnel", "/api/account", "/api/tpm-config", "/api/update")
 
 
@@ -163,6 +177,8 @@ class OneAccount(FixtureSet, WebBase):
 
     async def prepare(self):
         await self.flipping(self.sup.primary, self.paths, "Notch")
+        older = self.sup.primary.shots.list()[-1]["id"]
+        self.extra = {"/api/screen": "/api/screen?id=" + older}       # one picture of the library, asked for by its name
 
 
 class TwoAccounts(FixtureSet, WebBase):
@@ -172,7 +188,7 @@ class TwoAccounts(FixtureSet, WebBase):
     asked = ONE_ACCOUNT + tuple(
         "%s?instance=%s" % (path, instance)
         for instance in ("main", "steve")
-        for path in ("/api/state", "/api/items", "/api/worth", "/api/flipping", "/api/network", "/api/account", "/api/tpm-config")
+        for path in ("/api/state", "/api/items", "/api/worth", "/api/flipping", "/api/screens", "/api/network", "/api/account", "/api/tpm-config")
     ) + ("/api/items?instance=all", "/api/worth?instance=all", "/api/flipping?instance=all")
 
     def before_start(self):

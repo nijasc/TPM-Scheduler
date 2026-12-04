@@ -173,6 +173,7 @@ const PAGES = [
     ['Statistics', ['Bought today', 'Profit', 'Flips per day', 'Worth over time']],
     ['Network', ['What holds the bot back', 'Ping to Hypixel']],
     ['Console', ['TPM console', 'Quick commands:']],
+    ['Screenshots', ['Take screenshot', 'Library', 'Asked for', 'Auction House', 'Purse:']],
     ['Settings', ['Scheduler settings', 'Reaching the dashboard', 'About nijasc-tpm']],
     ['Accounts', ['Every account is a bot of its own', 'Minecraft account', 'Coflnet account']],
     ['TPM config', ['Save and restart TPM']],
@@ -253,6 +254,39 @@ test('the first page says how long the bot flipped and what an hour of it earned
         await pause(60);
         assert.ok(dashboard.requests.some((request) => request.path === '/api/flipping' && request.span === '7d'), JSON.stringify(dashboard.requests));
         dashboard.says('Flipping time');
+    });
+});
+
+test('a picture of the screen is drawn the way the game lays it out, and the library leads to the others', async () => {
+    const taken = Object.assign({}, ANSWERS.one['/api/screens'], { ok: true, shot: ANSWERS.one['/api/screens'].newest });
+    await withDashboard('one', { posts: { '/api/screens': taken } }, async (dashboard) => {
+        await dashboard.open('Console');
+        await dashboard.open('Screenshots');
+        const screen = dashboard.document.querySelector('.mc-screen');
+        assert.ok(screen, 'no screen is drawn');
+        // the scoreboard with the game's colours, the chat, the open menu and the hotbar
+        assert.ok(screen.querySelector('.mc-board').textContent.includes('SKYBLOCK'));
+        assert.ok(screen.querySelector('.mc-board .mc-6'), 'the scoreboard has lost its colours');
+        assert.ok(screen.querySelector('.mc-chat').textContent.includes('Someone: hello'));
+        assert.strictEqual(screen.querySelector('.mc-window-title').textContent, 'Auction House');
+        assert.strictEqual(screen.querySelectorAll('.mc-window .mc-slot').length, 54);
+        assert.strictEqual(screen.querySelectorAll('.mc-hotbar .mc-slot').length, 9);
+        assert.strictEqual(screen.querySelectorAll('.mc-hotbar .mc-slot.held').length, 1);
+        assert.ok(!screen.textContent.includes('\u00a7'), 'a colour code is shown as text');
+        // the library: one button per picture, newest first, the one shown marked
+        const shots = Array.from(dashboard.document.querySelectorAll('button.shot'));
+        assert.strictEqual(shots.length, ANSWERS.one['/api/screens'].shots.length);
+        assert.strictEqual(shots[0].getAttribute('aria-pressed'), 'true');
+        dashboard.requests.length = 0;
+        shots[shots.length - 1].click();
+        await pause(60);
+        assert.ok(dashboard.requests.some((request) => request.path === '/api/screen'), 'the older picture was not asked for');
+        dashboard.says('Kept by itself');
+        // the button takes one now
+        await dashboard.press('Take screenshot');
+        await pause(60);
+        assert.deepStrictEqual(dashboard.posted().map((request) => [request.path, request.body.action]), [['/api/screens', 'take']]);
+        dashboard.says('Asked for');
     });
 });
 
