@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Deque, Dict, List, Optional, Tuple, Union
 
 from . import REPO_URL, TPM_SOURCE_URL, __version__, flipclock, json5, panel, settings as settings_mod, stats as stats_mod
-from . import licenses, tpmconfig, worth as worth_mod
+from . import licenses, report, tpmconfig, worth as worth_mod
 from . import tunnel as tunnel_mod
 from .fsutil import atomic_write, mask_webhook
 from .httpd import BadRequest, EventStream, Request, Response
@@ -60,6 +60,9 @@ _STATIC = {
     "/index.html": ("index.html", "text/html; charset=utf-8"),
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    # the public report (see report.py). Its page itself is only served while it is switched on.
+    "/public.css": ("public.css", "text/css; charset=utf-8"),
+    "/public.js": ("public.js", "text/javascript; charset=utf-8"),
     "/favicon.svg": ("favicon.svg", "image/svg+xml"),
     # what makes the page installable as an app (see web/sw.js for what is and is not cached)
     "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
@@ -78,7 +81,8 @@ _STATIC = {
 # whatever this server says. After an update the browser then went on running the old script
 # against the new server for hours. An address that changes with the content is the one thing
 # every cache respects.
-_FINGERPRINTED = ("app.css", "app.js")
+_FINGERPRINTED = ("app.css", "app.js", "public.css", "public.js")
+_PAGES = ("index.html", "public.html")      # they name those files, and are rewritten to name them by fingerprint
 _NEVER_STORE = [("Cache-Control", "no-store"), ("CDN-Cache-Control", "no-store"),
                 ("Cloudflare-CDN-Cache-Control", "no-store")]
 _KEEP_FOR_EVER = [("Cache-Control", "public, max-age=31536000, immutable")]
@@ -190,6 +194,7 @@ class WebApp:
         self._streams = 0
         self._last_lookup = 0.0
         self._ids: Dict[str, str] = {}      # Minecraft name -> id, of the accounts here, as Mojang said
+        self._reports: Dict[str, Tuple[float, Dict[str, Any]]] = {}     # the public report per period, and when it was made
 
     # -- helpers --------------------------------------------------------
 
@@ -307,7 +312,7 @@ class WebApp:
         if found is None:
             return Response(404, "not found")
         data = found[1]
-        if name == "index.html":
+        if name in _PAGES:
             # Never kept anywhere, and it names the script and the stylesheet by their fingerprint.
             mark = self.assets_fingerprint()
             text = data.decode("utf-8")
@@ -344,10 +349,20 @@ class WebApp:
         path = request.path
         if request.method in ("GET", "HEAD") and path in _STATIC:
             return self._static(*_STATIC[path], version=str(request.query.get("v", ""))[:64])
+        no_store = [("Cache-Control", "no-store")]
+        # The public report: the one page and the one answer that need no login, and only
+        # while the owner has switched them on. What the answer holds is decided in report.py.
+        if request.method in ("GET", "HEAD") and path in ("/public", "/public/", "/api/public"):
+            if not self.sup.settings["public_report"]:
+                if path == "/api/public":
+                    return Response.json({"error": "There is no public report here."}, 404, no_store)
+                return Response(404, "There is no public report here.", headers=list(_NEVER_STORE))
+            if path == "/api/public":
+                return Response.json(self._public_report(str(request.query.get("span", ""))), headers=list(_NEVER_STORE))
+            return self._static("public.html", "text/html; charset=utf-8")
         if not path.startswith("/api/"):
             return Response(404, "not found")
 
-        no_store = [("Cache-Control", "no-store")]
         if request.method == "POST" and not self._same_origin_json(request):
             return Response.json({"error": "Cross-site requests are not allowed."}, 403, no_store)
 
@@ -952,6 +967,21 @@ class WebApp:
         except Refused as exc:
             raise BadRequest(409, str(exc)) from None
         return {"ok": True, "message": done}
+
+    # -- the public report ----------------------------------------------------
+
+    def _public_report(self, span: str) -> Dict[str, Any]:
+        """What /public shows (report.build), worked out at most twice a minute for each period:
+        the page needs no login, so anybody may ask as often as they like."""
+        if span not in dict(report.SPANS):
+            span = report.SPANS[0][0]
+        now = time.monotonic()
+        kept = self._reports.get(span)
+        if kept is None or now - kept[0] > 30.0:
+            running = [instance for instance in self.sup.instances.values() if not instance._stop]
+            kept = (now, report.build(running, span))
+            self._reports[span] = kept
+        return kept[1]
 
     # -- forgetting what was collected (Settings > Danger zone) ---------------
 

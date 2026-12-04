@@ -1,0 +1,143 @@
+"""The public report: what the bots earned, with nothing in it that says whose they are.
+
+The dashboard needs a password. This is the one page that does not (/public, when it is
+switched on): something to show around. So it is built the other way round from everything
+else here: not "all there is, minus what is secret", but a short list of numbers that are
+put in on purpose, and nothing else leaves this module.
+
+What is in it:
+
+  - how long the bots flipped in a period, what they were worth at its start and its end,
+    and what that makes per hour of flipping (the same figures as the Flipping card);
+  - the worth along the period, and bought and sold flips per day;
+  - one row per account with the same figures and the account's Hypixel rank.
+
+What is not, and why:
+
+  - names, account ids, skins, the host's name: they say who it is. An account is "1", "2",
+    ... in the order of what it earned; the page draws a black bar and a made-up face
+    where a name and a skin would be. There is nothing under the bar: the name never
+    reaches the page, so it cannot be copied out of it or out of a PDF made from it.
+  - items, single flips, auctions, times of purchases: the auction house is public, and an
+    item bought at a known price at a known minute leads straight to the buyer.
+  - exact amounts: coins are rounded to three digits that count (166,612,384 -> 167,000,000),
+    the worth along the line to four so that it does not turn into steps. A purse that can
+    be read to the coin can be looked for.
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from typing import Any, Dict, List, Optional, Sequence
+
+from . import flipclock, panel, stats as stats_mod, worth as worth_mod
+
+VERSION = 1
+MAX_POINTS = 160            # of the worth's line
+MAX_ACCOUNTS = 16
+SPANS = flipclock.SPANS
+_DAYS = {"today": 7, "7d": 7, "30d": 30}        # how many days the bars show for each period
+
+
+def rounded(value: Any, digits: int = 3) -> Optional[int]:
+    """``value`` with only ``digits`` digits that count, or None if it is not a number."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value or abs(value) > 10 ** 15:
+        return None
+    if value == 0:
+        return 0
+    size = int(math.floor(math.log10(abs(value))))
+    step = 10 ** max(size - digits + 1, 0)
+    return int(round(value / step) * step)
+
+
+def _minutes(seconds: float) -> int:
+    """A time in seconds, to the minute."""
+    return int(round(seconds / 60.0)) * 60
+
+
+def _thinned(points: Sequence[Dict[str, Any]]) -> List[Dict[str, int]]:
+    """The worth's line with at most MAX_POINTS points: the first and the last always, the
+    ones between evenly. Times to the minute, coins to four digits that count."""
+    if len(points) > MAX_POINTS:
+        step = (len(points) - 1) / float(MAX_POINTS - 1)
+        points = [points[int(round(index * step))] for index in range(MAX_POINTS)]
+    return [{"t": int(point["t"]) // 60 * 60, "v": rounded(point["total"], 4) or 0} for point in points]
+
+
+def _flipped(instance: Any, span: str, now: float) -> Dict[str, Any]:
+    """flipclock.view of one account, with what it is worth right now where that is known."""
+    money = instance._panel_overview()
+    live = money["totals"]["total"] if panel.loaded(money) else None
+    return flipclock.view([instance.clock], instance.worth.samples, live, span, now)
+
+
+def _counted(book: Any, days: int) -> List[Dict[str, Any]]:
+    """Per day: flips bought and sold, and what the sales with a known cost really earned."""
+    return [{"day": day["day"], "bought": int(day["bought"]), "sold": int(day["sold"]), "earned": rounded(day["profit"]) or 0}
+            for day in book.snapshot(days)["days"]]
+
+
+def build(instances: Sequence[Any], span: str, now: Optional[float] = None) -> Dict[str, Any]:
+    """The report about ``instances`` (the scheduler's accounts) for one period."""
+    now = time.time() if now is None else now
+    if span not in dict(SPANS):
+        span = SPANS[0][0]
+    instances = list(instances)[:MAX_ACCOUNTS]
+
+    # all of them together
+    views = [instance._panel_overview() for instance in instances]
+    merged = panel.merged(views)
+    live = merged["totals"]["total"] if panel.loaded(merged) else None
+    if len(instances) == 1:
+        samples = instances[0].worth.samples
+    else:
+        samples = worth_mod.combined([instance.worth for instance in instances])
+    whole = flipclock.view([instance.clock for instance in instances], samples, live, span, now)
+    days = _DAYS[span]
+    book = stats_mod.combined([(instance.id, instance.flips) for instance in instances])
+    counted = _counted(book, days)
+    inside = counted[-1:] if span == "today" else counted          # the days that lie in the period
+
+    # each of them alone
+    rows = []
+    for instance, view in zip(instances, views):
+        flipped = _flipped(instance, span, now)
+        own = _counted(instance.flips, days)
+        own = own[-1:] if span == "today" else own
+        ranks = [account["rank"] for account in view["accounts"] if account.get("rank")]
+        rows.append({
+            "rank": ranks[0] if ranks else None,
+            "worth": rounded(flipped["end"]["total"]) if flipped["end"] else None,
+            "profit": rounded(flipped["profit"]),
+            "per_hour": rounded(flipped["per_hour"]),
+            "seconds": _minutes(flipped["seconds"]),
+            "bought": sum(day["bought"] for day in own),
+            "sold": sum(day["sold"] for day in own),
+        })
+    # In the order of what they earned, and numbered in that order: a number that follows from
+    # the figures on the page says nothing that the page does not say already.
+    rows.sort(key=lambda row: (row["profit"] is None, -(row["profit"] or 0), -(row["worth"] or 0)))
+    for position, row in enumerate(rows, 1):
+        row["n"] = position
+
+    return {
+        "v": VERSION,
+        "span": span,
+        "spans": [list(entry) for entry in SPANS],
+        "at": int(now) // 60 * 60,
+        "since": int(whole["since"]) // 60 * 60,
+        "totals": {
+            "profit": rounded(whole["profit"]),
+            "per_hour": rounded(whole["per_hour"]),
+            "seconds": _minutes(whole["seconds"]),
+            "worth": rounded(whole["end"]["total"]) if whole["end"] else None,
+            "start": rounded(whole["start"]["total"]) if whole["start"] else None,
+            "bought": sum(day["bought"] for day in inside),
+            "sold": sum(day["sold"] for day in inside),
+            "earned": rounded(sum(day["earned"] for day in inside)),
+        },
+        "line": _thinned(whole["points"]),
+        "days": counted,
+        "accounts": rows,
+    }

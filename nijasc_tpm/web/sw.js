@@ -26,7 +26,8 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const request = event.request;
   const url = new URL(request.url);
-  if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
+  // Neither the data nor the public report (a page of its own, with its own files) is touched.
+  if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/') || url.pathname.startsWith('/public')) return;
   event.respondWith(fetch(request).then((response) => {
     if (response.ok && PAGE.indexOf(url.pathname) !== -1) {
       const copy = response.clone();

@@ -1,0 +1,53 @@
+/* nijasc-tpm: the public report. The look is the dashboard's (app.css); this adds the
+   report's own pieces and how it goes on paper. */
+
+body.public { background: hsl(var(--background)); }
+.report { max-width: 960px; margin: 0 auto; padding: 32px 20px 48px; display: grid; gap: 16px; }
+.report-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 4px; }
+.report-foot { text-align: center; margin-top: 8px; }
+
+/* flips per day */
+.linechart .bar-bought { fill: var(--series-1); }
+.linechart .bar-sold { fill: var(--series-2); }
+.legend { display: flex; gap: 16px; justify-content: center; margin-top: 8px; font-size: 12px; color: hsl(var(--muted-foreground)); }
+.legend .key::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+.legend .key.bought::before { background: var(--series-1); }
+.legend .key.sold::before { background: var(--series-2); }
+
+/* an account: its place, a face that is nobody's, its rank, a bar instead of its name */
+.account { gap: 14px; flex-wrap: wrap; }
+.account .position { width: 26px; }
+.account .face { width: 36px; height: 36px; border-radius: 6px; flex: none; }
+.account .who { display: flex; align-items: center; gap: 8px; flex: 1 1 180px; min-width: 0; }
+.account .figure { text-align: right; min-width: 84px; }
+/* The bar is a box with nothing in it. It is drawn with a border, not a background: a
+   printer leaves backgrounds out unless told otherwise, a border it always draws. */
+.redacted { display: inline-block; width: 112px; height: 0; border-top: 16px solid #000; border-radius: 2px; }
+:root[data-theme="dark"] .redacted { border-top-color: #000; outline: 1px solid hsl(var(--border)); }
+.rank { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; font-weight: 700; white-space: nowrap; }
+.rank.vip { color: #1f9d3a; }
+.rank.mvp { color: #0f8fa8; }
+.rank.gold { color: #c27c00; }
+.rank.red { color: #d23c3c; }
+:root[data-theme="dark"] .rank.vip { color: #55ff55; }
+:root[data-theme="dark"] .rank.mvp { color: #55ffff; }
+:root[data-theme="dark"] .rank.gold { color: #ffaa00; }
+:root[data-theme="dark"] .rank.red { color: #ff5555; }
+
+@media (max-width: 640px) {
+  .report { padding: 20px 12px 32px; }
+  .account .who { flex-basis: 60%; }
+  .account .figure { text-align: left; min-width: 0; flex: 1; }
+}
+
+/* On paper (and in a PDF): no buttons, light, and no card torn in two. */
+@page { size: A4; margin: 14mm; }
+@media print {
+  .no-print { display: none !important; }
+  body.public { background: #fff; }
+  .report { max-width: none; padding: 0; gap: 12px; }
+  .card { break-inside: avoid; box-shadow: none; }
+  .linechart .series-area, .linechart .series-line, .linechart .bar-bought, .linechart .bar-sold, .legend .key::before, .account .face {
+    -webkit-print-color-adjust: exact; print-color-adjust: exact;
+  }
+}

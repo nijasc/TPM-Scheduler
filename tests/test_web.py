@@ -758,8 +758,9 @@ class StaticFileTests(unittest.TestCase):
         worker = (webapp.WEB_ROOT / "sw.js").read_text(encoding="utf-8")
         jscheck.check(worker)
         # requests for data are left alone before anything else happens with them
-        self.assertIn("if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;", worker)
-        self.assertLess(worker.index("url.pathname.startsWith('/api/')) return;"), worker.index("event.respondWith("))
+        self.assertIn("if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/') "
+                      "|| url.pathname.startsWith('/public')) return;", worker)
+        self.assertLess(worker.index("url.pathname.startsWith('/public')) return;"), worker.index("event.respondWith("))
         # only the page's own files are ever stored, and each of them is something the server serves
         kept = re.search(r"const PAGE = \[(.*?)\];", worker).group(1)
         files = re.findall(r"'([^']+)'", kept)
