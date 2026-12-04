@@ -364,6 +364,7 @@ class Panel {
             view.keep = keepReason(view, getSlotLore(slots[slot]), this.keep);
             const known = this.prices.get(itemKey(view));
             view.value = known && Number.isFinite(known.value) ? Math.round(known.value) : null;
+            view.priced = Boolean(known);       // false: not looked up yet; true without a value: Coflnet has none
             items.push(view);
         }
         this.data.inventory = { at: Math.round(Date.now() / 1000), items: items };

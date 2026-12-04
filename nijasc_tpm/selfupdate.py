@@ -49,7 +49,9 @@ ENV_API = "NIJASC_TPM_SELF_API"      # test-suite only
 ENV_MODE = "NIJASC_TPM_SELF_MODE"    # test-suite only
 SOURCE = updater.Source(REPO, ASSET, ENV_API)
 
-CHECK_EVERY = 6 * 3600
+# A new release should be on the dashboard within the half hour, not within the quarter of
+# a day. The answer is kept with its ETag, so most questions are answered "not modified".
+CHECK_EVERY = 30 * 60
 MAX_RELEASES = 20
 MAX_NOTES = 20_000
 

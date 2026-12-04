@@ -341,8 +341,10 @@ nijasc-tpm follows [semantic versioning](https://semver.org): `2.1.3` to `2.1.4`
 `2.2.0` adds things, `3.0.0` changes something you have to know about. Every version is a
 [GitHub release](https://github.com/nijasc/TPM-Scheduler/releases) with its changelog.
 
-- **On the dashboard**: when a newer release exists, a banner appears. *What's new* shows the
-  changelog of everything since your version; *Update now* installs it. The scheduler and TPM
+- **On the dashboard**: when a newer release exists, a banner appears. nijasc-tpm looks every
+  half hour, and at once when the TPM it just downloaded is newer than itself (the two are
+  released together); *Look for updates now* on the Settings tab looks right away. *What's new*
+  shows the changelog of everything since your version; *Update now* installs it. The scheduler and TPM
   restart (about a minute offline), the page reconnects by itself and you stay signed in.
 - **On the server**: `nijasc-tpm self-update` (with `sudo` for a system-wide install).
   `nijasc-tpm self-update --check` only looks. `--ref main` installs the development version.

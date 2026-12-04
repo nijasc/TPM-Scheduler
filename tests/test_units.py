@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import support  # noqa: E402,F401  (sets up sys.path and test-mode variables)
 
 from nijasc_tpm import (detectors, durations, fsutil, json5, messages, netstat, panel, selfupdate,  # noqa: E402
-                        service, settings, stats, tpmconfig, tunnel, updater, webapp, webhook)
+                        service, settings, stats, tpmconfig, tunnel, updater, webapp, webhook, worth)
 from nijasc_tpm.notifier import Target, build_payload  # noqa: E402
 
 # A config written the way TPM writes its own: comments, trailing commas, nested
@@ -1035,6 +1035,12 @@ class PanelTests(unittest.TestCase):
             "purse": 87322384, "listed": 1250000, "listed_count": 1, "sold": 900000, "sold_count": 1,
             "expired": 2000000, "expired_count": 1, "inventory": 880000000, "inventory_count": 2, "unpriced": 1,
             "auctions_known": True, "total": 87322384 + 1250000 + 900000 + 2000000 + 880000000})
+        # "unpriced" is about prices that are still being looked up; an item Coflnet has no price for is not waiting
+        self.assertEqual([item["priced"] for item in view["inventory"]["items"]], [True, True, False, True])
+        data = support.panel_data(at=self.now)
+        data["inventory"]["items"][2]["priced"] = True
+        support.write_panel(self.paths, "Notch", at=self.now, inventory=data["inventory"])
+        self.assertEqual(panel.read(self.paths.saved_data, "Notch", self.now)["totals"]["unpriced"], 0)
         self.assertEqual(view["cofl"]["main"]["minProfit"], 500000)
         self.assertEqual((view["cofl"]["whitelist"]["count"], view["cofl"]["blacklist"]["count"]), (1, 250))
         self.assertEqual(view["note"], {"at": int(self.now), "text": "Looked at the auction house: 3 auctions.", "ok": True})
@@ -1144,6 +1150,71 @@ class PanelTests(unittest.TestCase):
         self.assertIn("`panel-${this.name.replace(/[^A-Za-z0-9_]/g, '_')}.json`", source)
         self.assertIn("const VERSION = %d;" % panel.VERSION, source)
         self.assertEqual(panel.file_for(Path("/x"), "Notch"), Path("/x/panel-Notch.json"))
+
+
+class WorthTests(unittest.TestCase):
+    """What the accounts are worth, written down over time."""
+    TOTALS = {"total": 1000, "purse": 400, "listed": 300, "sold": 50, "expired": 50, "inventory": 200}
+
+    def setUp(self):
+        self.home = support.make_home("units")
+        self.path = self.home / "worth.json"
+
+    def tearDown(self):
+        support.cleanup(self.home)
+
+    def test_one_sample_every_ten_minutes(self):
+        book = worth.History(self.path)
+        start = 1_800_000_000.0
+        self.assertTrue(book.add(self.TOTALS, start))
+        self.assertEqual(book.samples, [{"t": int(start), "total": 1000, "purse": 400, "auctions": 400, "inventory": 200}])
+        self.assertFalse(book.add(dict(self.TOTALS, total=5), start + 599))        # too soon
+        self.assertFalse(book.add(dict(self.TOTALS, total=5), start - 3600))       # the clock was set back
+        self.assertTrue(book.add(dict(self.TOTALS, total=1100), start + 600))
+        self.assertEqual([sample["total"] for sample in book.samples], [1000, 1100])
+        # nothing is written down without a sum
+        for broken in [{}, {"total": None}, {"total": "many"}, {"total": -5}, {"total": float("nan")}, {"total": True}]:
+            self.assertFalse(book.add(broken, start + 99999), broken)
+        # a missing part counts as nothing, not as an error
+        self.assertTrue(book.add({"total": 7, "purse": None}, start + 1200))
+        self.assertEqual(book.samples[-1], {"t": int(start) + 1200, "total": 7, "purse": 0, "auctions": 0, "inventory": 0})
+        again = worth.History(self.path)
+        self.assertEqual(again.samples, book.samples)
+        self.assertEqual(again.view()["samples"], book.samples)
+
+    def test_old_samples_thin_out_to_one_an_hour_and_end_after_ninety_days(self):
+        book = worth.History(self.path)
+        start = 1_800_000_000.0
+        step = 0
+        for step in range(0, 100 * 86400, 600):                                    # a hundred days, every ten minutes
+            book.samples.append({"t": int(start) + step, "total": step, "purse": 0, "auctions": 0, "inventory": 0})
+        now = start + step
+        book._thin(now)
+        ages = [now - sample["t"] for sample in book.samples]
+        self.assertLessEqual(max(ages), worth.KEEP)
+        fine = [age for age in ages if age <= worth.FINE_FOR]
+        coarse = [age for age in ages if age > worth.FINE_FOR]
+        self.assertEqual(len(fine), int(worth.FINE_FOR // 600) + 1)                 # the last two days in full
+        self.assertEqual(len(coarse), len({(now - age) // 3600 for age in coarse}))  # before that one per hour
+        self.assertGreater(len(coarse), 24 * 80)
+        self.assertEqual(book.samples, sorted(book.samples, key=lambda sample: sample["t"]))
+        self.assertLessEqual(len(book.samples), worth.MAX_SAMPLES)
+
+    def test_a_file_that_was_tampered_with(self):
+        good = {"t": 1_800_000_000, "total": 5, "purse": 1, "auctions": 2, "inventory": 2}
+        for content in ["", "{", "[]", json.dumps({"samples": "none"}),
+                        json.dumps({"samples": [good, "text", None, {"t": 1}, dict(good, t=1_700_000_000),
+                                                dict(good, t=1_800_000_600, total=-1), dict(good, t=1_800_000_700, purse="x"),
+                                                dict(good, t=10 ** 12), dict(good, t=1_800_001_200, total=9)]})]:
+            self.path.write_text(content)
+            book = worth.History(self.path)
+            if "samples\": [" in content:
+                self.assertEqual([(sample["t"], sample["total"]) for sample in book.samples],
+                                 [(1_800_000_000, 5), (1_800_001_200, 9)])           # in order, complete, believable
+            else:
+                self.assertEqual(book.samples, [], content)
+        self.assertEqual(worth.History(None).samples, [])
+        self.assertTrue(worth.History(None).add(self.TOTALS, 1_800_000_000.0))      # no file is fine too
 
 
 class TpmSourceTests(unittest.TestCase):

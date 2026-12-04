@@ -322,6 +322,8 @@ class WebApp:
                 return Response.json(self.sup.network_view(), headers=no_store)
             if path == "/api/items":
                 return Response.json(self.sup.items_view(), headers=no_store)
+            if path == "/api/worth":
+                return Response.json(self.sup.worth.view(), headers=no_store)
         elif request.method == "POST":
             body = self._body(request)
             if path == "/api/tunnel":

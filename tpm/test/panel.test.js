@@ -271,6 +271,7 @@ test('purse, slots and inventory are written to the file the dashboard reads', a
     made.tick();
     data = read();
     assert.deepStrictEqual(data.inventory.items.map((entry) => entry.value), [900000, 900000, null]);
+    assert.deepStrictEqual(data.inventory.items.map((entry) => entry.priced), [true, true, false]);
     // Coflnet's settings arrive as a message
     cofl.emit('jsonSettings', { type: 'settings', data: JSON.stringify({ minProfit: 500000, finders: 2 }) });
     cofl.emit('jsonSettings', { type: 'settings', data: 'not json' });
@@ -304,6 +305,7 @@ test('a price that Coflnet does not have stays empty and is not asked for again 
     made.tick();
     assert.strictEqual(asked, 1);
     assert.strictEqual(read().inventory.items[0].value, null);
+    assert.strictEqual(read().inventory.items[0].priced, true);      // looked up, and there is none
 });
 
 test('the auction house is looked at and the bot is given back', async () => {

@@ -698,7 +698,8 @@ def panel_data(name: str = "Notch", at: Optional[float] = None, **changes: Any) 
         "inventory": {"at": stamp, "items": [
             item(9, "diamond_sword", "Hyperion", "6", "HYPERION", "aaaa1111-2222-3333-4444-555566667777", keep="", value=880000000),
             item(10, "paper", "Enchanted Paper", "f", "ENCHANTED_PAPER", count=16, keep="a stack (sell it by hand)", value=500),
-            item(12, "golden_axe", "Treecapitator", "5", "TREECAPITATOR_AXE", "cccc1111-2222-3333-4444-555566667777", keep="", value=None),
+            item(12, "golden_axe", "Treecapitator", "5", "TREECAPITATOR_AXE", "cccc1111-2222-3333-4444-555566667777", keep="", value=None,
+                 priced=False),
             item(44, "nether_star", "SkyBlock Menu (Click)", "a", "SKYBLOCK_MENU", keep="the bot needs it", value=None),
         ]},
         "auctions": {"at": stamp, "items": [

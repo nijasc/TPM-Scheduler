@@ -347,6 +347,73 @@ class CoflnetTests(Base):
             self.assertFalse(running.sup.request_cofl_login())
 
 
+class SelfUpdateHintTests(Base):
+    """TPM and nijasc-tpm are released together: a newer TPM means a newer nijasc-tpm."""
+
+    def setUp(self):
+        super().setUp()
+        self.releases = support.FakeReleases()
+        self._env = support.env(NIJASC_TPM_SELF_API=self.releases.api, NIJASC_TPM_SELF_MODE=sup_mod.selfupdate.MANUAL)
+        self._env.__enter__()
+
+    def tearDown(self):
+        self._env.__exit__(None, None, None)
+        self.releases.close()
+        super().tearDown()
+
+    async def test_a_newer_tpm_makes_it_look_at_once(self):
+        support.install_fake_tpm(self.home, "99.1.0")
+        self.releases.add("99.1.0", "### Features\n\n* something new")
+        paths = self.configure("try:Notch; in:Notch; chat", settings={"check_for_updates": True})
+        # the regular check is an hour away: only the hint can find the release
+        async with RunningSupervisor(paths, self_check_delay=3600.0) as running:
+            sup = running.sup
+            await wait_for(lambda: sup.update["available"], 5, "the update to be noticed")
+            self.assertEqual((sup.update["latest"], sup.tpm_version), ("99.1.0", "99.1.0"))
+            calls = self.releases.api_calls
+            sup._hint_self_update("99.1.0")                       # known by now: not asked again
+            await asyncio.sleep(0.2)
+            self.assertEqual(self.releases.api_calls, calls)
+
+    async def test_no_hint_from_an_older_or_foreign_tpm_or_when_switched_off(self):
+        self.releases.add("99.1.0", "### Features\n\n* something new")
+        paths = self.configure("try:Notch; in:Notch; chat", settings={"check_for_updates": True})
+        async with RunningSupervisor(paths, self_check_delay=3600.0) as running:
+            sup = running.sup
+            await running.state(sup_mod.ONLINE)
+            for version in ("0.0.1", sup_mod.__version__, "custom command", "", "1.2.3-beta"):
+                sup._hint_self_update(version)
+            await asyncio.sleep(0.3)
+            self.assertEqual((self.releases.api_calls, sup.update["available"]), (0, False))
+            sup.settings.values["check_for_updates"] = False
+            sup._hint_self_update("99.1.0")
+            await asyncio.sleep(0.3)
+            self.assertEqual(self.releases.api_calls, 0)
+
+    async def test_a_check_that_blows_up_does_not_stop_later_checks(self):
+        paths = self.configure("try:Notch; in:Notch; chat", settings={"check_for_updates": True})
+        async with RunningSupervisor(paths, self_check_delay=0.05, self_check_every=0.2) as running:
+            sup = running.sup
+            original = sup_mod.selfupdate.check
+            calls = []
+
+            def broken(*args, **kwargs):
+                calls.append(1)
+                if len(calls) == 1:
+                    raise RuntimeError("unexpected")
+                return original(*args, **kwargs)
+
+            sup_mod.selfupdate.check = broken
+            try:
+                await wait_for(lambda: len(calls) >= 1, 5, "the first check")
+                await wait_for(lambda: "unexpectedly" in sup.update["check_error"], 5, "the problem to be noted")
+                self.releases.add("99.2.0", "### Features\n\n* later")
+                await wait_for(lambda: sup.update["available"], 5, "the next check")
+                self.assertEqual((sup.update["latest"], sup.update["check_error"]), ("99.2.0", ""))
+            finally:
+                sup_mod.selfupdate.check = original
+
+
 class ItemsTests(Base):
     """Purse, inventory and auctions (what TPM writes down) and what the dashboard can ask for."""
 
@@ -430,6 +497,30 @@ class ItemsTests(Base):
             with self.assertRaisesRegex(sup_mod.Refused, "not online"):
                 sup.items_action("refresh", "Notch")
             self.assertFalse(sup.items_view()["running"])
+
+    async def test_worth_is_written_down_only_when_the_number_can_be_trusted(self):
+        paths = self.configure("try:Notch; in:Notch; echo")
+        async with RunningSupervisor(paths, worth_every=3600.0) as running:
+            sup = running.sup
+            await running.state(sup_mod.ONLINE)
+            self.assertFalse(sup.sample_worth())                                    # TPM wrote nothing yet
+            support.write_panel(paths, "Notch")                                     # one price is still being looked up
+            self.assertFalse(sup.sample_worth())
+            data = support.panel_data()
+            data["inventory"]["items"][2].update(priced=True, value=1100000)
+            support.write_panel(paths, "Notch", inventory=data["inventory"])
+            self.assertTrue(sup.sample_worth())
+            total = sup.items_view()["totals"]["total"]
+            self.assertEqual(sup.worth.samples[-1]["total"], total)
+            self.assertEqual(sup.worth.samples[-1]["purse"], 87322384)
+            self.assertEqual(sup.worth.samples[-1]["auctions"], 1250000 + 900000 + 2000000)
+            self.assertEqual(sup.worth.samples[-1]["inventory"], 880000000 + 1100000)
+            self.assertFalse(sup.sample_worth())                                    # not again within ten minutes
+            self.assertTrue(sup.sample_worth(time.time() + 601))
+            self.assertEqual(len(json.loads((paths.runtime / "worth.json").read_text())["samples"]), 2)
+            # a bot that is not online adds nothing: its file says what was, not what is
+            support.write_panel(paths, "Notch", at=time.time() - 600, inventory=data["inventory"])
+            self.assertFalse(sup.sample_worth(time.time() + 7200))
 
     async def test_accounts_that_log_in_with_a_token_are_found_by_their_file(self):
         paths = self.configure("try:Notch; in:Notch; echo", igns=["x" * 40])

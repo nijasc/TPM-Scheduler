@@ -104,6 +104,8 @@ def _inventory(raw: Any) -> Optional[Dict[str, Any]]:
             continue
         item["keep"] = _text(entry.get("keep"), 60)
         item["value"] = _number(entry.get("value"), 1)
+        # False while TPM has not asked Coflnet for this item's price yet (older TPMs do not say).
+        item["priced"] = entry.get("priced") is not False
         item["key"] = "%d:%s" % (item["slot"], fingerprint(item)) if fingerprint(item) else ""
         items.append(item)
     return {"at": _time(raw.get("at")), "items": items}
@@ -223,6 +225,7 @@ def totals(view: Dict[str, Any]) -> Dict[str, Any]:
     expired    asking prices of expired auctions (the items are still the account's)
     inventory  Coflnet's prices of the items in the inventory that can be sold
     total      everything above: what there would be if all of it sold as priced
+    unpriced   sellable items whose price is still being looked up (the sum is too low until then)
     """
     auctions = (view.get("auctions") or {}).get("items") or []
     inventory = (view.get("inventory") or {}).get("items") or []
@@ -240,7 +243,8 @@ def totals(view: Dict[str, Any]) -> Dict[str, Any]:
         "expired_count": sum(1 for item in auctions if item["status"] == "expired"),
         "inventory": sum(item["value"] or 0 for item in inventory if not item["keep"]),
         "inventory_count": sum(1 for item in inventory if not item["keep"]),
-        "unpriced": sum(1 for item in inventory if not item["keep"] and item["value"] is None),
+        # sellable items whose price has not been looked up yet: until then the sum is too low
+        "unpriced": sum(1 for item in inventory if not item["keep"] and item["value"] is None and not item["priced"]),
         "auctions_known": view.get("auctions") is not None,
     }
     result["total"] = (result["purse"] or 0) + result["listed"] + result["sold"] + result["expired"] + result["inventory"]

@@ -661,6 +661,22 @@ class StaticFileTests(unittest.TestCase):
                        "itemName(entry.item, entry.tag, entry.auction)"]:
             self.assertIn(needle, recent, needle)
 
+    def test_worth_chart_reads_what_the_server_sends(self):
+        from nijasc_tpm import worth
+
+        text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
+        card = text[text.index("function worthCard()"):text.index("function linksCard(")]
+        self.assertIn("title: 'Worth over time', key: 'total', floor: 'auto', area: false,", card)
+        for field in ("purse", "auctions", "inventory"):
+            self.assertIn("sample.%s" % field, card)
+            self.assertIn(field, worth.FIELDS)
+        self.assertIn("S.worth.data = await api('/api/worth');", text)
+        # the chart it is drawn with still serves the Network tab the way it did
+        chart = text[text.index("function lineChartCard(spec, samples, day)"):text.index("const WORTH_SPANS")]
+        for needle in ["spec.format ? spec.format(value) : netValue(value, spec)", "spec.clock || ((stamp) => netClock(stamp, day))",
+                       "spec.floor === 'auto' ? Math.max(0, least - pad)", "spec.area === false ? null : svgEl('path', { class: 'series-area', d: area })"]:
+            self.assertIn(needle, chart, needle)
+
     def test_page_never_builds_html_from_data(self):
         text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
         for forbidden in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
@@ -778,6 +794,20 @@ class ItemsApiTests(WebBase):
         self.assertEqual((await self.call("POST", "/api/items", {"action": "relist", "account": "Notch"}))[0], 200)
         await wait_for(lambda: "got: Notch /nt relist" in self.paths.console_log.read_text(), 5, "the relist")
         self.assertNotIn("logout", self.paths.console_log.read_text())
+
+    async def test_worth_over_time(self):
+        self.assertEqual((await self.call("GET", "/api/worth"))[0], 401)
+        await self.running.state(sup_mod.ONLINE)
+        await self.login()
+        status, data, _ = await self.call("GET", "/api/worth")
+        self.assertEqual((status, data["samples"], data["every"]), (200, [], 600))
+        inventory = support.panel_data()["inventory"]
+        inventory["items"][2]["priced"] = True
+        support.write_panel(self.paths, "Notch", inventory=inventory)
+        self.assertTrue(self.sup.sample_worth())
+        status, data, _ = await self.call("GET", "/api/worth")
+        self.assertEqual(sorted(data["samples"][0]), ["auctions", "inventory", "purse", "t", "total"])
+        self.assertEqual(data["samples"][0]["purse"], 87322384)
 
     async def test_pictures_may_be_loaded_from_coflnet(self):
         status, _, headers = await self.call("GET", "/")

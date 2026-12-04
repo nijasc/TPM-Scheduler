@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Deque, Dict, List, Optional, Set, Tuple
 
 from . import APP_NAME, REPO_URL, __version__, control, detectors, messages, netstat, sdnotify
-from . import panel, selfupdate, tpmconfig, updater
+from . import panel, selfupdate, tpmconfig, updater, worth
 from .durations import format_duration
 from .fsutil import redact
 from .notifier import Notifier, Target
@@ -156,6 +156,8 @@ class Supervisor:
         self._console_log: Optional[logging.Logger] = None
         self.flips = Stats(paths.runtime / "stats.json")
         self._panel_cache: Optional[Tuple[float, Dict[str, Any]]] = None
+        self.worth = worth.History(paths.runtime / "worth.json")
+        self.worth_every = 60.0     # how often to look whether a sample is due
         self._panel_asked: Dict[str, float] = {}
         self.net = netstat.Monitor(paths.runtime / "network.json")
         self._subscribers: Set["asyncio.Queue[str]"] = set()
@@ -388,7 +390,7 @@ class Supervisor:
         task.add_done_callback(self._update_tasks.discard)
 
     async def check_self_update(self, *, force: bool = False) -> None:
-        """Ask GitHub (at most every few hours unless forced) for newer releases."""
+        """Ask GitHub (at most every half hour unless forced) for newer releases."""
         assert self._loop is not None
         self.update["mode"] = selfupdate.mode()
         try:
@@ -397,6 +399,10 @@ class Supervisor:
         except selfupdate.UpdateError as exc:
             self.update["check_error"] = str(exc)
             log.debug("could not look for a new nijasc-tpm: %s", exc)
+            return
+        except Exception as exc:  # never worth losing the loop that looks again later
+            self.update["check_error"] = "the check failed unexpectedly (%s)" % type(exc).__name__
+            log.exception("could not look for a new %s", APP_NAME)
             return
         announce = info.available and info.latest != self.update["latest"]
         self._update_info = info
@@ -473,6 +479,23 @@ class Supervisor:
                 return
         self.update.update(state="failed", error="The update did not finish. "
                            + selfupdate.how_to(selfupdate.MANUAL))
+
+    def _hint_self_update(self, tpm_version: str) -> None:
+        """TPM and nijasc-tpm are published together, under one version. A TPM that is newer
+        than this program therefore means that a newer nijasc-tpm exists: look for it now
+        instead of at the next regular check."""
+        if self._loop is None or not self.settings["check_for_updates"]:
+            return
+        try:
+            if updater.version_key(tpm_version) <= updater.version_key(__version__):
+                return
+            latest = str(self.update["latest"] or "")
+            if latest and updater.version_key(latest) >= updater.version_key(tpm_version):
+                return              # already known
+        except ValueError:
+            return                  # not one of our version numbers (a custom TPM)
+        log.info("TPM %s is newer than %s %s: looking for the matching release", tpm_version, APP_NAME, __version__)
+        self._keep(self.check_self_update(force=True))
 
     async def _self_update_loop(self) -> None:
         self.update["mode"] = selfupdate.mode()
@@ -565,6 +588,24 @@ class Supervisor:
     def cofl_settings(self) -> Optional[Dict[str, Any]]:
         """The main flip settings Coflnet uses, for the overview."""
         return panel.cofl_brief(self._panel_overview())
+
+    def sample_worth(self, now: Optional[float] = None) -> bool:
+        """Write down what the accounts are worth, if a sample is due and the number can be trusted."""
+        view = self._panel_overview(fresh=True)
+        live = [account for account in view["accounts"] if account["live"]]
+        if not live:
+            return False            # nobody online: nothing changed that TPM could know of
+        if any(account["totals"]["unpriced"] for account in live):
+            return False            # prices are still being looked up: the sum would dip and jump back
+        return self.worth.add(view["totals"], now)
+
+    async def _worth_loop(self) -> None:
+        while True:
+            await asyncio.sleep(self.worth_every)
+            try:
+                self.sample_worth()
+            except Exception:
+                log.exception("could not write down what the accounts are worth")
 
     def items_view(self) -> Dict[str, Any]:
         view = dict(self._panel_overview(fresh=True))
@@ -686,6 +727,7 @@ class Supervisor:
             tunnel_task = self._loop.create_task(self._tunnel.run())
             self._keep(self._self_update_loop())
             self._keep(self._network_loop())
+            self._keep(self._worth_loop())
             await self._apply_web()
             if self.echo and sys.stdin is not None and sys.stdin.isatty():
                 with contextlib.suppress(Exception):
@@ -1024,6 +1066,7 @@ class Supervisor:
             if result.previous:
                 self._notify(messages.updated(self._ctx(), old=result.previous, new=result.version))
         self.tpm_version = result.version
+        self._hint_self_update(result.version)
         return [str(result.path)]
 
     def _backoff(self) -> float:

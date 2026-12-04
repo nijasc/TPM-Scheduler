@@ -174,6 +174,7 @@
     wizard: null, wizardModel: null,   // first-time set-up: the step shown (null = not running) and what was typed
     net: { data: null, at: 0, range: 'recent', table: false, loading: false, error: '' },
     items: { data: null, at: 0, loading: false, error: '', selected: {} },   // selected: account -> Set of inventory keys
+    worth: { data: null, at: 0, loading: false, span: '2d' },
   };
   const now = () => Date.now() / 1000 + S.offset;
   const app = document.getElementById('app');
@@ -529,6 +530,8 @@
     // chart + side column
     const columns = keyed(view, 'columns', 0, () => h('div', { class: 'grid main-side' }, h('div', { class: 'stack', dataset: { key: 'left' } }), h('div', { class: 'stack', dataset: { key: 'right' } })));
     const [left, right] = columns.children;
+    if (st.money && Date.now() - S.worth.at > 300000) loadWorth();
+    keyed(left, 'worth', st.money ? [S.worth.at, S.worth.span] : null, () => (st.money ? worthCard() : h('div', { hidden: true })));
     keyed(left, 'chart', [stats.days, S.chartAsTable], () => chartCard(stats.days));
     keyed(left, 'recent', stats.recent, () => recentCard(stats.recent));
     keyed(left, 'peek', 0, () => card('Latest output', 'The last lines TPM printed.', h('div', { class: 'console mini', id: 'peek' }), {
@@ -1242,15 +1245,23 @@
   function lineChartCard(spec, samples, day) {
     const known = samples.filter((sample) => sample[spec.key] !== null && sample[spec.key] !== undefined);
     const latest = known.length ? known[known.length - 1][spec.key] : null;
-    const head = h('div', { class: 'stat-now', text: netValue(latest, spec) });
+    // A chart may bring its own way to write values, axis labels and times (spec.format, .tick, .clock).
+    const show = (value) => (value === null || value === undefined ? '\u2013' : (spec.format ? spec.format(value) : netValue(value, spec)));
+    const clock = spec.clock || ((stamp) => netClock(stamp, day));
+    const head = h('div', { class: 'stat-now', text: show(latest) });
+    const action = spec.controls ? h('div', { class: 'row' }, spec.controls, head) : head;
     if (!known.length) {
-      return card(spec.title, spec.help, h('div', { class: 'empty', text: 'Nothing measured for this yet.' }), { action: head });
+      return card(spec.title, spec.help, h('div', { class: 'empty', text: spec.empty || 'Nothing measured for this yet.' }), { action: action });
     }
     const W = 600, H = 190, left = 46, right = 12, top = 12, bottom = 26;
     const t0 = samples[0].t, t1 = Math.max(samples[samples.length - 1].t, t0 + 1);
     const values = known.map((sample) => Number(sample[spec.key]));
-    const low = spec.floor === undefined ? 0 : Math.min(spec.floor, Math.floor(Math.min(...values)));
-    const high = spec.ceiling === undefined ? niceCeiling(Math.max(...values)) : spec.ceiling;
+    const least = Math.min(...values), most = Math.max(...values);
+    // floor 'auto': the axis follows the data instead of starting at zero, so that a change of
+    // one percent in a large number can be seen at all.
+    const pad = Math.max((most - least) * 0.1, most * 0.002, 1);
+    const low = spec.floor === 'auto' ? Math.max(0, least - pad) : (spec.floor === undefined ? 0 : Math.min(spec.floor, Math.floor(least)));
+    const high = spec.floor === 'auto' ? most + pad : (spec.ceiling === undefined ? niceCeiling(most) : spec.ceiling);
     const span = Math.max(high - low, 1e-9);
     const round = (n) => Math.round(n * 10) / 10;
     const px = (t) => round(left + (t - t0) / (t1 - t0) * (W - left - right));
@@ -1274,13 +1285,13 @@
     const grid = ticks.map((tick) => svgEl('line', { class: 'grid-line', x1: left, x2: W - right, y1: py(tick), y2: py(tick) }));
     const labels = ticks.map((tick) => {
       const text = svgEl('text', { class: 'axis-text', x: left - 8, y: py(tick) + 4, 'text-anchor': 'end' });
-      text.textContent = Number(tick).toFixed(span < 10 ? 1 : 0);
+      text.textContent = spec.tick ? spec.tick(tick) : Number(tick).toFixed(span < 10 ? 1 : 0);
       return text;
     });
     const startLabel = svgEl('text', { class: 'axis-text', x: left, y: H - 6, 'text-anchor': 'start' });
-    startLabel.textContent = netClock(t0, day);
+    startLabel.textContent = clock(t0);
     const endLabel = svgEl('text', { class: 'axis-text', x: W - right, y: H - 6, 'text-anchor': 'end' });
-    endLabel.textContent = netClock(samples[samples.length - 1].t, day);
+    endLabel.textContent = clock(samples[samples.length - 1].t);
     // A lone point has no line to show it: mark sparse data with dots.
     const dots = known.length <= 3 ? known.map((sample) => svgEl('circle', { class: 'dot', cx: px(sample.t), cy: py(Number(sample[spec.key])), r: 3 })) : [];
 
@@ -1288,8 +1299,8 @@
     const marker = svgEl('circle', { class: 'dot', r: 4, cx: 0, cy: 0, visibility: 'hidden' });
     const hit = svgEl('rect', { class: 'hit', x: left, y: top, width: W - left - right, height: base - top });
     const svg = svgEl('svg', { class: 'linechart', viewBox: '0 0 ' + W + ' ' + H, role: 'img',
-      'aria-label': spec.title + (day ? ' over the last 24 hours' : ' over the last 2 hours') + ', latest ' + netValue(latest, spec) },
-      grid, labels, startLabel, endLabel, svgEl('path', { class: 'series-area', d: area }), svgEl('path', { class: 'series-line', d: line }), dots, hair, marker, hit);
+      'aria-label': spec.title + (spec.range || (day ? ' over the last 24 hours' : ' over the last 2 hours')) + ', latest ' + show(latest) },
+      grid, labels, startLabel, endLabel, spec.area === false ? null : svgEl('path', { class: 'series-area', d: area }), svgEl('path', { class: 'series-line', d: line }), dots, hair, marker, hit);
 
     const tip = h('div', { class: 'tooltip', hidden: true });
     const wrap = h('div', { class: 'chart' }, svg, tip);
@@ -1307,12 +1318,54 @@
       const x = px(nearest.t), y = py(Number(nearest[spec.key]));
       hair.setAttribute('x1', x); hair.setAttribute('x2', x); hair.setAttribute('visibility', 'visible');
       marker.setAttribute('cx', x); marker.setAttribute('cy', y); marker.setAttribute('visibility', 'visible');
-      fill(tip, h('div', { class: 'tip-title', text: netClock(nearest.t, day) }), h('div', { class: 'tip-row' }, h('span', { class: 'key s1' }), h('b', { text: netValue(nearest[spec.key], spec) })));
+      fill(tip, h('div', { class: 'tip-title', text: clock(nearest.t) }), h('div', { class: 'tip-row' }, h('span', { class: 'key s1' }), h('b', { text: show(nearest[spec.key]) })),
+        spec.detail ? spec.detail(nearest) : null);
       tip.hidden = false;
       tip.style.left = Math.min(Math.max(0, x / W * box.width - 60), Math.max(0, box.width - 130)) + 'px';
       tip.style.top = '4px';
     });
-    return card(spec.title, spec.help, wrap, { action: head });
+    return card(spec.title, spec.help, wrap, { action: action });
+  }
+
+  // ------------------------------------------------------ worth over time
+
+  const WORTH_SPANS = [['2d', '2 days', 2 * 86400], ['30d', '30 days', 30 * 86400], ['90d', '90 days', 90 * 86400]];
+
+  async function loadWorth() {
+    if (S.worth.loading) return;
+    S.worth.loading = true;
+    try {
+      S.worth.data = await api('/api/worth');
+    } catch (failure) {
+      /* the card keeps what it had; the next try is a few minutes away */
+    }
+    S.worth.at = Date.now();
+    S.worth.loading = false;
+    const view = document.getElementById('view');
+    if (view && S.tab === 'overview') mountOverview(view);
+  }
+
+  /* Total worth as a line. The axis does not start at zero: what matters is whether the
+     line rises, and against hundreds of millions a day's change would be flat. */
+  function worthCard() {
+    const span = WORTH_SPANS.find((entry) => entry[0] === S.worth.span) || WORTH_SPANS[0];
+    const controls = h('div', { class: 'row hide-sm' }, WORTH_SPANS.map(([id, label]) =>
+      h('button', { type: 'button', class: 'btn sm ' + (id === span[0] ? 'secondary' : 'ghost'), 'aria-pressed': String(id === span[0]),
+        onclick: () => { S.worth.span = id; updateView(); } }, label)));
+    const all = S.worth.data ? S.worth.data.samples : [];
+    const samples = all.filter((sample) => sample.t >= now() - span[2]);
+    const long = span[2] > 2 * 86400;
+    const part = (label, value) => h('div', { class: 'tip-row' }, h('span', { class: 'key' }), h('b', { text: fmt.coins(value) }), label);
+    return lineChartCard({
+      title: 'Worth over time', key: 'total', floor: 'auto', area: false, controls: controls,
+      help: 'Purse, auctions and inventory at Coflnet\'s prices, written down every ten minutes while the bot is online.',
+      empty: 'Nothing written down yet. The first point appears a few minutes after an account is online, the line with the second.',
+      range: ' over the last ' + span[1],
+      format: (value) => fmt.coins(value) + ' coins',
+      tick: (value) => fmt.coins(value),
+      clock: (stamp) => new Date(stamp * 1000).toLocaleString([], long ? { month: 'short', day: 'numeric' } : { weekday: 'short', hour: '2-digit', minute: '2-digit' }),
+      detail: (sample) => [part('purse', sample.purse), part('auctions', sample.auctions), part('inventory', sample.inventory)],
+    }, samples, long);
   }
 
   function linksCard(links) {
