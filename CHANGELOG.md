@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.2.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.1.0...v2.2.0) (2026-12-04)
+
+
+### Features
+
+* **tpm:** join Hypixel as Minecraft 26.1 ([dd01d1b](https://github.com/nijasc/TPM-Scheduler/commit/dd01d1b03a544f36f7a96eaf71f2de8c2a17fa34))
+
+
+### Bug Fixes
+
+* **tpm:** colours given as #rrggbb no longer leave digits in names and prices ([5139e05](https://github.com/nijasc/TPM-Scheduler/commit/5139e05bb4478657d98075bbe794ee74edbd890f))
+
 ## [2.1.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.0.0...v2.1.0) (2026-12-04)
 
 
