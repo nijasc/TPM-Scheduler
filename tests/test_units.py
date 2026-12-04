@@ -1473,6 +1473,24 @@ class TpmSourceTests(unittest.TestCase):
         for needed in ("require('../TPM-bot/StateManager.js')", "trackFlipping(bot, 'Notch', state, cofl,", "'[TPM] Flipping Notch on'"):
             self.assertIn(needed, checks, needed)
 
+    def test_the_screen_only_reads(self):
+        # What is on the bot's screen is written down for the dashboard's pictures. That part
+        # of TPM must never touch the game: it does not click, type, open or close anything.
+        screen = (self.TPM / "TPM-bot" / "Screen.js").read_text(encoding="utf-8")
+        for forbidden in ("betterClick", "betterWindowClose", ".chat(", "sendChat", "clickSlot", "writeSign", "state.set", "_client",
+                          "process.exit", "throw "):
+            self.assertNotIn(forbidden, screen, forbidden)
+        for needed in ("bot.on('message', this.onMessage);", "position === 'game_info'", "fs.renameSync(temporary, this.file);",
+                       "`screen-${String(name).replace(/[^A-Za-z0-9_]/g, '_')}.json`"):
+            self.assertIn(needed, screen, needed)
+        panel_js = (self.TPM / "TPM-bot" / "Panel.js").read_text(encoding="utf-8")
+        self.assertIn("this.screen = new Screen(bot, this.name, itemView, { state: state, folder: options.folder });", panel_js)
+        self.assertIn("if (action === 'screenshot') {", panel_js)
+        self.assertIn("if (this.screen && (this.data.purse !== null || this.data.inventory)) this.screen.write();", panel_js)
+        checks = (self.TPM / "test" / "screen.test.js").read_text(encoding="utf-8")
+        for needed in ("require('../TPM-bot/Screen.js')", "made.command('screenshot')", "'screen-Tester.json'"):
+            self.assertIn(needed, checks, needed)
+
     def test_coflnet_verification_bid(self):
         verify = (self.TPM / "TPM-bot" / "Verify.js").read_text(encoding="utf-8")
         # it understands the same request the scheduler shows on the dashboard

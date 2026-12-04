@@ -6,6 +6,7 @@ const { config } = require('../config.js');
 const { nbtOf, legacyItem, describeWindow } = require('./Compat.js');
 const { sleep, betterOnce, getWindowName, getSlotLore, noColorCodes, normalTime } = require('./Utils.js');
 const { Recorder } = require('./Recorder.js');
+const { Screen } = require('./Screen.js');
 const { planCut } = require('./Ledger.js');
 
 // nijasc-tpm: what the dashboard shows about an account, and what it can ask the bot to do.
@@ -27,6 +28,7 @@ const { planCut } = require('./Ledger.js');
 //     /nt sell all         list everything in the inventory that can be sold
 //     /nt sell 9:1a2b3c4d  list the item in slot 9, if it still is the one that was shown
 //     /nt cut 1a2b3c4d     take that auction back and list it again cheaper
+//     /nt screenshot       write down what is on the bot's screen right now (see Screen.js)
 //     /nt record ...       write menus down for the tests (see Recorder.js)
 //
 // Rules this file keeps:
@@ -286,6 +288,12 @@ class Panel {
         } catch (e) {
             debug(`Could not start the menu recorder: ${e}`);
         }
+        this.screen = null;
+        try {
+            this.screen = new Screen(bot, this.name, itemView, { state: state, folder: options.folder });
+        } catch (e) {
+            debug(`Could not start the screen: ${e}`);
+        }
         this.watchState();
         try {
             coflSocket.getWs().on('jsonSettings', this.onSettings);
@@ -367,6 +375,8 @@ class Panel {
                 this.scanAuctions().catch((e) => debug(`Could not look at the auctions: ${e}`));
             }
             this.write();
+            // what is on the screen, next to it: the dashboard's picture of the bot is never old
+            if (this.screen && (this.data.purse !== null || this.data.inventory)) this.screen.write();
         } catch (e) {
             debug(`Could not write the panel data: ${e}`);
         }
@@ -720,12 +730,17 @@ class Panel {
             if (action === 'relist') return await this.relistExpired();
             if (action === 'sell') return await this.sellInventory(words);
             if (action === 'cut') return await this.cutNow(words);
+            if (action === 'screenshot') {
+                const shot = this.screen ? this.screen.write() : null;
+                this.note(shot ? 'Wrote down what is on the screen.' : 'What is on the screen could not be written down.', Boolean(shot));
+                return Boolean(shot);
+            }
             if (action === 'record' && this.recorder) {
                 const answer = await this.recorder.command(words);
                 this.note(answer.text, answer.ok);
                 return answer.ok;
             }
-            logmc(`§6[§bTPM§6] §c/nt knows: refresh, relist, sell all, sell <slot:id> ..., cut <id>, record`);
+            logmc(`§6[§bTPM§6] §c/nt knows: refresh, relist, sell all, sell <slot:id> ..., cut <id>, screenshot, record`);
         } catch (e) {
             this.busy = false;
             this.note(`That did not work: ${e && e.message ? e.message : e}`, false);
