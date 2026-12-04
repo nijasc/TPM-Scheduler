@@ -16,27 +16,32 @@ Risk: how much can go wrong for the account or the coins if the feature has a bu
 | --- | --- | --- | --- |
 | 1 | [Run the dashboard in a real browser before every release](#1-run-the-dashboard-in-a-real-browser-before-every-release) | M | none |
 | 2 | [Record the real menus, once](#2-record-the-real-menus-once) | S | none |
-| 5 | [Collect everything with one button](#5-collect-everything-with-one-button) | S | low |
+| 13 | [Tell flips from coins you moved yourself](#13-tell-flips-from-coins-you-moved-yourself) | M | none |
 | 9 | [Say why no flips arrive](#9-say-why-no-flips-arrive) | S | none |
-| 14 | [A second factor for the login](#14-a-second-factor-for-the-login) | M | none |
+| 16 | [A second factor for the login](#16-a-second-factor-for-the-login) | M | none |
 
-The first two are about trust in what is already there. The dashboard has grown a lot and not
-one line of its script has ever been run before it reached you; and everything the bot clicks
-through is still checked against menus written from memory. Numbers 5 and 9 are small and make
-the dashboard answer the two questions it gets asked most. Number 14 matters because the
-dashboard can now sell items and is reachable from the internet.
+The first two are about trust in what is already there: the dashboard's script is run before a
+release now, but nothing looks at the page as a browser draws it, and everything the bot clicks
+through is still checked against menus written from memory. The third makes the two numbers
+you look at most, profit and profit per hour, mean flips and nothing else. "Say why no flips
+arrive" is small and answers the question the dashboard gets asked most. The second factor
+matters because the dashboard can sell items and move Coflnet plans, and is reachable from the
+internet.
 
 ## Trust in what is there
 
 ### 1. Run the dashboard in a real browser before every release
 
-The dashboard's script is checked for balanced brackets and for certain lines being present.
-Nothing ever executes it before a release: a typo in a function that draws a card blanks the
-page, and the first to see it is you.
+The dashboard's script is run before every release now, but in jsdom: a stand-in for a
+browser that knows the page's elements and nothing about how they look. It catches a script
+that throws. It does not catch a label that is cut off, a card that runs out of the screen on a
+phone, or a chart drawn into nothing: the cut-off axis labels of the Flipping card were found
+by you, not by a check.
 
-Let CI start the scheduler with a stand-in for TPM, open the dashboard in a headless browser,
-click through every page at a desktop and a phone size, and fail on any script error. Keep a
-screenshot of each page as a build artefact: that also makes layout changes reviewable.
+Let CI start the scheduler with a stand-in for TPM, open the dashboard and the public report in
+a headless browser at a desktop and a phone size, fail on any script error and on anything that
+is wider than the screen, and keep a picture of each page as a build artefact: that also makes
+layout changes reviewable.
 
 Effort M. No risk. CI has Node already (it builds TPM with it).
 
@@ -136,9 +141,27 @@ days, a button that switches it off on Coflnet, and one to switch it back on. De
 
 Effort S after 10.
 
+### 12. Warn before a plan or a slot ends
+
+The Coflnet page can read when each plan, slot and license ends. Read it once a day by itself
+and say so on Discord three days before one ends, with the account it is on: a bot that drops
+to the free flip finder overnight earns a fraction and looks fine on the dashboard.
+
+Effort S. No risk: it only asks Coflnet what the page already asks.
+
 ## Money
 
-### 12. A spending limit
+### 13. Tell flips from coins you moved yourself
+
+Profit is the worth at the end minus the worth at the start, so coins you put into the purse
+or take out of it count as profit or loss. The bot knows what it bought and sold, and what
+that cost. A change of the purse that no purchase, sale or fee explains was made by hand: mark
+it on the line of the worth and leave it out of profit and profit per hour.
+
+Effort M. No risk, it only reads. It needs care with the first minutes after a start, when
+sales that happened while the bot was away are collected.
+
+### 14. A spending limit
 
 Stop buying when the purse falls below a floor, when a day's spending passes a limit, or when one
 flip would cost more than a share of the purse. Coflnet has part of this; a limit on the bot's
@@ -147,7 +170,7 @@ side also holds when Coflnet's settings are wrong or were reset, which happened 
 
 Effort S in TPM, plus three fields under TPM config. Risk: low, it only ever buys less.
 
-### 13. Bank: keep the purse at a set level
+### 15. Bank: keep the purse at a set level
 
 TPM already knows how to move coins to and from the bank. Use it: deposit what is above a ceiling
 (so that one mistake cannot cost everything), withdraw when the purse is below what the next
@@ -158,7 +181,7 @@ menu before confirming" guard the verification bid has.
 
 ## Access
 
-### 14. A second factor for the login
+### 16. A second factor for the login
 
 The dashboard can sell the inventory and cut prices, and it is reachable from the internet
 through the tunnel. One password protects it. Add a six-digit code from an authenticator app
@@ -167,7 +190,7 @@ password. It needs nothing but the standard library.
 
 Effort M. No risk to the bot; the risk is locking yourself out, which the command line can undo.
 
-### 15. Who is signed in
+### 17. Who is signed in
 
 A list of the browsers that are signed in (when, from where, which device) with "sign out" next
 to each and "sign out everywhere". Today a session ends when it expires or when you press the
@@ -175,23 +198,41 @@ button in that same browser.
 
 Effort S.
 
-### 16. A link that only shows
+### 18. A link that only shows
 
-A second, read-only address or password: everything is visible, nothing can be pressed. For a
-second screen, or for showing a friend the profit without handing over the bot.
+A second, read-only password: everything is visible, nothing can be pressed. For a second
+screen on the wall, or for somebody who helps you with the settings. (Showing the profit around
+is what the public report is for; this is the whole dashboard, names and all, without its
+buttons.)
 
 Effort S.
 
 ## Telling you things
 
-### 17. A daily summary on Discord
+### 19. A picture when something goes wrong
+
+Screenshots are kept every quarter of an hour. The ones worth having are from the moment
+before a kick, a purchase that failed, or a menu the bot did not expect. Keep one by itself at
+those moments, mark it in the library, and link it from the Discord message about it.
+
+Effort S. No risk: TPM writes its screen down anyway.
+
+### 20. The report as a weekly post
+
+The public report's numbers, once a week, as one Discord message to a webhook of its own:
+profit, per hour, flipping time, flips. Like the page, without names and with rounded coins,
+so that it can go into a channel other people read.
+
+Effort S.
+
+### 21. A daily summary on Discord
 
 At a set time: bought, sold, real profit, total worth, the best and the worst flip, anything that
 needed attention. One message instead of a stream. Everything it needs is counted already.
 
 Effort S.
 
-### 18. Booster cookie watch
+### 22. Booster cookie watch
 
 TPM reads how long the cookie lasts on every start and buys one when it runs low. Put the time
 left into the "today" line when it is under two days, and warn on Discord a day before it ends:
@@ -199,7 +240,7 @@ without a cookie the bot cannot use the auction house from its island.
 
 Effort S.
 
-### 19. What the bot did, in words
+### 23. What the bot did, in words
 
 The console is the bot's raw output. A second view of the same thing for people: one line per
 event, newest first ("bought Hyperion for 45M", "listed it for 60M", "cut Terminator to 1.9M",
@@ -208,7 +249,7 @@ not on the Overview.
 
 Effort M.
 
-### 20. An address for outside monitoring
+### 24. An address for outside monitoring
 
 A plain `/healthz` without login that says "running" or "needs attention" and nothing else, so
 that a service such as Uptime Kuma or healthchecks.io can call when the machine itself is gone,
@@ -218,15 +259,31 @@ Effort S. It must give away nothing but the one word.
 
 ## Bigger
 
-### 21. Several accounts, each on its own
+### 25. Measure the network once for all accounts
 
-Pause, resume and restart one account without touching the others, and statistics, worth and
-profit per account. TPM can start and stop single bots; the scheduler treats TPM as one thing
-today.
+Every account checks the connection to Hypixel and to Coflnet by itself. With eight accounts
+that is eight times the same answer from the same machine. Measure once and share it; what
+differs per account (its own ping in the game, Coflnet's delay for it) stays its own.
 
-Effort L.
+Effort S.
 
-### 22. A copy of what cannot be rebuilt
+### 26. Take a reset back
+
+The danger zone deletes for good. Before it resets anything, keep what was there for a week
+and offer "undo" on the same page.
+
+Effort S.
+
+### 27. Split an old config with several names into accounts
+
+A config from before accounts existed may still hold several names in one TPM: they share one
+process, one console and one set of statistics, and a crash takes all of them down. Offer one
+button (and `nijasc-tpm account split`) that turns each name into an account of its own, with
+its saved login and its part of the settings, and leaves the first where it is.
+
+Effort S. Risk: low. Nothing is deleted before the new accounts have started once.
+
+### 28. A copy of what cannot be rebuilt
 
 The bot folder holds the config, the saved Microsoft login, the statistics, the worth history and
 the ledger of what each item cost. Write a dated archive of it once a day (without the TPM
@@ -247,3 +304,11 @@ For the record, what was on this list before and exists now:
 - **Menu recorder** (`/nt record`), and checks that run against the recordings.
 - Also: one command and one button that update everything, a five-place dashboard with a lean
   Overview, the phone layout and the installable app.
+- **Several accounts**, each a bot of its own, with all of them together on the Overview.
+- **Flipping time** to the second, and profit per hour of it, over the line of the worth.
+- **Screenshots**: what the bot has on its screen, every quarter of an hour and on a button.
+- **Coflnet**: a sign-in that is picked up and verified by itself, and plans and slots moved
+  between accounts from the dashboard.
+- **The public report**: numbers and charts without names, on a page without login, as a PDF.
+- **The danger zone**: reset one kind of data, or all of it with the password.
+- The dashboard's script is run before every release (in jsdom, against recorded answers).
