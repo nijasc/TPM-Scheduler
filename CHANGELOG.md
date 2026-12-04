@@ -1,5 +1,20 @@
 # Changelog
 
+## [2.14.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.13.0...v2.14.0) (2026-12-04)
+
+
+### Features
+
+* a library of pictures of what the bot sees ([0cb122d](https://github.com/nijasc/TPM-Scheduler/commit/0cb122de8a18766ee4fc0c87c24c49812b5a335f))
+* **dashboard:** a Screenshots page ([2445463](https://github.com/nijasc/TPM-Scheduler/commit/24454631444b248855802252392a68d3566f452c))
+* **tpm:** what is on the bot's screen is written down ([3baf22f](https://github.com/nijasc/TPM-Scheduler/commit/3baf22f36426dd3160eae4e35aedb1c1be5b9a61))
+
+
+### Bug Fixes
+
+* **dashboard:** the labels of a chart's axis are no longer cut off ([fa7a5eb](https://github.com/nijasc/TPM-Scheduler/commit/fa7a5ebf4312f9fb7ae173bc3bce3f277fd7e899))
+* the worth is only written down once purse and auction house are read ([85e09c2](https://github.com/nijasc/TPM-Scheduler/commit/85e09c2e437a160b75fda2b521fc3f3e6e2f2898))
+
 ## [2.13.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.12.0...v2.13.0) (2026-12-04)
 
 
