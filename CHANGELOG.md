@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.11.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.10.2...v2.11.0) (2026-12-04)
+
+
+### Features
+
+* **accounts:** a bot folder of its own for every further account ([7f34677](https://github.com/nijasc/TPM-Scheduler/commit/7f34677b4a2621c178afb769fd5ade524c27a70f))
+* **accounts:** the scheduler runs one TPM per account, side by side ([70778c8](https://github.com/nijasc/TPM-Scheduler/commit/70778c85715f2581f86732ef32f29ff7030ce388))
+
 ## [2.10.2](https://github.com/nijasc/TPM-Scheduler/compare/v2.10.1...v2.10.2) (2026-12-04)
 
 
