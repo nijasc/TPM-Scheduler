@@ -43,7 +43,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Deque, Dict, List, Optional, Set, Tuple
 
-from . import APP_NAME, accounts, detectors, messages, netstat, panel, tpmconfig, updater, worth
+from . import APP_NAME, accounts, detectors, flipclock, messages, netstat, panel, tpmconfig, updater, worth
 from .durations import format_duration
 from .fsutil import redact
 from .notifier import Notifier, Target
@@ -77,7 +77,7 @@ _INPUT_UNSAFE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 # test-suite shortens. Read through, never copied, so a change applies to all at once.
 _FROM_SCHEDULER = frozenset((
     "settings", "host", "echo", "_loop", "stable_after", "base_backoff", "signin_min_runtime",
-    "msa_code_lifetime", "outdated_check_every", "cofl_ask_every", "cofl_ask_after", "worth_every"))
+    "msa_code_lifetime", "outdated_check_every", "cofl_ask_every", "cofl_ask_after", "worth_every", "clock_every"))
 
 
 class RunEnd:
@@ -188,6 +188,10 @@ class Instance:
         self.worth = worth.History(paths.runtime / "worth.json")
         self._panel_asked: Dict[str, float] = {}
         self.net = netstat.Monitor(paths.runtime / "network.json")
+        # When exactly the account was flipping (see flipclock.py), and what its TPM said
+        # about that in this run: account name -> flipping. Empty: this TPM does not say.
+        self.clock = flipclock.FlipClock(paths.runtime / "flipping.json")
+        self._flip_said: Dict[str, bool] = {}
         self._subscribers: Set["asyncio.Queue[str]"] = set()
         self._tasks: List["asyncio.Task[None]"] = []
         self._force_update = False
@@ -301,7 +305,27 @@ class Instance:
             self.log.debug("state: %s -> %s %s", self.state, state, detail)
         self.state = state
         self.state_detail = detail
+        self._update_clock()
         self._publish_status()
+
+    def _flipping_now(self) -> bool:
+        """Is this account able to flip at this moment? Its TPM says so itself, one line
+        whenever that changes. A TPM that does not (an older one, or another program behind
+        a custom start command) is taken to flip while it is online and connected to Coflnet."""
+        if self.state != ONLINE or not self.running:
+            return False
+        if self._flip_said:
+            return any(self._flip_said.values())
+        return bool(self.flips.cofl.get("connected"))
+
+    def _update_clock(self) -> None:
+        self.clock.set(self._flipping_now())
+
+    async def _clock_loop(self) -> None:
+        """While the account flips: write down every few seconds that it still does."""
+        while True:
+            await asyncio.sleep(self.clock_every)
+            self.clock.beat()
 
     def _publish_status(self) -> None:
         text = self.status_text()
@@ -351,6 +375,7 @@ class Instance:
             "cofl": self.flips.cofl_view(),
             "money": self.money(),
             "cofl_settings": self.cofl_settings(),
+            "flipping": self.clock.flipping,
         }
 
     # ------------------------------------------------------------------
@@ -370,7 +395,8 @@ class Instance:
     async def run(self) -> None:
         """Look after this account's TPM until the scheduler stops or the account is removed."""
         assert self._loop is not None
-        self._tasks = [self._loop.create_task(self._network_loop()), self._loop.create_task(self._worth_loop())]
+        self._tasks = [self._loop.create_task(self._network_loop()), self._loop.create_task(self._worth_loop()),
+                       self._loop.create_task(self._clock_loop())]
         while not self._shutdown:
             try:
                 await self._main_loop()
@@ -398,6 +424,7 @@ class Instance:
         self._tasks = []
         self.kill()
         self._set_state(STOPPED)
+        self.clock.set(False)
         self.flips.save(force=True)
         self.net.save()
         for writer in list(self._clients):
@@ -852,6 +879,8 @@ class Instance:
         self._decoder.reset()
         self.flips.reset_run()
         self.net.reset_run()
+        self._flip_said = {}
+        self.clock.set(False)
 
         rotating = tpmconfig.auto_rotate_accounts(self.tpm_config)
         if rotating and not self._rotation_warned:
@@ -942,6 +971,8 @@ class Instance:
                 deadlines.append(self._last_output + stall_timeout - now)
             await self._wait(max(0.05, min(deadlines)))
 
+        self.clock.set(False)           # whatever ended the run: from this moment nobody flips
+        self._flip_said = {}
         end.was_signing_in = self.state == LOGIN
         end.uptime = time.monotonic() - started
         if self.online_since is not None:
@@ -1218,6 +1249,14 @@ class Instance:
                 return  # so is the line with a flip's tag and auction
         except Exception:
             self.log.exception("could not read a flip's details")
+        said = flipclock.parse(clean)
+        if said is not None:
+            # ... and TPM saying that it started or stopped flipping. Only believed of an
+            # account that is logged in here.
+            if said[0] in self.logged_in or not self.logged_in:
+                self._flip_said[said[0]] = said[1]
+                self._update_clock()
+            return
         self._recent.append(safe)
         self._tail.append(clean)
         if self._console_log is not None:
@@ -1228,7 +1267,8 @@ class Instance:
             with contextlib.suppress(asyncio.QueueFull):
                 queue.put_nowait(safe)
         try:
-            self.flips.feed(clean, self.logged_in)
+            if self.flips.feed(clean, self.logged_in) == "cofl":
+                self._update_clock()        # for a TPM that does not say when it flips
         except Exception:
             self.log.exception("could not update the statistics")
         if self.echo:
@@ -1283,6 +1323,8 @@ class Instance:
             if event.ign not in self.logged_in:
                 return  # only an account we saw log in during this run can be kicked
             self.logged_in.remove(event.ign)
+            self._flip_said.pop(event.ign, None)
+            self._update_clock()
             if event.kick == detectors.KICK_TOO_OLD:
                 self._on_too_old(detectors.required_version(event.text))
             else:

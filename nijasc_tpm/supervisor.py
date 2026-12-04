@@ -94,6 +94,7 @@ class Supervisor:
         self.cofl_ask_every = netstat.ASK_COFL_EVERY
         self.cofl_ask_after = 90.0      # online this long before Coflnet is asked for its figures
         self.worth_every = 60.0         # how often to look whether a sample of the worth is due
+        self.clock_every = 15.0         # how often a running flipping clock is written down
 
         fetch_newest = False
         with contextlib.suppress(OSError):
