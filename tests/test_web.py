@@ -607,7 +607,7 @@ class StaticFileTests(unittest.TestCase):
 
         text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
         tabs = re.findall(r"\['(\w+)', '[^']+', '\w+'\]", text[text.index("const TABS = ["):text.index("function renderShell")])
-        self.assertEqual(tabs, ["overview", "network", "console", "accounts", "config", "settings"])
+        self.assertEqual(tabs, ["overview", "items", "network", "console", "accounts", "config", "settings"])
         for tab in tabs:
             self.assertRegex(text, r"\b%s: mount\w+" % tab)                    # opening it calls something
         for function in re.findall(r": (mount\w+)", text):
@@ -622,6 +622,44 @@ class StaticFileTests(unittest.TestCase):
             self.assertIn(key, netstat.FIELDS, key)
         for area in re.findall(r"^    \['(\w+)', '[^']+', '\w+', '", text, re.M):
             self.assertIn(area, netstat.AREAS, area)
+
+    def test_item_pictures_and_links_are_built_from_checked_parts(self):
+        text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
+        for needle in ["const ITEM_TAG = /^[A-Z0-9_:-]{1,60}$/;", "const AUCTION_ID = /^[0-9a-f]{32}$/;",
+                       "if (typeof tag === 'string' && ITEM_TAG.test(tag)) {",
+                       "img.src = COFL_ICON + encodeURIComponent(tag);",
+                       "if (typeof auction === 'string' && AUCTION_ID.test(auction)) return 'https://sky.coflnet.com/auction/' + auction;",
+                       "if (typeof tag === 'string' && ITEM_TAG.test(tag)) return 'https://sky.coflnet.com/item/' + encodeURIComponent(tag);"]:
+            self.assertIn(needle, text, needle)
+        self.assertEqual(text.count("COFL_ICON +"), 1)                    # the one place a picture's address is put together
+        self.assertEqual(text.count("sky.coflnet.com/auction/"), 1)
+        # pictures may come from Coflnet and nowhere else new, and they are asked for without a referrer
+        policy = dict(webapp.SECURITY_HEADERS)["Content-Security-Policy"]
+        self.assertIn("img-src 'self' data: https://mc-heads.net https://sky.coflnet.com;", policy)
+        self.assertIn("referrerPolicy: 'no-referrer'", text)
+        self.assertIn(("Referrer-Policy", "no-referrer"), webapp.SECURITY_HEADERS)
+        # selling asks first and sends the keys of exactly the items that were shown
+        self.assertIn("await itemsAction(account.name, 'sell', items.map((item) => item.key));", text)
+        self.assertLess(text.index("const sure = await confirmDialog({ title: 'Sell '"), text.index("await itemsAction(account.name, 'sell'"))
+        styles = (webapp.WEB_ROOT / "app.css").read_text(encoding="utf-8")
+        for name in (".inv-cell", ".item-icon", ".inv-gap", ".item-line", ".section-title"):
+            self.assertIn(name + " ", styles, name)
+
+    def test_version_is_shown_in_the_header(self):
+        text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
+        shell = text[text.index("function renderShell()"):text.index("function openTab(")]
+        self.assertIn("h('span', { class: 'brand-version', text: 'v' + S.version,", shell)
+        self.assertLess(shell.index("class: 'brand-version'"), shell.index("connectionBadge()"))      # inside the top bar
+        self.assertIn(".brand-version {", (webapp.WEB_ROOT / "app.css").read_text(encoding="utf-8"))
+
+    def test_recent_flips_show_target_and_profit(self):
+        text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
+        recent = text[text.index("function recentCard(recent)"):text.index("const COFL_ICON")]
+        for needle in ["h('th', { class: 'num', text: 'Target',", "h('th', { class: 'num', text: 'Profit',",
+                       "typeof entry.target === 'number' ? fmt.coins(entry.target) : ''",
+                       "typeof entry.profit === 'number' ? signedCoins(entry.profit) : ''",
+                       "itemName(entry.item, entry.tag, entry.auction)"]:
+            self.assertIn(needle, recent, needle)
 
     def test_page_never_builds_html_from_data(self):
         text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
@@ -693,6 +731,58 @@ class CoflApiTests(WebBase):
 
     async def test_needs_a_login(self):
         self.assertEqual((await self.call("POST", "/api/cofl", {"action": "login"}))[0], 401)
+
+
+class ItemsApiTests(WebBase):
+    scenario = "try:Notch; in:Notch; echo"
+
+    async def test_items_and_requests(self):
+        self.assertEqual((await self.call("GET", "/api/items"))[0], 401)
+        self.assertEqual((await self.call("POST", "/api/items", {"action": "refresh", "account": "Notch"}))[0], 401)
+        await self.running.state(sup_mod.ONLINE)
+        await self.login()
+        status, data, _ = await self.call("GET", "/api/items")
+        self.assertEqual((status, data["accounts"], data["running"], data["totals"]["purse"]), (200, [], True, None))
+        status, state, _ = await self.call("GET", "/api/state")
+        self.assertEqual((state["status"]["money"], state["status"]["cofl_settings"]), (None, None))
+
+        support.write_panel(self.paths, "Notch")
+        status, data, _ = await self.call("GET", "/api/items")
+        account = data["accounts"][0]
+        self.assertEqual((account["name"], account["live"], account["purse"]), ("Notch", True, 87322384))
+        self.assertEqual([item["key"] for item in account["inventory"]["items"]], ["9:aaaa1111", "10:ENCHANTE", "12:cccc1111", "44:SKYBLOCK"])
+        self.assertEqual([item["status"] for item in account["auctions"]["items"]], ["active", "sold", "expired"])
+        self.assertEqual(account["cofl"]["mod"], {"justProfit": True, "maxItemsInInventory": 1})
+        self.assertEqual(data["totals"]["total"], account["totals"]["total"])
+        status, state, _ = await self.call("GET", "/api/state")
+        self.assertEqual(state["status"]["money"]["total"], account["totals"]["total"])
+        self.assertEqual(state["status"]["money"]["per_account"], [{"name": "Notch", "purse": 87322384, "total": account["totals"]["total"], "live": True}])
+        self.assertEqual((state["status"]["cofl_settings"]["account"], state["status"]["cofl_settings"]["blacklist"]), ("Notch", 250))
+
+        await wait_for(lambda: "ready for input" in self.paths.console_log.read_text(), 5, "the echo loop")
+        status, data, _ = await self.call("POST", "/api/items", {"action": "sell", "account": "Notch", "items": ["9:aaaa1111", "44:SKYBLOCK"]})
+        self.assertEqual((status, data), (200, {"ok": True, "message": "Listing the chosen items"}))
+        await wait_for(lambda: "got: Notch /nt sell 9:aaaa1111" in self.paths.console_log.read_text(), 5, "the sale")
+        self.assertNotIn("44:SKYBLOCK", self.paths.console_log.read_text())
+        status, data, _ = await self.call("POST", "/api/items", {"action": "refresh", "account": "Notch"})
+        self.assertEqual(status, 409)                                                  # one request at a time
+        self.assertIn("One thing at a time", data["error"])
+        for body, code in [({"action": "format", "account": "Notch"}, 400), ({"action": "refresh"}, 400),
+                           ({"action": "refresh", "account": 5}, 400), ({}, 400),
+                           ({"action": "refresh", "account": "Evil"}, 409),
+                           ({"action": "sell", "account": "Notch", "items": ["9:ffff0000"]}, 409),
+                           ({"action": "sell", "account": "Notch", "items": "9:aaaa1111; /cofl logout"}, 409)]:
+            self.sup._panel_asked.clear()
+            self.assertEqual((await self.call("POST", "/api/items", body))[0], code, body)
+        self.sup._panel_asked.clear()
+        self.assertEqual((await self.call("POST", "/api/items", {"action": "relist", "account": "Notch"}))[0], 200)
+        await wait_for(lambda: "got: Notch /nt relist" in self.paths.console_log.read_text(), 5, "the relist")
+        self.assertNotIn("logout", self.paths.console_log.read_text())
+
+    async def test_pictures_may_be_loaded_from_coflnet(self):
+        status, _, headers = await self.call("GET", "/")
+        self.assertEqual(status, 200)
+        self.assertIn("https://sky.coflnet.com", headers["Content-Security-Policy"])
 
 
 class NetworkApiTests(WebBase):

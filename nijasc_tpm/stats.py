@@ -20,6 +20,13 @@ from .fsutil import atomic_write
 _BOUGHT = re.compile(r"^You purchased (.+?) for ([\d,]{1,20}) coins!$")
 _SOLD = re.compile(r"^\[Auction\] (.+?) bought (.+?) for ([\d,]{1,20}) coins CLICK$")
 _SPEED = re.compile(r"^\[TPM\] Auction bought in (\d{1,6})ms$")
+# What the chat line does not say (MessageHandler.js, flipLine):
+#     [TPM] Flip bought tag=HYPERION auction=<32 hex> price=900 target=1200 profit=250
+_FLIP = re.compile(r"^\[TPM\] Flip (bought|sold)((?: [a-z]{1,12}=[A-Za-z0-9_:\-]{1,60}){1,6})$")
+_FLIP_TAG = re.compile(r"^[A-Z0-9_:\-]{1,60}$")
+_FLIP_AUCTION = re.compile(r"^[0-9a-f]{32}$")
+_FLIP_NUMBER = re.compile(r"^-?\d{1,16}$")
+FLIP_WINDOW = 60.0  # seconds between the chat line and the details of the same flip
 _ACCOUNT_PREFIX = re.compile(r"^([A-Za-z0-9_]{1,16}): (.+)$")
 _COFL_TIER = re.compile(r"You have (.+?) until (.+?)$")
 _COFL_FREE = "You use the FREE version of the flip finder"
@@ -57,6 +64,8 @@ class Stats:
         self.session: Dict[str, int] = dict(_EMPTY)
         self.recent: Deque[Dict[str, Any]] = collections.deque(maxlen=RECENT)
         self.speeds: Deque[int] = collections.deque(maxlen=50)
+        # Details that arrived before the chat line they belong to.
+        self._pending: Deque[Dict[str, Any]] = collections.deque(maxlen=20)
         # logins: sign-in links Coflnet handed out, newest last ({"ign", "url", "at"}).
         # verify: Coflnet asking to prove that the Minecraft account is yours.
         self.cofl: Dict[str, Any] = {"connected": False, "tier": "", "until": "", "linked": None,
@@ -88,13 +97,15 @@ class Stats:
         if isinstance(recent, list):
             for entry in recent[-RECENT:]:
                 if isinstance(entry, dict) and entry.get("kind") in ("bought", "sold"):
-                    self.recent.append({
+                    loaded = {
                         "t": float(entry.get("t") or 0),
                         "kind": entry["kind"],
                         "item": _clean_item(str(entry.get("item") or "")),
                         "price": _as_int(entry.get("price")),
                         "who": str(entry.get("who") or "")[:16],
-                    })
+                    }
+                    loaded.update(_flip_details(entry))
+                    self.recent.append(loaded)
 
     def save(self, force: bool = False) -> None:
         if self.path is None or not self._dirty:
@@ -163,6 +174,28 @@ class Stats:
                 return "cofl"
         return None
 
+    def feed_flip(self, line: str) -> bool:
+        """TPM's line with a flip's tag and auction. True if ``line`` was one (it is machine
+        data and stays out of the console), whether or not it could be used."""
+        match = _FLIP.match(line)
+        if not match:
+            return False
+        fields = dict(part.split("=", 1) for part in match.group(2).split())
+        details = _flip_details(fields)
+        if not details:
+            return True
+        price = int(fields["price"]) if fields.get("price", "").isdigit() else None
+        kind, now = match.group(1), time.time()
+        # TPM prints the details just before the chat line, but either order works.
+        for entry in reversed(self.recent):
+            if (entry["kind"] == kind and "tag" not in entry and "auction" not in entry
+                    and now - entry["t"] <= FLIP_WINDOW and (price is None or entry["price"] == price)):
+                entry.update(details)
+                self._dirty = True
+                return True
+        self._pending.append({"t": now, "kind": kind, "price": price, "details": details})
+        return True
+
     def set_cofl_linked(self, linked: Optional[bool]) -> None:
         self.cofl["linked"] = linked
 
@@ -196,7 +229,14 @@ class Stats:
         for target in (bucket, self.total, self.session):
             target[kind] += 1
             target[coins_key] += price
-        self.recent.append({"t": time.time(), "kind": kind, "item": item, "price": price, "who": who})
+        entry: Dict[str, Any] = {"t": time.time(), "kind": kind, "item": item, "price": price, "who": who}
+        for waiting in list(self._pending):
+            if (waiting["kind"] == kind and entry["t"] - waiting["t"] <= FLIP_WINDOW
+                    and (waiting["price"] is None or waiting["price"] == price)):
+                entry.update(waiting["details"])
+                self._pending.remove(waiting)
+                break
+        self.recent.append(entry)
         if len(self.days) > KEEP_DAYS:
             for old in sorted(self.days)[: len(self.days) - KEEP_DAYS]:
                 del self.days[old]
@@ -223,6 +263,25 @@ class Stats:
             "buy_speed": round(sum(speeds) / len(speeds)) if speeds else None,
             "cofl": self.cofl_view(),
         }
+
+
+def _flip_details(source: Dict[str, Any]) -> Dict[str, Any]:
+    """The checked extras of a flip: the item's tag, the auction, target and profit."""
+    details: Dict[str, Any] = {}
+    tag, auction = source.get("tag"), source.get("auction")
+    if isinstance(tag, str) and _FLIP_TAG.match(tag):
+        details["tag"] = tag
+    if isinstance(auction, str) and _FLIP_AUCTION.match(auction):
+        details["auction"] = auction
+    for key in ("target", "profit"):
+        value = source.get(key)
+        if isinstance(value, bool):
+            continue
+        if isinstance(value, str) and _FLIP_NUMBER.match(value):
+            value = int(value)
+        if isinstance(value, (int, float)) and value == value and abs(value) <= MAX_COINS:
+            details[key] = int(value)
+    return details
 
 
 def _as_int(value: Any) -> int:

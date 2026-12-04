@@ -145,7 +145,7 @@ test('amounts, colours and the item data are read from an item', () => {
     assert.strictEqual(coins('Ends in: 5h'), null);
     assert.strictEqual(coins(null), null);
     const sword = thing('diamond_sword', '§6Heroic Hyperion §6✪✪', ['§7Damage: §c+500'], { id: 'HYPERION', uuid: 'aaaa1111-2222-3333' });
-    assert.deepStrictEqual(itemView(sword, 12), { slot: 12, kind: 'diamond_sword', name: 'Heroic Hyperion ✪✪', color: '6', count: 1, tag: 'HYPERION', uuid: 'aaaa1111-2222-3333' });
+    assert.deepStrictEqual(itemView(sword, 12), { slot: 12, kind: 'diamond_sword', name: 'Heroic Hyperion ✪✪', color: '6', count: 1, tag: 'HYPERION', icon: 'HYPERION', uuid: 'aaaa1111-2222-3333' });
     assert.strictEqual(itemKey(itemView(sword, 12)), 'aaaa1111-2222-3333');
     assert.strictEqual(fingerprint(itemView(sword, 12)), 'aaaa1111');
     const stack = thing('paper', '§fEnchanted Paper', [], { id: 'ENCHANTED_PAPER' }, 16);
@@ -154,7 +154,13 @@ test('amounts, colours and the item data are read from an item', () => {
     assert.strictEqual(itemView(null, 3), null);
     assert.strictEqual(itemView(undefined, 3), null);
     const bare = { name: 'stone', displayName: 'Stone', count: 3, components: [] };
-    assert.deepStrictEqual(itemView(bare, 20), { slot: 20, kind: 'stone', name: 'Stone', color: '', count: 3, tag: '', uuid: '' });
+    assert.deepStrictEqual(itemView(bare, 20), { slot: 20, kind: 'stone', name: 'Stone', color: '', count: 3, tag: '', icon: '', uuid: '' });
+    // a pet's picture goes by its kind, which sits inside the item's data
+    const pet = thing('player_head', '§7[Lvl 100] §6Ender Dragon', [], { id: 'PET', petInfo: JSON.stringify({ type: 'ENDER_DRAGON', tier: 'LEGENDARY' }) });
+    assert.deepStrictEqual([itemView(pet, 9).tag, itemView(pet, 9).icon], ['PET', 'PET_ENDER_DRAGON']);
+    for (const broken of ['not json', JSON.stringify({ type: 5 }), JSON.stringify({ type: 'bad kind!' }), JSON.stringify(null)]) {
+        assert.strictEqual(itemView(thing('player_head', '§6Pet', [], { id: 'PET', petInfo: broken }), 9).icon, 'PET');
+    }
 });
 
 test('what "sell inventory" leaves alone', () => {

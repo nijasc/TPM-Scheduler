@@ -181,10 +181,41 @@ class UpdaterTests(unittest.TestCase):
 
         self.assertEqual((TPM_REPO, TPM_UPSTREAM_REPO), (REPO, "IcyHenryT/TPM-rewrite"))
         with support.env(NIJASC_TPM_RELEASE_API=None):
-            self.assertEqual(updater.TPM.api, "https://api.github.com/repos/nijasc/TPM-Scheduler/releases/latest")
+            self.assertEqual(updater.TPM.api, "https://api.github.com/repos/nijasc/TPM-Scheduler/releases?per_page=20")
+            self.assertEqual(updater.TPM_UPSTREAM.api, "https://api.github.com/repos/IcyHenryT/TPM-rewrite/releases/latest")
         self.assertEqual(updater.TPM.asset, "TPM-rewrite-linux")
         workflow = (support.REPO / ".github" / "workflows" / "release.yml").read_text()
         self.assertIn("gh release upload \"$TAG\" TPM-rewrite-linux", workflow)   # what the release attaches
+
+    def test_a_release_without_the_program_is_skipped(self):
+        # 2.2.0 and 2.3.0 were published although TPM's build had failed: they carry only the
+        # scheduler. The newest release that does carry TPM is the one to run.
+        scheduler_only = {"name": "nijasc-tpm.tar.gz", "size": 5, "browser_download_url": "http://127.0.0.1:1/x"}
+        self.github.version = "2.2.1"
+        self.github.newer = [
+            {"tag_name": "v9.9.9", "draft": True, "assets": [dict(scheduler_only, name="TPM-rewrite-linux")]},
+            {"tag_name": "v2.4.0-rc1", "prerelease": True, "assets": [dict(scheduler_only, name="TPM-rewrite-linux")]},
+            {"tag_name": "v2.3.0", "assets": [scheduler_only]},
+            {"tag_name": "v2.2.2", "assets": []},
+        ]
+        result = self.ensure()
+        self.assertEqual((result.version, result.updated), ("2.2.1", True))
+        self.assertEqual(self.github.downloads, 1)
+        self.assertEqual(self.ensure(force=True).version, "2.2.1")          # and it stays, not fetched again
+        self.assertEqual(self.github.downloads, 1)
+        # a list in which no release carries it is "no build", not an error in the answer
+        self.github.asset_name = "something-else"
+        with self.assertRaises(updater.NoBuild) as caught:
+            updater.fetch_latest(self.paths.release_cache, force=True)
+        self.assertIn("none of the last releases", str(caught.exception))
+        # nonsense instead of releases is an error, and nothing is downloaded
+        self.github.asset_name = "TPM-rewrite-linux"
+        for nonsense in ([5], ["text"], [{"tag_name": "v3.0.0"}], [{"tag_name": "v3.0.0", "assets": "none"}]):
+            self.github.newer = nonsense
+            with self.assertRaises(updater.UpdateError, msg=nonsense) as caught:
+                updater.fetch_latest(self.paths.release_cache, force=True)
+            self.assertNotIsInstance(caught.exception, updater.NoBuild, nonsense)
+        self.assertEqual(self.github.downloads, 1)
 
     def test_original_is_used_while_no_build_is_published_here(self):
         upstream = support.FakeGitHub()

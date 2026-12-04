@@ -68,6 +68,20 @@ function sameItem(a, b) {
     return Boolean(a) && Boolean(b) && (a === b || a.includes(b) || b.includes(a));
 }
 
+/* The tag Coflnet has a picture for. In the game every pet is "PET" and says which one
+   inside its data; Coflnet calls them PET_<kind>. */
+function iconTag(id, extra) {
+    try {
+        if (id === 'PET' && extra && extra.petInfo && typeof extra.petInfo.value === 'string') {
+            const pet = JSON.parse(extra.petInfo.value);
+            if (pet && typeof pet.type === 'string' && /^[A-Z0-9_]{1,50}$/.test(pet.type)) return `PET_${pet.type}`;
+        }
+    } catch (e) {
+        // the plain tag will do
+    }
+    return id;
+}
+
 /* What an item is, as plain data. */
 function itemView(item, slot) {
     if (!item || typeof item !== 'object') return null;
@@ -84,6 +98,7 @@ function itemView(item, slot) {
         color: firstColor(rawName),
         count: Number(item.count) > 0 ? Number(item.count) : 1,
         tag: id.slice(0, 60),
+        icon: iconTag(id, extra).slice(0, 60),
         uuid: uuid.slice(0, 40)
     };
 }
@@ -506,7 +521,8 @@ class Panel {
             const hours = Number(entry.hours);
             this.data.auctions.items.push({
                 slot: -1, kind: '', name: plain(entry.name).slice(0, 80), color: '', count: Number(entry.count) > 0 ? Number(entry.count) : 1,
-                tag: typeof entry.tag === 'string' ? entry.tag.slice(0, 60) : '', uuid: typeof entry.uuid === 'string' ? entry.uuid.slice(0, 40) : '',
+                tag: typeof entry.tag === 'string' ? entry.tag.slice(0, 60) : '', icon: typeof entry.tag === 'string' ? entry.tag.slice(0, 60) : '',
+                uuid: typeof entry.uuid === 'string' ? entry.uuid.slice(0, 40) : '',
                 status: 'active', price: Number.isFinite(Number(entry.price)) ? Math.round(Number(entry.price)) : null, bin: true,
                 ends: Number.isFinite(hours) && hours > 0 ? Math.round(Date.now() / 1000 + hours * 3600) : null, buyer: ''
             });

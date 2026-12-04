@@ -145,8 +145,13 @@ On a system-wide install, run them with `sudo`.
 
 Turn it on during setup or later with `nijasc-tpm web enable`.
 
-- **Overview**: state, account, uptime, time to the next planned restart; bought/sold today,
-  buy speed, crashes and kicks; a 14-day chart; recent flips; Coflnet plan and connection.
+- **Overview**: state, account, uptime, time to the next planned restart; the purse, what is on
+  the auction house, what the inventory is worth and the sum of the three; bought/sold today,
+  buy speed, crashes and kicks; a 14-day chart; recent flips with the item's picture and a link
+  to the auction on Coflnet; Coflnet plan, connection and the flip settings it uses.
+- **Items**: per account, the inventory laid out as in the game and the account's own auctions
+  (running, sold, expired), with buttons to sell items and to list expired auctions again. See
+  [the Items tab](#the-items-tab).
 - **Network**: how fast everything between a flip and a purchase is, and which part holds the
   bot back. Four tiles (connection to Hypixel, Hypixel's server, this machine, Coflnet), each
   rated good, fair or slow with the bottleneck marked, and a chart per measure for the last two
@@ -171,6 +176,43 @@ Turn it on during setup or later with `nijasc-tpm web enable`.
 The look follows [shadcn/ui](https://ui.shadcn.com) (same design tokens and component shapes,
 light and dark). It is plain HTML, CSS and JavaScript served by nijasc-tpm itself, so there is no
 Node, no build step and nothing loaded from a CDN.
+
+### The Items tab
+
+TPM writes down what it has every quarter of a minute, and the dashboard shows it:
+
+| Shown | Where it comes from |
+| --- | --- |
+| Purse | The scoreboard |
+| Inventory | The items the bot carries. Each gets Coflnet's price for it (looked up one at a time, kept for half an hour) |
+| Auction house | The account's own auctions as *Manage Auctions* shows them. The bot looks after joining, every 30 minutes (`panelRefreshMinutes` in the TPM config, `0` = never by itself) and when you press **Refresh**; what it lists, sells and collects in between is added as it happens |
+| Total worth | Purse + asking prices of the running and expired auctions + sold auctions not collected yet + Coflnet's prices of the inventory items that can be sold. It is what there would be if everything sold as priced, not a promise |
+| Flip settings | What Coflnet reports for the connection: minimum profit, finders, the lists and the rest |
+
+The buttons type a command into TPM's console, the same you could type yourself:
+
+| Button | Command | What the bot does |
+| --- | --- | --- |
+| Refresh | `/nt refresh` | Opens its auctions and writes down what is there |
+| Relist expired | `/nt relist` | Collects every expired auction and lists the item again, at the price `relistMode` in the TPM config gives (as delivered: 97% of the old price) |
+| Sell chosen, Sell everything | `/nt sell <slot:id> …` | Lists each chosen inventory item as a buy-it-now auction at Coflnet's price for it at that moment |
+
+What keeps this safe:
+
+- **Nothing is listed without a price** from Coflnet of at least 500 coins.
+- **Never listed:** stacks (Coflnet's price for a stack is not reliable enough), soulbound items,
+  the SkyBlock menu, booster cookies, and every tag you put into `sellInventoryKeep` in the TPM
+  config, for example `["HYPERION", "TERMINATOR"]`.
+- **The item is checked again** before it is sold: the dashboard sends the slot and the item's
+  id, and the bot leaves a slot alone that holds something else by then.
+- **You are asked first**, with the list of items and their prices. Hypixel takes its listing fee
+  for every auction, and an auction can only be taken back by cancelling it in the game.
+- The bot does all of this **only while it is idle on its island**; flips go first. A menu that
+  is not what it expects costs that one attempt: the bot closes it and carries on.
+- What the bot answers appears on the tab ("Listing 3 items for 12,400,000 coins in total. Left
+  alone: …") and in the console.
+
+This needs a TPM newer than 2.3.0; with an older one the tab says so and the Overview shows no purse.
 
 ### What the Network tab measures
 
@@ -328,7 +370,7 @@ for a user install). Back up this folder and you have everything.
 config.json5          TPM's settings (account, Discord, flipping)
 nijasc-tpm.json       nijasc-tpm's settings
 TPM-<version>-linux   the TPM program
-logs/  SavedData/     written by TPM
+logs/  SavedData/     written by TPM (SavedData/panel-<account>.json is what the Items tab shows)
 .minecraft/           the saved Microsoft login (TPM runs with this folder as its home)
 .cloudflared/         tunnel credentials, when you use your own domain
 .nijasc-tpm/          control socket, logs, statistics, dashboard password hash, cloudflared

@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Deque, Dict, List, Optional, Set, Tuple
 
 from . import APP_NAME, REPO_URL, __version__, control, detectors, messages, netstat, sdnotify
-from . import selfupdate, tpmconfig, updater
+from . import panel, selfupdate, tpmconfig, updater
 from .durations import format_duration
 from .fsutil import redact
 from .notifier import Notifier, Target
@@ -155,6 +155,8 @@ class Supervisor:
         self._clients: Set[asyncio.StreamWriter] = set()
         self._console_log: Optional[logging.Logger] = None
         self.flips = Stats(paths.runtime / "stats.json")
+        self._panel_cache: Optional[Tuple[float, Dict[str, Any]]] = None
+        self._panel_asked: Dict[str, float] = {}
         self.net = netstat.Monitor(paths.runtime / "network.json")
         self._subscribers: Set["asyncio.Queue[str]"] = set()
         self._web_server: Any = None
@@ -327,6 +329,8 @@ class Supervisor:
             "tunnel": self.tunnel_status(),
             "update": dict(self.update),
             "cofl": self.flips.cofl_view(),
+            "money": self.money(),
+            "cofl_settings": self.cofl_settings(),
         }
 
     # ------------------------------------------------------------------
@@ -525,6 +529,82 @@ class Supervisor:
                 if self.write_input("/cofl ping"):
                     await asyncio.sleep(2.0)
                     self.write_input("/cofl delay")
+
+    # -- purse, inventory and auctions (what TPM writes down, see panel.py) --
+
+    def _panel_names(self) -> List[str]:
+        """The accounts TPM may have written data for."""
+        names = list(self._plain_names())
+        names.extend(name for name in self.logged_in if name not in names)
+        if self._uses_tokens() or not names:
+            # With tokens a name is only known once it has logged in: take what is there.
+            with contextlib.suppress(OSError):
+                for path in sorted(self.paths.saved_data.glob("panel-*.json")):
+                    name = path.name[len("panel-"):-len(".json")]
+                    if name not in names:
+                        names.append(name)
+        return names[:32]
+
+    def _panel_overview(self, fresh: bool = False) -> Dict[str, Any]:
+        """Everything TPM wrote down about the accounts. Read at most every few seconds."""
+        now = time.monotonic()
+        if not fresh and self._panel_cache is not None and now - self._panel_cache[0] < 5.0:
+            return self._panel_cache[1]
+        try:
+            value = panel.overview(self.paths.saved_data, self._panel_names())
+        except Exception:
+            log.exception("could not read what TPM wrote down about the accounts")
+            value = panel.overview(self.paths.saved_data, [])
+        self._panel_cache = (now, value)
+        return value
+
+    def money(self) -> Optional[Dict[str, Any]]:
+        """Purse and worth of all accounts, for the overview."""
+        return panel.money(self._panel_overview())
+
+    def cofl_settings(self) -> Optional[Dict[str, Any]]:
+        """The main flip settings Coflnet uses, for the overview."""
+        return panel.cofl_brief(self._panel_overview())
+
+    def items_view(self) -> Dict[str, Any]:
+        view = dict(self._panel_overview(fresh=True))
+        view["running"] = self._proc is not None and self._proc.returncode is None
+        view["now"] = time.time()
+        return view
+
+    def items_action(self, action: str, account: str, items: Any = None) -> str:
+        """Ask TPM (through its console) to do something for the dashboard's Items tab.
+
+        Returns what was asked for, in words. Raises Refused when it cannot be done.
+        """
+        view = panel.read(self.paths.saved_data, account) if account in self._panel_names() else None
+        if view is None:
+            raise Refused("There is no data for that account yet.")
+        if self._proc is None or self._proc.returncode is not None or not view["live"]:
+            raise Refused("%s is not online right now." % account)
+        now = time.monotonic()
+        if now - self._panel_asked.get(account, -60.0) < 3.0:
+            raise Refused("One thing at a time: the last request was a moment ago.")
+        if action == "refresh":
+            command, done = "/nt refresh", "Looking at the auction house"
+        elif action == "relist":
+            if not view["totals"]["expired_count"] and view["totals"]["auctions_known"]:
+                raise Refused("No expired auctions are known. Press Refresh first if that is out of date.")
+            command, done = "/nt relist", "Collecting the expired auctions and listing them again"
+        elif action == "sell":
+            command = panel.sell_command(view, items)
+            if command is None:
+                raise Refused("None of the chosen items can be sold.")
+            done = "Listing the chosen items"
+        else:
+            raise Refused("Unknown action.")
+        # The account's full name in front works with one account and with several.
+        if not self.write_input("%s %s" % (account, command), limit=1200):
+            raise Refused("TPM is not running right now.")
+        self._panel_asked[account] = now
+        self._panel_cache = None
+        log.info("dashboard: %s for %s", command.split(" ", 2)[1], account)
+        return done
 
     def request_cofl_login(self) -> bool:
         """Ask Coflnet (through TPM's console) for a fresh sign-in link."""
@@ -1333,6 +1413,11 @@ class Supervisor:
         self._last_output = time.monotonic()
         if self.net.feed(clean) == "telemetry":
             return  # TPM's statistics line is machine data: kept out of the console
+        try:
+            if self.flips.feed_flip(clean):
+                return  # so is the line with a flip's tag and auction
+        except Exception:
+            log.exception("could not read a flip's details")
         self._recent.append(safe)
         self._tail.append(clean)
         if self._console_log is not None:
@@ -1356,11 +1441,11 @@ class Supervisor:
             log.exception("could not process a line of TPM output")
         self._prev_line = clean
 
-    def write_input(self, text: str) -> bool:
+    def write_input(self, text: str, limit: int = 500) -> bool:
         """Type a line into TPM's console."""
         if self._master is None or self._proc is None or self._proc.returncode is not None:
             return False
-        text = _INPUT_UNSAFE.sub("", str(text))[:500]
+        text = _INPUT_UNSAFE.sub("", str(text))[:limit]
         try:
             os.write(self._master, text.encode("utf-8") + b"\r")
         except OSError:

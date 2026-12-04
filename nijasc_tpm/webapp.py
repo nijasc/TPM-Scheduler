@@ -70,7 +70,7 @@ SECURITY_HEADERS: List[Tuple[str, str]] = [
     ("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()"),
     ("Content-Security-Policy",
      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: "
-     "https://mc-heads.net; connect-src 'self'; font-src 'self'; base-uri 'none'; "
+     "https://mc-heads.net https://sky.coflnet.com; connect-src 'self'; font-src 'self'; base-uri 'none'; "
      "form-action 'self'; frame-ancestors 'none'"),
 ]
 
@@ -320,6 +320,8 @@ class WebApp:
                 return Response.json(self.sup.update_details(), headers=no_store)
             if path == "/api/network":
                 return Response.json(self.sup.network_view(), headers=no_store)
+            if path == "/api/items":
+                return Response.json(self.sup.items_view(), headers=no_store)
         elif request.method == "POST":
             body = self._body(request)
             if path == "/api/tunnel":
@@ -328,6 +330,8 @@ class WebApp:
                 return Response.json(await self._update(body), headers=no_store)
             if path == "/api/cofl":
                 return Response.json(self._cofl(body), headers=no_store)
+            if path == "/api/items":
+                return Response.json(self._items(body), headers=no_store)
             if path == "/api/action":
                 return Response.json(self._action(body), headers=no_store)
             if path == "/api/send":
@@ -677,6 +681,16 @@ class WebApp:
         if not self.sup.request_cofl_login():
             raise BadRequest(400, "TPM is not running right now, so Coflnet cannot be asked for a link.")
         return {"ok": True}
+
+    def _items(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        action, account = body.get("action"), body.get("account")
+        if action not in ("refresh", "relist", "sell") or not isinstance(account, str):
+            raise BadRequest(400, "Unknown action.")
+        try:
+            done = self.sup.items_action(action, account, body.get("items"))
+        except Refused as exc:
+            raise BadRequest(409, str(exc)) from None
+        return {"ok": True, "message": done}
 
     # -- updates of nijasc-tpm itself --------------------------------------
 

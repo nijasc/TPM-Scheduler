@@ -11,7 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import support  # noqa: E402,F401  (sets up sys.path and test-mode variables)
 
-from nijasc_tpm import (detectors, durations, fsutil, json5, messages, netstat, selfupdate,  # noqa: E402
+from nijasc_tpm import (detectors, durations, fsutil, json5, messages, netstat, panel, selfupdate,  # noqa: E402
                         service, settings, stats, tpmconfig, tunnel, updater, webapp, webhook)
 from nijasc_tpm.notifier import Target, build_payload  # noqa: E402
 
@@ -449,6 +449,50 @@ class StatsTests(unittest.TestCase):
         again = stats.Stats(self.home / "stats.json")
         self.assertEqual(again.total["bought"], 1)
         self.assertEqual(again.session["bought"], 0)
+
+    def test_flip_details_join_the_chat_line(self):
+        book = stats.Stats(self.home / "stats.json")
+        first, second = "a" * 32, "b" * 32
+        # TPM prints the details just before the chat line ...
+        self.assertTrue(book.feed_flip("[TPM] Flip bought tag=HYPERION auction=%s price=900 target=1200 profit=250" % first))
+        self.assertEqual(book.feed("You purchased Hyperion for 900 coins!", ["Notch"]), "bought")
+        self.assertEqual({key: book.recent[-1].get(key) for key in ("item", "price", "tag", "auction", "target", "profit")},
+                         {"item": "Hyperion", "price": 900, "tag": "HYPERION", "auction": first, "target": 1200, "profit": 250})
+        # ... but the other order works as well
+        self.assertEqual(book.feed("[Auction] Steve bought Hyperion for 1,200 coins CLICK", ["Notch"]), "sold")
+        self.assertTrue(book.feed_flip("[TPM] Flip sold tag=HYPERION auction=%s price=1200 profit=-50" % second))
+        self.assertEqual((book.recent[-1]["kind"], book.recent[-1]["auction"], book.recent[-1]["profit"]), ("sold", second, -50))
+        # details of another flip are not put on this one
+        self.assertEqual(book.feed("You purchased Stick for 5 coins!", ["Notch"]), "bought")
+        self.assertTrue(book.feed_flip("[TPM] Flip bought tag=TERMINATOR auction=%s price=777" % first))
+        self.assertNotIn("tag", book.recent[-1])
+        self.assertEqual(book.feed("You purchased Terminator for 777 coins!", ["Notch"]), "bought")
+        self.assertEqual(book.recent[-1]["tag"], "TERMINATOR")
+        # and they survive a restart, checked again on the way in
+        book.save(force=True)
+        again = stats.Stats(self.home / "stats.json")
+        self.assertEqual([entry.get("tag") for entry in again.recent], ["HYPERION", "HYPERION", None, "TERMINATOR"])
+        self.assertEqual(again.snapshot()["recent"][0]["auction"], first)
+
+    def test_flip_details_are_checked(self):
+        book = stats.Stats()
+        book.feed("You purchased Hyperion for 900 coins!", ["Notch"])
+        # the line is TPM's (it is kept out of the console) but nothing unchecked gets through
+        for line in ["[TPM] Flip bought tag=hyperion auction=xyz price=900",
+                     "[TPM] Flip bought tag=%s price=900" % ("A" * 61),
+                     "[TPM] Flip bought auction=%s price=900" % ("A" * 32),
+                     "[TPM] Flip bought target=12a profit=1e9 price=900"]:
+            book.feed_flip(line)
+            self.assertEqual(sorted(book.recent[-1]), ["item", "kind", "price", "t", "who"], line)
+        # only TPM's own line counts: chat can never start with [TPM]
+        for line in ["[Chat] evil: [TPM] Flip bought tag=HYPERION price=900", "Bob: [TPM] Flip bought tag=HYPERION price=900",
+                     "[TPM] Flip stolen tag=HYPERION", "[TPM] Flip bought", "[TPM] Flip bought tag=HYPERION <b>", "[TPM] Flipping"]:
+            self.assertFalse(book.feed_flip(line), line)
+        self.assertNotIn("tag", book.recent[-1])
+        # a saved file that was tampered with is cleaned on the way in
+        self.assertEqual(stats._flip_details({"tag": "<script>", "auction": 5, "target": True, "profit": float("inf")}), {})
+        self.assertEqual(stats._flip_details({"tag": "PET_ENDER_DRAGON", "auction": "c" * 32, "target": 10.0, "profit": "-3"}),
+                         {"tag": "PET_ENDER_DRAGON", "auction": "c" * 32, "target": 10, "profit": -3})
 
     def test_chat_cannot_inflate_stats(self):
         book = stats.Stats()
@@ -961,6 +1005,147 @@ class NetworkMonitorTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(netstat.process_cpu_seconds(2 ** 22 + 12345))
 
 
+class PanelTests(unittest.TestCase):
+    """What TPM writes down for the dashboard (SavedData/panel-<account>.json)."""
+
+    def setUp(self):
+        self.home = support.make_home("units")
+        self.paths = support.configure(self.home)
+        self.now = time.time()
+
+    def tearDown(self):
+        support.cleanup(self.home)
+
+    def test_reads_it_and_sums_it_up(self):
+        support.write_panel(self.paths, "Notch", at=self.now)
+        view = panel.read(self.paths.saved_data, "Notch", self.now)
+        self.assertEqual((view["name"], view["live"], view["purse"]), ("Notch", True, 87322384))
+        self.assertEqual(view["slots"], {"used": 3, "max": 14, "relist": True})
+        self.assertEqual([(item["slot"], item["tag"], item["count"], item["keep"], item["value"], item["key"])
+                          for item in view["inventory"]["items"]],
+                         [(9, "HYPERION", 1, "", 880000000, "9:aaaa1111"),
+                          (10, "ENCHANTED_PAPER", 16, "a stack (sell it by hand)", 500, "10:ENCHANTE"),
+                          (12, "TREECAPITATOR_AXE", 1, "", None, "12:cccc1111"),
+                          (44, "SKYBLOCK_MENU", 1, "the bot needs it", None, "44:SKYBLOCK")])
+        self.assertEqual([(item["name"], item["status"], item["price"], item["buyer"]) for item in view["auctions"]["items"]],
+                         [("Hyperion", "active", 1250000, ""), ("Treecapitator", "sold", 900000, "Someone"),
+                          ("Terminator", "expired", 2000000, "")])
+        self.assertEqual(view["auctions"]["items"][0]["ends"], int(self.now) + 3600)
+        self.assertEqual(view["totals"], {
+            "purse": 87322384, "listed": 1250000, "listed_count": 1, "sold": 900000, "sold_count": 1,
+            "expired": 2000000, "expired_count": 1, "inventory": 880000000, "inventory_count": 2, "unpriced": 1,
+            "auctions_known": True, "total": 87322384 + 1250000 + 900000 + 2000000 + 880000000})
+        self.assertEqual(view["cofl"]["main"]["minProfit"], 500000)
+        self.assertEqual((view["cofl"]["whitelist"]["count"], view["cofl"]["blacklist"]["count"]), (1, 250))
+        self.assertEqual(view["note"], {"at": int(self.now), "text": "Looked at the auction house: 3 auctions.", "ok": True})
+
+    def test_all_accounts_together(self):
+        support.write_panel(self.paths, "Notch", at=self.now)
+        support.write_panel(self.paths, "jeb_", at=self.now - 3600, purse=1000, auctions=None, inventory=None, cofl=None, note=None)
+        view = panel.overview(self.paths.saved_data, ["Notch", "jeb_", "Missing", "../etc"], self.now)
+        self.assertEqual([(account["name"], account["live"]) for account in view["accounts"]], [("Notch", True), ("jeb_", False)])
+        self.assertEqual((view["totals"]["purse"], view["totals"]["accounts"], view["totals"]["live"]), (87322384 + 1000, 2, 1))
+        self.assertEqual(view["totals"]["total"], view["accounts"][0]["totals"]["total"] + 1000)
+        self.assertFalse(view["accounts"][1]["totals"]["auctions_known"])
+        money = panel.money(view)
+        self.assertEqual((money["purse"], money["listed"], money["at"]), (87322384 + 1000, 1250000, int(self.now)))
+        self.assertEqual(money["per_account"][1], {"name": "jeb_", "purse": 1000, "total": 1000, "live": False})
+        brief = panel.cofl_brief(view)
+        self.assertEqual((brief["account"], brief["whitelist"], brief["blacklist"]), ("Notch", 1, 250))
+        self.assertEqual(brief["main"]["publishedAs"], "GodflipperBETA")
+        self.assertNotIn("mod", brief)
+        # nothing written yet: no sums and no settings, not zeros
+        empty = panel.overview(self.paths.saved_data, ["Nobody"], self.now)
+        self.assertEqual((empty["accounts"], empty["totals"]["purse"], empty["totals"]["total"]), ([], None, 0))
+        self.assertIsNone(panel.money(empty))
+        self.assertIsNone(panel.cofl_brief(empty))
+
+    def test_missing_old_and_broken_files(self):
+        saved = self.paths.saved_data
+        self.assertIsNone(panel.read(saved, "Notch", self.now))                    # no folder, no file
+        for name in ["../x", "a/b", "", "x" * 17, "Notch.json", None, 5]:
+            self.assertIsNone(panel.file_for(saved, name), name)
+        path = support.write_panel(self.paths, "Notch", at=self.now - 600)
+        self.assertFalse(panel.read(saved, "Notch", self.now)["live"])             # TPM stopped writing
+        self.assertFalse(panel.read(saved, "Notch", self.now - 3600)["live"])      # a clock that jumped back
+        for broken in ["", "{", "[]", "null", '"text"', json.dumps({"v": 2, "at": 5}), json.dumps({"v": 1}),
+                       json.dumps({"v": 1, "at": "now"}), json.dumps({"v": 1, "at": -5})]:
+            path.write_text(broken)
+            self.assertIsNone(panel.read(saved, "Notch", self.now), broken)
+        path.write_text(json.dumps(support.panel_data(at=self.now)) + " " * panel.MAX_FILE)
+        self.assertIsNone(panel.read(saved, "Notch", self.now))                    # absurdly large
+        path.write_text(json.dumps({"v": 1, "at": int(self.now)}))                 # the bare minimum
+        view = panel.read(saved, "Notch", self.now)
+        self.assertEqual((view["purse"], view["inventory"], view["auctions"], view["cofl"], view["slots"], view["note"]),
+                         (None, None, None, None, None, None))
+        self.assertEqual(view["totals"]["total"], 0)
+
+    def test_nothing_in_the_file_is_trusted(self):
+        hostile = {"slot": 9, "kind": "x y<", "name": "<img src=x onerror=alert(1)>\x00\x1b[2J\u2028" + "A" * 200, "color": "zz",
+                   "count": -3, "tag": "bad tag\"/../", "icon": "javascript:alert(1)", "uuid": "'; DROP", "keep": 7, "value": -1}
+        data = support.panel_data(at=self.now, purse="lots", slots={"used": "x", "max": 14},
+                                  note={"at": int(self.now), "text": "x\x07y" + "z" * 500, "ok": "no"})
+        data["inventory"]["items"] = [hostile, "text", None, {"slot": 99, "name": "out of range"}, {"slot": 5, "name": "armour"},
+                                      {"slot": 20, "name": ""}, {"slot": True, "name": "bool"},
+                                      {"slot": 21, "name": "Fine", "tag": "HYPERION", "count": 2 ** 70, "value": 10 ** 20}]
+        data["auctions"]["items"] = [{"slot": 3, "name": "A", "status": "<b>", "price": float("1e30"), "ends": "soon", "buyer": 5, "bin": "?"},
+                                     {"slot": 4, "name": "B", "status": "expired", "price": 12.6, "ends": int(self.now) + 5}]
+        data["cofl"]["settings"] = {"main": {"minProfit": 1, "<script>": 2, "nested": {"a": 1}, "list": [1], "nan": float("nan"),
+                                             "long": "y" * 500, "ok key": False},
+                                    "mod": "text", "whitelist": {"count": "many", "items": [{"tag": "x<", "name": 5, "filter": []}, 7]}}
+        (self.paths.saved_data).mkdir(parents=True, exist_ok=True)
+        (self.paths.saved_data / "panel-Notch.json").write_text(json.dumps(data))
+        view = panel.read(self.paths.saved_data, "Notch", self.now)
+        self.assertEqual((view["purse"], view["slots"]), (None, None))
+        items = view["inventory"]["items"]
+        self.assertEqual([item["slot"] for item in items], [9, 21])
+        bad = items[0]
+        self.assertEqual((bad["kind"], bad["color"], bad["count"], bad["tag"], bad["icon"], bad["uuid"], bad["keep"], bad["value"], bad["key"]),
+                         ("", "", 1, "", "", "", "", None, ""))
+        self.assertEqual(len(bad["name"]), 80)
+        self.assertNotRegex(bad["name"], r"[\x00-\x1f\u2028]")
+        self.assertEqual((items[1]["count"], items[1]["value"], items[1]["icon"]), (1, None, "HYPERION"))
+        first, second = view["auctions"]["items"]
+        self.assertEqual((first["status"], first["price"], first["ends"], first["buyer"], first["bin"]), ("active", None, None, "", True))
+        self.assertEqual((second["status"], second["price"], second["ends"]), ("expired", 13, int(self.now) + 5))
+        cofl = view["cofl"]
+        self.assertEqual(sorted(cofl["main"]), ["long", "minProfit", "ok key"])
+        self.assertEqual((len(cofl["main"]["long"]), cofl["mod"]), (160, {}))
+        self.assertEqual(cofl["whitelist"], {"count": 1, "items": [{"tag": "", "name": "", "filter": {}}]})
+        self.assertEqual(cofl["blacklist"], {"count": 0, "items": []})
+        self.assertEqual((len(view["note"]["text"]), view["note"]["ok"]), (300, True))
+        self.assertNotIn("\x07", view["note"]["text"])
+        json.dumps(view, allow_nan=False)                                          # all of it can be sent as it is
+
+    def test_only_items_that_are_there_and_free_can_be_sold(self):
+        support.write_panel(self.paths, "Notch", at=self.now)
+        view = panel.read(self.paths.saved_data, "Notch", self.now)
+        self.assertEqual(panel.sell_command(view, "all"), "/nt sell all")
+        self.assertEqual(panel.sell_command(view, ["12:cccc1111", "9:aaaa1111", "9:aaaa1111"]), "/nt sell 9:aaaa1111 12:cccc1111")
+        # kept items, keys that are not in the data and anything that is not a key are left out
+        self.assertEqual(panel.sell_command(view, ["10:ENCHANTE", "44:SKYBLOCK", "9:ffff0000", "9:aaaa1111 /cofl x", 9, None,
+                                                   "12:cccc1111"]), "/nt sell 12:cccc1111")
+        for nothing in [[], ["10:ENCHANTE"], ["9:aaaa1111; rm -rf"], "everything", None, 5, {"9:aaaa1111": True}]:
+            self.assertIsNone(panel.sell_command(view, nothing), nothing)
+        view["inventory"]["items"] = [item for item in view["inventory"]["items"] if item["keep"]]
+        self.assertIsNone(panel.sell_command(view, "all"))
+
+    def test_keys_match_the_ones_tpm_checks(self):
+        # Panel.js: itemKey(view).replace(/[^A-Za-z0-9_]/g, '').slice(0, 8), where itemKey is the uuid or else the tag
+        source = (support.REPO / "tpm" / "TPM-bot" / "Panel.js").read_text(encoding="utf-8")
+        self.assertIn("return itemKey(view).replace(/[^A-Za-z0-9_]/g, '').slice(0, 8);", source)
+        self.assertIn("return view.uuid || view.tag || '';", source)
+        self.assertIn("const match = /^(\\d{1,2}):([A-Za-z0-9_]{1,8})$/.exec(word);", source)
+        self.assertEqual(panel.fingerprint({"uuid": "aaaa1111-2222-3333", "tag": "HYPERION"}), "aaaa1111")
+        self.assertEqual(panel.fingerprint({"uuid": "", "tag": "ENCHANTED_PAPER"}), "ENCHANTE")
+        self.assertEqual(panel.fingerprint({"uuid": "ab-cd", "tag": "X"}), "abcd")
+        self.assertEqual(panel.fingerprint({}), "")
+        # and the file's name and version are the ones TPM writes
+        self.assertIn("`panel-${this.name.replace(/[^A-Za-z0-9_]/g, '_')}.json`", source)
+        self.assertIn("const VERSION = %d;" % panel.VERSION, source)
+        self.assertEqual(panel.file_for(Path("/x"), "Notch"), Path("/x/panel-Notch.json"))
+
+
 class TpmSourceTests(unittest.TestCase):
     """TPM's own source (tpm/). There is no JavaScript engine here to run it, so this
     checks what can be checked from the text."""
@@ -1073,6 +1258,49 @@ class TpmSourceTests(unittest.TestCase):
         self.assertTrue((self.TPM / "test" / "verify.test.js").exists())
         build = (support.REPO / ".github" / "actions" / "build-tpm" / "action.yml").read_text()
         self.assertIn('"$GITHUB_WORKSPACE"/tpm/test/*.test.js', build)
+
+    def test_flip_line_is_the_one_the_scheduler_reads(self):
+        import re
+
+        source = (self.TPM / "TPM-bot" / "MessageHandler.js").read_text(encoding="utf-8")
+        template = re.search(r"logmc\(`(§6\[§bTPM§6\] §8Flip [^`]*)`\)", source).group(1)
+        self.assertEqual(template, "§6[§bTPM§6] §8Flip ${kind} ${parts.join(' ')}")
+        for part in ["parts.push(`tag=${tag}`)", "parts.push(`auction=${auction}`)", "parts.push(`${key}=${number}`)",
+                     "for (const key of ['price', 'target', 'profit'])", "/^[A-Z0-9_:-]{1,60}$/.test(tag)", "/^[0-9a-f]{32}$/.test(auction)"]:
+            self.assertIn(part, source, part)
+        self.assertEqual(source.count("flipLine('bought', "), 1)
+        self.assertEqual(source.count("flipLine('sold', "), 1)
+        printed = re.sub("§.", "", template).replace("${kind}", "bought").replace(
+            "${parts.join(' ')}", "tag=HYPERION auction=%s price=900 target=1200 profit=250" % ("a" * 32))
+        book = stats.Stats()
+        book.feed("You purchased Hyperion for 900 coins!", ["Notch"])
+        self.assertTrue(book.feed_flip(detectors.clean_line(printed)))
+        self.assertEqual((book.recent[-1]["tag"], book.recent[-1]["profit"]), ("HYPERION", 250))
+
+    def test_dashboard_commands_exist_in_tpm(self):
+        panel_js = (self.TPM / "TPM-bot" / "Panel.js").read_text(encoding="utf-8")
+        for action in ("refresh", "relist", "sell"):
+            self.assertIn("if (action === '%s') return await this." % action, panel_js)
+        ahbot = (self.TPM / "TPM-bot" / "AhBot.js").read_text(encoding="utf-8")
+        self.assertIn('case "/nt"://nijasc-tpm', ahbot)
+        self.assertEqual(ahbot.count("new Panel(bot, bot.username || ign, state, relist, coflSocket, island)"), 1)
+        index = (self.TPM / "index.js").read_text(encoding="utf-8")
+        # the scheduler puts the account's full name in front; that has to work with one account and with several
+        self.assertIn("askPrefix = getIgns().find(name => name.toLowerCase() === prefix)", index)
+        self.assertIn("args[0].toLowerCase() === String(getIgns()[0]).toLowerCase()) args.shift();", index)
+        supervisor = (support.REPO / "nijasc_tpm" / "supervisor.py").read_text(encoding="utf-8")
+        self.assertIn('self.write_input("%s %s" % (account, command), limit=1200)', supervisor)
+        # what must never be sold or left hanging
+        for needle in ["const NEVER_SOLD = ['SKYBLOCK_MENU', 'BOOSTER_COOKIE'];", "const MIN_PRICE = 500;", "if (/soulbound/i.test(text)) return 'soulbound';",
+                       "if (view.count > 1) return 'a stack (sell it by hand)';", "const STUCK_AFTER = 120000;",
+                       "if (state.get() === 'checking') state.set(null);"]:
+            self.assertIn(needle, panel_js, needle)
+        config = (self.TPM / "config.js").read_text(encoding="utf-8")
+        for key in ('"sellInventoryKeep": [],', '"panelRefreshMinutes": 30,'):
+            self.assertIn(key, config)
+        relist = (self.TPM / "TPM-bot" / "RelistHandler.js").read_text(encoding="utf-8")
+        self.assertIn("if (relistExpired || this.forceRelist.delete(itemUuid)) {", relist)
+        self.assertNotIn("console.log(", relist)
 
     def test_relist_start_up_check_runs_once(self):
         relist = (self.TPM / "TPM-bot" / "RelistHandler.js").read_text(encoding="utf-8")

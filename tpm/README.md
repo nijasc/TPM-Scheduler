@@ -33,6 +33,26 @@ Changes are made in ordinary commits with the scope `tpm` (`fix(tpm): …`), so
   server ticks and how late TPM's own timers fire (`TPM-bot/Telemetry.js`). nijasc-tpm shows both
   on the Network tab of its dashboard and keeps the line out of the console.
 
+- **Coflnet's verification bid.** Coflnet asks an account it does not know to prove itself by
+  "bidding 868 on a random auction". TPM places that one bid by itself
+  (`TPM-bot/Verify.js`): exactly the amount Coflnet named, on an auction without bids that starts
+  at or below it, and only after the menu and the confirmation both show that amount.
+  `"autoVerify": false` switches it off.
+- **Data for the dashboard** (`TPM-bot/Panel.js`): purse, inventory with Coflnet's prices, the
+  account's own auctions and Coflnet's flip settings, written to `SavedData/panel-<account>.json`
+  every quarter of a minute. And the commands behind the dashboard's buttons: `/nt refresh`,
+  `/nt relist`, `/nt sell all`, `/nt sell <slot:id> …`.
+- **A line per flip** with what the chat message does not say,
+  `[TPM] Flip bought tag=HYPERION auction=… price=… target=… profit=…`, for the picture and the
+  link on the dashboard. nijasc-tpm keeps it out of the console.
+- **A stuck bot frees itself.** A state that has not changed for two minutes (four while getting
+  ready) is cleared and the open menu closed. Before, a menu that never opened left the bot in
+  "expired" or "getting ready" until it was restarted, and it bought nothing meanwhile.
+- **The start-up check runs once.** Every change of server started it again; two at a time
+  clicked through each other's menus and the loser switched relisting off.
+- **An account can be named in full on the console** (`Name /stats`), with one account and with
+  several. The short prefixes still work.
+
 Not copied: the original's committed `node_modules` (the dependencies are installed from
 `package-lock.json` instead) and its `SavedData` folder.
 
@@ -58,20 +78,31 @@ mineflayer is pinned to the commit of its main branch that can read scoreboards 
 on 26.1 (its last release on npm, 4.39.0, cannot); `package.json` names that commit.
 
 `test/compat.test.js` checks this layer with Node's own test runner, and pushes the packets TPM
-writes itself (clicks, sign input) through the real 26.1 protocol definition. CI runs it before
-every build; a failure stops the build.
+writes itself (clicks, sign input) through the real 26.1 protocol definition.
+`test/verify.test.js` and `test/panel.test.js` play Hypixel's menus to the verification bid and
+to the dashboard's commands, and check above all what they refuse to do when a menu is not what
+it must be. CI runs all of them before every build; a failure stops the build.
 
 What those checks cannot show is how Hypixel's own menus behave on 26.1: whether its items carry
 their data where expected, whether a menu still answers a click the same way. That only shows on
-the server. Listing is guarded the way it always was: before an auction is confirmed, TPM reads
-the price and duration back from the menu and stops if they are not what it typed.
+the server:
+
+- **Seen working on Hypixel** (release 2.2.1, 4 December 2026): logging in, reaching the island,
+  reading the scoreboard, the Coflnet connection, and buying a flip (bought in 51 ms).
+- **Not yet seen on the server:** listing and relisting, collecting sold auctions, the
+  verification bid, and the dashboard's sell and relist commands. Each of them stops and says
+  what the menu looked like when it is not what was expected, so the first run shows what, if
+  anything, differs.
+
+Listing is guarded the way it always was: before an auction is confirmed, TPM reads the price and
+duration back from the menu and stops if they are not what it typed.
 
 ## Working on it
 
 ```bash
 cd tpm
 npm ci                    # the exact dependency versions from package-lock.json
-npm test                  # the checks of TPM-bot/Compat.js
+npm test                  # everything in test/
 node index.js             # runs in the current folder: reads ./config.json5, writes ./logs
 ```
 

@@ -70,6 +70,9 @@
     plus: [['path', { d: 'M5 12h14M12 5v14' }]],
     info: [['circle', { cx: 12, cy: 12, r: 10 }], ['path', { d: 'M12 16v-4M12 8h.01' }]],
     chevron: [['path', { d: 'm6 9 6 6 6-6' }]],
+    box: [['path', { d: 'M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z' }], ['path', { d: 'm3.3 7 8.7 5 8.7-5M12 22V12' }]],
+    wallet: [['path', { d: 'M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1' }], ['path', { d: 'M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4' }]],
+    tag: [['path', { d: 'M12.59 2.59A2 2 0 0 0 11.17 2H4a2 2 0 0 0-2 2v7.17a2 2 0 0 0 .59 1.42l8.7 8.7a2.43 2.43 0 0 0 3.42 0l6.58-6.58a2.43 2.43 0 0 0 0-3.42z' }], ['circle', { cx: 7.5, cy: 7.5, r: 0.5 }]],
   };
 
   function icon(name) {
@@ -170,6 +173,7 @@
     lines: [], history: [], historyIndex: -1, chartAsTable: false, menu: null, forms: {},
     wizard: null, wizardModel: null,   // first-time set-up: the step shown (null = not running) and what was typed
     net: { data: null, at: 0, range: 'recent', table: false, loading: false, error: '' },
+    items: { data: null, at: 0, loading: false, error: '', selected: {} },   // selected: account -> Set of inventory keys
   };
   const now = () => Date.now() / 1000 + S.offset;
   const app = document.getElementById('app');
@@ -348,7 +352,7 @@
   // -------------------------------------------------------------------- shell
 
   const TABS = [
-    ['overview', 'Overview', 'grid'], ['network', 'Network', 'activity'], ['console', 'Console', 'terminal'],
+    ['overview', 'Overview', 'grid'], ['items', 'Items', 'box'], ['network', 'Network', 'activity'], ['console', 'Console', 'terminal'],
     ['accounts', 'Accounts', 'user'], ['config', 'TPM config', 'file'], ['settings', 'Settings', 'sliders'],
   ];
 
@@ -356,7 +360,9 @@
     if (!S.data) return;
     const dark = document.documentElement.dataset.theme === 'dark';
     const top = h('header', { class: 'topbar' }, h('div', { class: 'topbar-inner' },
-      h('div', { class: 'brand' }, h('span', { class: 'brand-mark', text: 'nt' }), 'nijasc-tpm', h('small', { text: S.data.host || '' })),
+      h('div', { class: 'brand' }, h('span', { class: 'brand-mark', text: 'nt' }), 'nijasc-tpm',
+        S.version ? h('span', { class: 'brand-version', text: 'v' + S.version, title: 'nijasc-tpm ' + S.version + (S.data.status && S.data.status.tpm_version ? ', TPM ' + S.data.status.tpm_version : '') }) : null,
+        h('small', { text: S.data.host || '' })),
       h('div', { class: 'spacer' }),
       connectionBadge(),
       button('', { variant: 'ghost icon-only', icon: dark ? 'sun' : 'moon', label: 'Switch theme', title: 'Switch theme', onclick: toggleTheme }),
@@ -374,7 +380,7 @@
     main.append(h('div', { class: 'stack' }, banner, tabs, view));
     renderUpdateBanner(banner);
     S.forms = {};
-    ({ overview: mountOverview, network: mountNetwork, console: mountConsole, accounts: mountAccounts, config: mountConfig, settings: mountSettings })[S.tab](view);
+    ({ overview: mountOverview, items: mountItems, network: mountNetwork, console: mountConsole, accounts: mountAccounts, config: mountConfig, settings: mountSettings })[S.tab](view);
   }
 
   function openTab(id) {
@@ -388,6 +394,7 @@
     const view = document.getElementById('view');
     if (view && S.tab === 'overview') mountOverview(view);
     if (view && S.tab === 'network' && Date.now() - S.net.at > 15000) loadNetwork();
+    if (view && S.tab === 'items' && Date.now() - S.items.at > 10000) loadItems();
     const banner = document.getElementById('update-banner');
     if (banner) renderUpdateBanner(banner);
     const wizard = document.getElementById('wizard-live');
@@ -504,9 +511,12 @@
     });
 
     // stat tiles
+    // purse and worth (TPM writes these down; absent with a TPM that does not)
+    keyed(view, 'money', st.money ? [st.money.purse, st.money.listed, st.money.listed_count, st.money.sold, st.money.expired, st.money.inventory, st.money.unpriced, st.money.total, st.money.per_account] : null,
+      () => (st.money ? moneyTiles(st.money, true) : h('div', { hidden: true })));
+
     keyed(view, 'tiles', [stats.today, stats.total, stats.buy_speed, st.stats, st.started_at], () => {
-      const tile = (label, iconName, value, sub) => h('div', { class: 'card stat' },
-        h('div', { class: 'stat-label' }, label, icon(iconName)), h('div', { class: 'stat-value', text: value }), h('div', { class: 'stat-sub' }, sub));
+      const tile = statTile;
       return h('div', { class: 'grid cols-4' },
         tile('Bought today', 'cart', fmt.int(stats.today.bought), fmt.coins(stats.today.spent) + ' coins spent · ' + fmt.int(stats.total.bought) + ' all time'),
         tile('Sold today', 'coins', fmt.int(stats.today.sold), fmt.coins(stats.today.earned) + ' coins earned · ' + fmt.int(stats.total.sold) + ' all time'),
@@ -525,6 +535,8 @@
       action: button('Open console', { variant: 'outline sm', icon: 'terminal', onclick: () => { S.tab = 'console'; history.replaceState(null, '', '#console'); renderShell(); } }) }));
     peekRender();
     keyed(right, 'cofl', [stats.cofl, st.state], () => coflCard(stats.cofl));
+    keyed(right, 'flipsettings', st.cofl_settings ? [st.cofl_settings.main, st.cofl_settings.whitelist, st.cofl_settings.blacklist, st.cofl_settings.account] : null,
+      () => (st.cofl_settings ? coflSettingsCard(st.cofl_settings) : h('div', { hidden: true })));
     keyed(right, 'access', [d.tunnel, st.web], () => accessCard(d.tunnel, st.web));
     keyed(right, 'links', d.links, () => linksCard(d.links));
   }
@@ -574,12 +586,355 @@
 
   function recentCard(recent) {
     if (!recent.length) return card('Recent flips', null, h('div', { class: 'empty', text: 'Nothing yet.' }));
-    return card('Recent flips', 'What the bot bought and sold most recently.', h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
-      h('tbody', null, recent.slice(0, 12).map((entry) => h('tr', null,
-        h('td', null, badge(entry.kind === 'bought' ? 'Bought' : 'Sold', entry.kind === 'bought' ? 'info' : 'ok')),
-        h('td', { class: 'truncate', text: entry.item, title: entry.item }),
-        h('td', { class: 'num nowrap', text: fmt.coins(entry.price), title: fmt.int(entry.price) + ' coins' }),
-        h('td', { class: 'num muted nowrap', text: fmt.time(entry.t) })))))));
+    const shown = recent.slice(0, 12);
+    const pictures = shown.some((entry) => entry.tag);
+    const targets = shown.some((entry) => typeof entry.target === 'number');
+    const profits = shown.some((entry) => typeof entry.profit === 'number');
+    // Target: what Coflnet expects the item to sell for. Profit: target minus price and Hypixel's tax, as TPM worked it out when it bought.
+    const head = targets || profits ? h('thead', null, h('tr', null,
+      h('th', { 'aria-label': 'Bought or sold' }), h('th', { text: 'Item' }), h('th', { class: 'num', text: 'Price' }),
+      targets ? h('th', { class: 'num', text: 'Target', title: 'What Coflnet expects it to sell for' }) : null,
+      profits ? h('th', { class: 'num', text: 'Profit', title: 'Target minus price and tax, as expected when it was bought' }) : null,
+      h('th', { class: 'num', text: 'Time' }))) : null;
+    return card('Recent flips', pictures ? 'What the bot bought and sold most recently. A name opens the auction on Coflnet.' : 'What the bot bought and sold most recently.',
+      h('div', { class: 'table-wrap' }, h('table', { class: 'table' }, head,
+        h('tbody', null, shown.map((entry) => h('tr', null,
+          h('td', null, badge(entry.kind === 'bought' ? 'Bought' : 'Sold', entry.kind === 'bought' ? 'info' : 'ok')),
+          h('td', { class: 'truncate' }, h('span', { class: 'item-line' }, pictures ? itemIcon(entry.tag) : null, itemName(entry.item, entry.tag, entry.auction))),
+          h('td', { class: 'num nowrap', text: fmt.coins(entry.price), title: fmt.int(entry.price) + ' coins' }),
+          targets ? h('td', { class: 'num muted nowrap', text: typeof entry.target === 'number' ? fmt.coins(entry.target) : '',
+            title: typeof entry.target === 'number' ? fmt.int(entry.target) + ' coins' : null }) : null,
+          profits ? h('td', { class: 'num nowrap', text: typeof entry.profit === 'number' ? signedCoins(entry.profit) : '',
+            title: typeof entry.profit === 'number' ? fmt.int(entry.profit) + ' coins' : null }) : null,
+          h('td', { class: 'num muted nowrap', text: fmt.time(entry.t) })))))));
+  }
+
+  // -------------------------------------------- items, purse and total worth
+
+  const COFL_ICON = 'https://sky.coflnet.com/static/icon/';
+  const ITEM_TAG = /^[A-Z0-9_:-]{1,60}$/;
+  const AUCTION_ID = /^[0-9a-f]{32}$/;
+  const AUCTION_BADGES = { active: ['Running', 'info'], sold: ['Sold', 'ok'], ended: ['Ended', 'ok'], expired: ['Expired', 'warn'] };
+  const AUCTION_ORDER = { expired: 0, sold: 1, ended: 1, active: 2 };
+
+  function signedCoins(value) {
+    return (value < 0 ? '\u2212' : '+') + fmt.coins(Math.abs(value));
+  }
+
+  function statTile(label, iconName, value, sub, title) {
+    return h('div', { class: 'card stat' },
+      h('div', { class: 'stat-label' }, label, icon(iconName)), h('div', { class: 'stat-value', text: value, title: title }), h('div', { class: 'stat-sub' }, sub));
+  }
+
+  /* The picture of an item, by its tag. Coflnet serves them (the same renders SkyCrypt
+     shows). A tag without a picture leaves a plain square. */
+  function itemIcon(tag, extraClass) {
+    const box = h('span', { class: 'item-icon' + (extraClass ? ' ' + extraClass : ''), 'aria-hidden': 'true' });
+    if (typeof tag === 'string' && ITEM_TAG.test(tag)) {
+      const img = h('img', { alt: '', loading: 'lazy', decoding: 'async', referrerPolicy: 'no-referrer' });
+      img.addEventListener('error', () => { img.remove(); box.classList.add('missing'); });
+      img.src = COFL_ICON + encodeURIComponent(tag);
+      box.append(img);
+    } else {
+      box.classList.add('missing');
+    }
+    return box;
+  }
+
+  /* Where Coflnet shows the auction, or else the item. Built from checked parts only. */
+  function coflPage(tag, auction) {
+    if (typeof auction === 'string' && AUCTION_ID.test(auction)) return 'https://sky.coflnet.com/auction/' + auction;
+    if (typeof tag === 'string' && ITEM_TAG.test(tag)) return 'https://sky.coflnet.com/item/' + encodeURIComponent(tag);
+    return null;
+  }
+
+  function itemName(name, tag, auction) {
+    const page = coflPage(tag, auction);
+    if (!page) return h('span', { class: 'truncate', text: name, title: name });
+    return h('a', { class: 'truncate', href: page, target: '_blank', rel: 'noopener noreferrer', text: name, title: name + ' (opens Coflnet)' });
+  }
+
+  function coinsOrDash(value) {
+    return value === null || value === undefined ? '\u2013' : fmt.coins(value);
+  }
+
+  /* Purse, auctions, inventory and their sum. */
+  function moneyTiles(money, link) {
+    const accounts = money.per_account || [];
+    const purseSub = accounts.length > 1 ? accounts.map((entry) => entry.name + ' ' + coinsOrDash(entry.purse)).join(' \u00b7 ') : 'Coins in the purse right now';
+    const listedParts = [fmt.plural(money.listed_count, 'auction') + ' running'];
+    if (money.sold_count) listedParts.push(fmt.coins(money.sold) + ' sold, to collect');
+    if (money.expired_count) listedParts.push(fmt.plural(money.expired_count, 'auction') + ' expired');
+    const inventorySub = fmt.plural(money.inventory_count, 'item') + ' at Coflnet\'s price' + (money.unpriced ? ' \u00b7 ' + money.unpriced + ' not priced yet' : '');
+    const total = h('span', null, 'Purse, auctions and inventory, if everything sells as priced',
+      link ? [' \u00b7 ', h('a', { href: '#items', text: 'details', onclick: (event) => { event.preventDefault(); openTab('items'); } })] : null);
+    return h('div', { class: 'grid cols-4' },
+      statTile(accounts.length > 1 ? 'Purse (all accounts)' : 'Purse', 'wallet', coinsOrDash(money.purse), purseSub, money.purse === null ? null : fmt.int(money.purse) + ' coins'),
+      statTile('On the auction house', 'tag', fmt.coins(money.listed), listedParts.join(' \u00b7 '), fmt.int(money.listed) + ' coins asked'),
+      statTile('Inventory', 'box', fmt.coins(money.inventory), inventorySub, fmt.int(money.inventory) + ' coins'),
+      statTile('Total worth', 'coins', fmt.coins(money.total), total, fmt.int(money.total) + ' coins'));
+  }
+
+  async function loadItems() {
+    if (S.items.loading) return;
+    S.items.loading = true;
+    try {
+      S.items.data = await api('/api/items');
+      S.items.error = '';
+    } catch (failure) {
+      S.items.error = failure.message;
+    }
+    S.items.at = Date.now();
+    S.items.loading = false;
+    const view = document.getElementById('view');
+    if (view && S.tab === 'items') renderItems(view);
+  }
+
+  function mountItems(view) {
+    view.dataset.kind = 'items';
+    view.dataset.accounts = '';
+    fill(view, h('div', { class: 'empty', text: 'Loading\u2026' }));
+    if (S.items.data) renderItems(view);
+    loadItems();
+  }
+
+  async function itemsAction(account, action, items) {
+    try {
+      const result = await api('/api/items', { action: action, account: account, items: items });
+      toast((result.message || 'Asked the bot') + '. The result shows up here in a moment.');
+    } catch (failure) {
+      if (!(failure instanceof ApiError && failure.status === 401)) toast(failure.message, 'bad');
+    }
+    setTimeout(loadItems, 3000);
+    setTimeout(loadItems, 10000);
+    setTimeout(loadItems, 25000);
+  }
+
+  function renderItems(view) {
+    const data = S.items.data;
+    if (!data) {
+      fill(view, h('div', { class: 'empty', text: S.items.error || 'Loading\u2026' }));
+      view.dataset.accounts = '';
+      return;
+    }
+    const names = data.accounts.map((account) => account.name).join(',');
+    if (view.dataset.accounts !== 'ok:' + names) { fill(view); view.dataset.accounts = 'ok:' + names; }
+    if (!data.accounts.length) {
+      keyed(view, 'none', 0, () => card('Nothing here yet', null, h('div', { class: 'stack' },
+        h('p', { class: 'muted', text: 'TPM writes down its purse, inventory and auctions once an account has joined SkyBlock. That takes about a minute after it logged in.' }),
+        h('p', { class: 'muted', text: 'It needs a TPM newer than 2.3.0. If yours is older, press Update on the Overview.' }))));
+      return;
+    }
+    keyed(view, 'money', data.totals, () => moneyTiles(Object.assign({ per_account: data.accounts.map((account) => ({ name: account.name, purse: account.purse })) }, data.totals), false));
+    for (const account of data.accounts) {
+      const node = keyed(view, 'account-' + account.name, [account.live, data.running, account.purse, account.slots, account.note,
+        account.inventory && account.inventory.items, account.auctions && account.auctions.items], () => accountSection(account, data.running));
+      const asOf = node.querySelector('[data-asof]');
+      if (asOf) asOf.dataset.since = account.at;
+    }
+  }
+
+  /* Draw one account again although its data did not change (what is chosen did). */
+  function redrawAccount(name) {
+    const view = document.getElementById('view');
+    if (!view || S.tab !== 'items') return;
+    for (const child of view.children) if (child.dataset.key === 'account-' + name) child.dataset.sig = '';
+    renderItems(view);
+  }
+
+  function accountSection(account, running) {
+    const can = Boolean(account.live && running);
+    const head = h('div', { class: 'row' },
+      IGN.test(account.name) ? h('img', { class: 'head', src: 'https://mc-heads.net/head/' + account.name + '/48', alt: '', referrerPolicy: 'no-referrer' }) : null,
+      h('h2', { class: 'section-title', text: account.name }),
+      badge(account.live ? 'Online' : 'Not online', account.live ? 'ok' : '', true),
+      h('span', { class: 'muted small' }, 'as of ', h('span', { dataset: { since: account.at, asof: '1' }, text: fmt.dur(now() - account.at) }), ' ago'),
+      account.purse === null ? null : h('span', { class: 'muted small', text: '\u00b7 purse ' + fmt.int(account.purse) + ' coins' }));
+    const note = account.note && now() - account.note.at < 1800
+      ? alertBox(account.note.ok ? 'info' : 'warn', account.note.ok ? 'The bot answered' : 'The bot could not do it', h('span', null, account.note.text, ' (', fmt.time(account.note.at), ')'))
+      : null;
+    return h('div', { class: 'stack' }, head, note,
+      h('div', { class: 'grid cols-2 items-grid' }, inventoryCard(account, can), auctionsCard(account, can)));
+  }
+
+  function describeItem(item) {
+    const parts = [item.name + (item.count > 1 ? ' \u00d7' + item.count : '')];
+    parts.push(item.value ? 'about ' + fmt.int(item.value) + ' coins' : (item.tag ? 'no price yet' : 'no price'));
+    if (item.keep) parts.push('not sold: ' + item.keep);
+    return parts.join(' \u00b7 ');
+  }
+
+  /* The inventory the way the game lays it out: three rows, then the hotbar. Items that can
+     be sold are buttons; pressing one chooses it. */
+  function inventoryCard(account, can) {
+    const inventory = account.inventory;
+    if (!inventory) return card('Inventory', null, h('div', { class: 'empty', text: 'Not seen yet.' }));
+    const bySlot = {};
+    for (const item of inventory.items) bySlot[item.slot] = item;
+    const sellable = inventory.items.filter((item) => !item.keep && item.key);
+    const selected = S.items.selected[account.name] || (S.items.selected[account.name] = new Set());
+    for (const key of Array.from(selected)) if (!sellable.some((item) => item.key === key)) selected.delete(key);
+    const hint = 'Point at an item to see what it is.' + (sellable.length ? ' Press one to choose it for selling.' : '');
+    const detail = h('div', { class: 'inv-detail muted small', text: hint, role: 'status' });
+    const sellChosen = button('', { variant: 'sm', icon: 'tag', onclick: () => sellItems(account, sellable.filter((item) => selected.has(item.key))) });
+    const label = h('span');
+    sellChosen.append(label);
+    const sync = () => {
+      label.textContent = 'Sell chosen (' + selected.size + ')';
+      sellChosen.disabled = !can || !selected.size;
+    };
+    sync();
+    const cell = (slot) => {
+      const item = bySlot[slot];
+      if (!item) return h('div', { class: 'inv-cell empty' });
+      const free = !item.keep && Boolean(item.key);
+      const el = h('button', { type: 'button', class: 'inv-cell' + (item.color ? ' rarity-' + item.color : '') + (free ? '' : ' kept') + (free && selected.has(item.key) ? ' chosen' : ''),
+        'aria-label': describeItem(item), 'aria-pressed': free ? String(selected.has(item.key)) : null, title: describeItem(item) },
+        itemIcon(item.icon || item.tag, 'fill'), item.count > 1 ? h('span', { class: 'count', text: item.count }) : null);
+      const show = () => { detail.textContent = describeItem(item); };
+      el.addEventListener('mouseenter', show);
+      el.addEventListener('focus', show);
+      el.addEventListener('click', () => {
+        show();
+        if (!free) return;
+        if (selected.has(item.key)) selected.delete(item.key); else selected.add(item.key);
+        el.classList.toggle('chosen', selected.has(item.key));
+        el.setAttribute('aria-pressed', String(selected.has(item.key)));
+        sync();
+      });
+      return el;
+    };
+    const cells = [];
+    for (let slot = 9; slot <= 35; slot++) cells.push(cell(slot));
+    cells.push(h('div', { class: 'inv-gap' }));
+    for (let slot = 36; slot <= 44; slot++) cells.push(cell(slot));
+    const worth = account.totals.inventory;
+    const description = sellable.length
+      ? fmt.plural(sellable.length, 'item') + ' can be sold' + (worth ? ', worth about ' + fmt.coins(worth) + ' coins at Coflnet\'s price' : '') + '.'
+      : (inventory.items.length ? 'Nothing in here can be sold from the dashboard.' : 'The inventory is empty.');
+    const footer = [sellChosen,
+      button('Sell everything (' + sellable.length + ')', { variant: 'outline sm', disabled: !can || !sellable.length, onclick: () => sellItems(account, sellable) })];
+    return card('Inventory', description, h('div', { class: 'stack' }, h('div', { class: 'inv', role: 'group', 'aria-label': 'Inventory of ' + account.name }, cells), detail), { footer });
+  }
+
+  async function sellItems(account, items) {
+    if (!items.length) return;
+    const total = items.reduce((sum, item) => sum + (item.value || 0), 0);
+    const body = h('div', { class: 'stack' },
+      h('ul', { class: 'plain-list' }, items.slice(0, 40).map((item) => h('li', null, item.name, ' \u2013 ', item.value ? fmt.coins(item.value) + ' coins' : 'priced when it is listed'))),
+      h('p', { class: 'small', text: 'Each item is listed as a buy-it-now auction at the price Coflnet gives for it at that moment, one after the other while the bot is idle. '
+        + 'Hypixel takes its listing fee for every auction. An item without a price, or worth less than 500 coins, is left alone.' }));
+    const sure = await confirmDialog({ title: 'Sell ' + fmt.plural(items.length, 'item') + (total ? ' for about ' + fmt.coins(total) + ' coins?' : '?'), body: body, confirm: 'Sell', destructive: true });
+    if (!sure) return;
+    (S.items.selected[account.name] || new Set()).clear();
+    redrawAccount(account.name);
+    await itemsAction(account.name, 'sell', items.map((item) => item.key));
+  }
+
+  async function relistExpired(account) {
+    const count = account.totals.expired_count;
+    const sure = await confirmDialog({ title: count ? 'List ' + fmt.plural(count, 'expired auction') + ' again?' : 'Look for expired auctions and list them again?',
+      text: 'The bot collects each expired auction and lists the item again, one after the other while it is idle. The new price follows "relistMode" in the TPM config (as delivered: 97% of the old price).',
+      confirm: 'Relist' });
+    if (sure) await itemsAction(account.name, 'relist');
+  }
+
+  function auctionsCard(account, can) {
+    const auctions = account.auctions;
+    const totals = account.totals;
+    const action = h('div', { class: 'row' },
+      button('Refresh', { variant: 'outline sm', icon: 'refresh', disabled: !can, title: 'The bot opens its auctions and writes down what is there', onclick: () => itemsAction(account.name, 'refresh') }),
+      button('Relist expired' + (totals.expired_count ? ' (' + totals.expired_count + ')' : ''), { variant: 'sm', icon: 'tag', disabled: !can || Boolean(auctions && !totals.expired_count), onclick: () => relistExpired(account) }));
+    const parts = [];
+    if (account.slots) parts.push(account.slots.used + ' of ' + account.slots.max + ' auction slots in use');
+    if (auctions && auctions.at) parts.push('looked at ' + fmt.time(auctions.at));
+    if (account.slots && !account.slots.relist) parts.push('relisting is off');
+    let content;
+    if (!auctions) {
+      content = h('div', { class: 'empty', text: 'The bot has not looked at its auctions yet. It does so after joining, every half hour, and when you press Refresh.' });
+    } else if (!auctions.items.length) {
+      content = h('div', { class: 'empty', text: 'No auctions.' });
+    } else {
+      const rows = auctions.items.slice().sort((a, b) => (AUCTION_ORDER[a.status] - AUCTION_ORDER[b.status]) || ((a.ends || 0) - (b.ends || 0)));
+      content = h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
+        h('thead', null, h('tr', null, h('th', { text: 'Item' }), h('th', { text: 'State' }), h('th', { class: 'num', text: 'Price' }), h('th', { class: 'num', text: 'Ends in' }))),
+        h('tbody', null, rows.map((entry) => {
+          const [label, kind] = AUCTION_BADGES[entry.status] || AUCTION_BADGES.active;
+          const ends = entry.status === 'active' && entry.ends
+            ? h('span', { dataset: { until: entry.ends }, text: entry.ends > now() ? fmt.dur(entry.ends - now()) : 'any moment' })
+            : (entry.buyer ? 'to ' + entry.buyer : '');
+          return h('tr', null,
+            h('td', { class: 'truncate' }, h('span', { class: 'item-line' }, itemIcon(entry.icon || entry.tag), itemName(entry.name + (entry.count > 1 ? ' \u00d7' + entry.count : ''), entry.tag, null))),
+            h('td', null, badge(label, kind)),
+            h('td', { class: 'num nowrap', text: coinsOrDash(entry.price), title: entry.price === null ? null : fmt.int(entry.price) + ' coins' + (entry.bin ? '' : ' (bids)') }),
+            h('td', { class: 'num muted nowrap' }, ends));
+        }))));
+    }
+    return card('Auction house', parts.join(' \u00b7 ') || null, content, { action: action });
+  }
+
+  // ---------------------------------------------- Coflnet's flip settings
+
+  const COFL_LABELS = {
+    publishedAs: 'Config', loadedVersion: 'Config version', basedConfig: 'Based on', minProfit: 'Minimum profit', minProfitPercent: 'Minimum profit %',
+    minVolume: 'Minimum sales a day', maxCost: 'Maximum cost', finders: 'Finders', lbin: 'Profit from lowest BIN', onlyBin: 'Buy-it-now only',
+    fastMode: 'Fast mode', whitelistAftermain: 'Whitelist needs the main filters', blockHighCompetition: 'Skip contested flips', blockExport: 'Export blocked',
+  };
+  const COFL_ORDER = ['publishedAs', 'loadedVersion', 'basedConfig', 'minProfit', 'minProfitPercent', 'minVolume', 'maxCost', 'finders', 'lbin', 'onlyBin', 'fastMode'];
+  const COFL_COINS = ['minProfit', 'maxCost'];
+
+  function settingValue(key, value) {
+    if (typeof value === 'boolean') return value ? 'Yes' : 'No';
+    if (typeof value === 'number') {
+      if (COFL_COINS.indexOf(key) !== -1) return fmt.coins(value);
+      return Number.isInteger(value) ? fmt.int(value) : String(Math.round(value * 100) / 100);
+    }
+    return String(value);
+  }
+
+  function settingRows(object, order, limit) {
+    const keys = Object.keys(object || {});
+    const first = (order || []).filter((key) => keys.indexOf(key) !== -1);
+    const sorted = first.concat(keys.filter((key) => first.indexOf(key) === -1).sort());
+    return sorted.slice(0, limit || 200).filter((key) => object[key] !== '').map((key) => [h('dt', { text: COFL_LABELS[key] || words(key) }), h('dd', { text: settingValue(key, object[key]) })]);
+  }
+
+  function coflSettingsCard(settings) {
+    const footer = [button('Show everything', { variant: 'outline sm', onclick: showCoflSettings }),
+      h('a', { class: 'btn ghost sm', href: 'https://sky.coflnet.com/flipper', target: '_blank', rel: 'noopener noreferrer' }, icon('external'), 'Change')];
+    return card('Flip settings', 'What Coflnet uses for ' + settings.account + ' right now.', h('dl', { class: 'kv' },
+      settingRows(settings.main, COFL_ORDER, 11),
+      h('dt', { text: 'Whitelist' }), h('dd', { text: fmt.plural(settings.whitelist, 'entry').replace('entrys', 'entries') }),
+      h('dt', { text: 'Blacklist' }), h('dd', { text: fmt.plural(settings.blacklist, 'entry').replace('entrys', 'entries') })), { footer });
+  }
+
+  function settingSection(title, object, order) {
+    if (!object || !Object.keys(object).length) return null;
+    return h('div', null, h('div', { class: 'changelog-title', text: title }), h('dl', { class: 'kv' }, settingRows(object, order)));
+  }
+
+  function settingList(title, list) {
+    if (!list || !list.count) return null;
+    const line = (entry) => {
+      const filters = Object.keys(entry.filter || {}).map((key) => key + ' ' + entry.filter[key]).join(', ');
+      return (entry.name || entry.tag || 'Any item') + (filters ? ' (' + filters + ')' : '');
+    };
+    return h('div', null, h('div', { class: 'changelog-title', text: title + ' (' + fmt.int(list.count) + ')' }),
+      h('ul', { class: 'plain-list' }, list.items.map((entry) => h('li', { text: line(entry) })),
+        list.count > list.items.length ? h('li', { text: 'and ' + fmt.int(list.count - list.items.length) + ' more' }) : null));
+  }
+
+  async function showCoflSettings() {
+    const data = await run(api('/api/items'));
+    if (!data) return;
+    const account = data.accounts.find((entry) => entry.cofl);
+    if (!account) { toast('Coflnet has not sent its settings yet.', 'bad'); return; }
+    const cofl = account.cofl;
+    await confirmDialog({ title: 'Coflnet flip settings of ' + account.name, confirm: 'Close', single: true,
+      body: h('div', { class: 'changelog' },
+        settingSection('Main', cofl.main, COFL_ORDER), settingSection('Filters', cofl.filters), settingSection('Mod', cofl.mod), settingSection('Shown in a flip', cofl.visibility),
+        settingList('Whitelist', cofl.whitelist), settingList('Blacklist', cofl.blacklist),
+        h('p', { class: 'small', text: 'These are changed on Coflnet (sky.coflnet.com/flipper) or with /cofl set in the console.' })) });
   }
 
   // ------------------------------------------------------------------ Coflnet

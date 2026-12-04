@@ -347,6 +347,102 @@ class CoflnetTests(Base):
             self.assertFalse(running.sup.request_cofl_login())
 
 
+class ItemsTests(Base):
+    """Purse, inventory and auctions (what TPM writes down) and what the dashboard can ask for."""
+
+    async def test_flip_details_reach_the_statistics_and_stay_out_of_the_console(self):
+        auction = "a" * 32
+        paths = self.configure("try:Notch; in:Notch; logmc:[TPM] Flip bought tag=HYPERION auction=%s price=900 target=1200 profit=250; "
+                               "logmc:You purchased Hyperion for 900 coins!; chat" % auction)
+        async with RunningSupervisor(paths) as running:
+            sup = running.sup
+            await wait_for(lambda: sup.flips.recent, 5, "the purchase")
+            entry = sup.flips.snapshot()["recent"][0]
+            self.assertEqual((entry["item"], entry["tag"], entry["auction"], entry["target"], entry["profit"]),
+                             ("Hyperion", "HYPERION", auction, 1200, 250))
+            self.assertNotIn("Flip bought", "\n".join(sup.recent_lines()))
+            self.assertNotIn("Flip bought", paths.console_log.read_text())
+            self.assertIn("You purchased Hyperion", paths.console_log.read_text())
+
+    async def test_purse_worth_and_requests(self):
+        paths = self.configure("try:Notch; in:Notch; echo")
+        async with RunningSupervisor(paths) as running:
+            sup = running.sup
+            await running.state(sup_mod.ONLINE)
+            # an older TPM writes nothing: no numbers instead of wrong ones
+            self.assertIsNone(sup.status()["money"])
+            self.assertIsNone(sup.status()["cofl_settings"])
+            self.assertEqual(sup.items_view()["accounts"], [])
+            with self.assertRaisesRegex(sup_mod.Refused, "no data for that account"):
+                sup.items_action("refresh", "Notch")
+
+            support.write_panel(paths, "Notch")
+            view = sup.items_view()
+            self.assertTrue(view["running"])
+            self.assertEqual([account["name"] for account in view["accounts"]], ["Notch"])
+            status = sup.status()
+            self.assertEqual((status["money"]["purse"], status["money"]["listed"], status["money"]["total"]),
+                             (87322384, 1250000, view["accounts"][0]["totals"]["total"]))
+            self.assertEqual(status["cofl_settings"]["main"]["minProfit"], 500000)
+            json.dumps(status, allow_nan=False)
+
+            await wait_for(lambda: "ready for input" in paths.console_log.read_text(), 5, "the echo loop")
+            self.assertEqual(sup.items_action("refresh", "Notch"), "Looking at the auction house")
+            await wait_for(lambda: "got: Notch /nt refresh" in paths.console_log.read_text(), 5, "the refresh")
+            with self.assertRaisesRegex(sup_mod.Refused, "One thing at a time"):
+                sup.items_action("relist", "Notch")
+            sup._panel_asked.clear()
+            sup.items_action("relist", "Notch")
+            await wait_for(lambda: "got: Notch /nt relist" in paths.console_log.read_text(), 5, "the relist")
+            sup._panel_asked.clear()
+            # only what is in the data and free to sell is passed on, whatever was sent
+            sup.items_action("sell", "Notch", ["12:cccc1111", "9:aaaa1111", "44:SKYBLOCK", "9:aaaa1111 /cofl logout", 7])
+            await wait_for(lambda: "got: Notch /nt sell 9:aaaa1111 12:cccc1111" in paths.console_log.read_text(), 5, "the sale")
+            self.assertNotIn("logout", paths.console_log.read_text())
+
+            for action, account, items, why in [
+                    ("format", "Notch", None, "Unknown action"),
+                    ("refresh", "Evil", None, "no data for that account"),
+                    ("refresh", "../Notch", None, "no data for that account"),
+                    ("sell", "Notch", ["10:ENCHANTE"], "None of the chosen items"),
+                    ("sell", "Notch", "everything", "None of the chosen items"),
+                    ("sell", "Notch", None, "None of the chosen items")]:
+                sup._panel_asked.clear()
+                with self.assertRaisesRegex(sup_mod.Refused, why, msg=(action, account, items)):
+                    sup.items_action(action, account, items)
+
+            # nothing has expired: there is nothing to relist
+            sup._panel_asked.clear()
+            data = support.panel_data()
+            data["auctions"]["items"] = data["auctions"]["items"][:2]
+            support.write_panel(paths, "Notch", auctions=data["auctions"])
+            with self.assertRaisesRegex(sup_mod.Refused, "No expired auctions"):
+                sup.items_action("relist", "Notch")
+            # the bot stopped writing: it is not asked to do anything
+            support.write_panel(paths, "Notch", at=time.time() - 600)
+            with self.assertRaisesRegex(sup_mod.Refused, "not online"):
+                sup.items_action("refresh", "Notch")
+            self.assertFalse(sup.items_view()["accounts"][0]["live"])
+            # and neither is a TPM that is not running
+            support.write_panel(paths, "Notch")
+            sup.request_pause(None)
+            await running.state(sup_mod.PAUSED)
+            with self.assertRaisesRegex(sup_mod.Refused, "not online"):
+                sup.items_action("refresh", "Notch")
+            self.assertFalse(sup.items_view()["running"])
+
+    async def test_accounts_that_log_in_with_a_token_are_found_by_their_file(self):
+        paths = self.configure("try:Notch; in:Notch; echo", igns=["x" * 40])
+        async with RunningSupervisor(paths) as running:
+            sup = running.sup
+            await wait_for(lambda: "Notch" in sup.logged_in, 5, "the login")
+            support.write_panel(paths, "Notch")
+            support.write_panel(paths, "jeb_", purse=5)
+            (paths.saved_data / "panel-..json").write_text("{}")
+            (paths.saved_data / "other.json").write_text("{}")
+            self.assertEqual(sorted(account["name"] for account in sup.items_view()["accounts"]), ["Notch", "jeb_"])
+
+
 class NetworkTests(Base):
     """Speed measurements for the dashboard's Network tab."""
 

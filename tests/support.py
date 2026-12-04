@@ -272,6 +272,9 @@ class FakeGitHub:
         self.conditional_hits = 0
         self.downloads = 0
         self.url_override: Optional[str] = None
+        # Releases published after the main one (newest first). With any here, the answer is
+        # GitHub's list of releases instead of its single "latest" document.
+        self.newer: List[Dict[str, Any]] = []
         outer = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -295,7 +298,8 @@ class FakeGitHub:
                     }
                     if digest:
                         asset["digest"] = digest
-                    body = json.dumps({"tag_name": outer.version, "assets": [asset]}).encode()
+                    main = {"tag_name": outer.version, "assets": [asset]}
+                    body = json.dumps(outer.newer + [main] if outer.newer else main).encode()
                     etag = '"%s"' % hashlib.sha1(body).hexdigest()      # changes whenever the answer does
                     if self.headers.get("If-None-Match") == etag:
                         outer.conditional_hits += 1
@@ -676,3 +680,50 @@ def stop_scheduler(home: Path, timeout: float = 20.0) -> None:
         except control.ControlError:
             return
         time.sleep(0.1)
+
+
+def panel_data(name: str = "Notch", at: Optional[float] = None, **changes: Any) -> Dict[str, Any]:
+    """What TPM writes into SavedData/panel-<name>.json (tpm/TPM-bot/Panel.js)."""
+    stamp = int(time.time() if at is None else at)
+
+    def item(slot: int, kind: str, title: str, color: str, tag: str, uuid: str = "", count: int = 1, **more: Any) -> Dict[str, Any]:
+        entry: Dict[str, Any] = {"slot": slot, "kind": kind, "name": title, "color": color, "count": count,
+                                 "tag": tag, "icon": tag, "uuid": uuid}
+        entry.update(more)
+        return entry
+
+    data: Dict[str, Any] = {
+        "v": 1, "name": name, "at": stamp, "purse": 87322384,
+        "slots": {"used": 3, "max": 14, "relist": True},
+        "inventory": {"at": stamp, "items": [
+            item(9, "diamond_sword", "Hyperion", "6", "HYPERION", "aaaa1111-2222-3333-4444-555566667777", keep="", value=880000000),
+            item(10, "paper", "Enchanted Paper", "f", "ENCHANTED_PAPER", count=16, keep="a stack (sell it by hand)", value=500),
+            item(12, "golden_axe", "Treecapitator", "5", "TREECAPITATOR_AXE", "cccc1111-2222-3333-4444-555566667777", keep="", value=None),
+            item(44, "nether_star", "SkyBlock Menu (Click)", "a", "SKYBLOCK_MENU", keep="the bot needs it", value=None),
+        ]},
+        "auctions": {"at": stamp, "items": [
+            item(10, "diamond_sword", "Hyperion", "6", "HYPERION", "dddd1111-2222-3333-4444-555566667777",
+                 status="active", price=1250000, bin=True, ends=stamp + 3600, buyer=""),
+            item(11, "golden_axe", "Treecapitator", "5", "TREECAPITATOR_AXE", "eeee1111-2222-3333-4444-555566667777",
+                 status="sold", price=900000, bin=True, ends=None, buyer="Someone"),
+            item(12, "bow", "Terminator", "6", "TERMINATOR", "ffff1111-2222-3333-4444-555566667777",
+                 status="expired", price=2000000, bin=True, ends=None, buyer=""),
+        ]},
+        "cofl": {"at": stamp, "settings": {
+            "main": {"minProfit": 500000, "minProfitPercent": 5, "finders": "Sniper, Sniper (median)",
+                     "publishedAs": "GodflipperBETA", "onlyBin": True},
+            "mod": {"justProfit": True, "maxItemsInInventory": 1}, "visibility": {"cost": True}, "filters": {},
+            "whitelist": {"count": 1, "items": [{"tag": "HYPERION", "name": "Hyperion", "filter": {"Stars": "5"}}]},
+            "blacklist": {"count": 250, "items": [{"tag": "JUNK", "name": "", "filter": {}}]},
+        }},
+        "note": {"at": stamp, "text": "Looked at the auction house: 3 auctions.", "ok": True},
+    }
+    data.update(changes)
+    return data
+
+
+def write_panel(paths: Paths, name: str = "Notch", **changes: Any) -> Path:
+    paths.saved_data.mkdir(parents=True, exist_ok=True)
+    path = paths.saved_data / ("panel-%s.json" % name)
+    path.write_text(json.dumps(panel_data(name, **changes)), encoding="utf-8")
+    return path

@@ -33,10 +33,13 @@ ENV_UPSTREAM_API = "NIJASC_TPM_UPSTREAM_API"  # test-suite only
 class Source:
     """One program published on GitHub Releases."""
 
-    def __init__(self, repo: str, asset: str, env_api: str):
+    def __init__(self, repo: str, asset: str, env_api: str, listing: bool = False):
         self.repo = repo
         self.asset = asset
         self.env_api = env_api
+        # listing: ask for the last releases instead of the newest one, and take the newest
+        # that carries the program. A release whose build failed is then skipped.
+        self.listing = listing
         self.prefix = "https://github.com/%s/releases/download/" % repo
 
     @property
@@ -46,10 +49,10 @@ class Source:
     @property
     def api(self) -> str:
         return os.environ.get(self.env_api) or (
-            "https://api.github.com/repos/%s/releases/latest" % self.repo)
+            "https://api.github.com/repos/%s/releases%s" % (self.repo, "?per_page=20" if self.listing else "/latest"))
 
 
-TPM = Source(TPM_REPO, "TPM-rewrite-linux", ENV_API)
+TPM = Source(TPM_REPO, "TPM-rewrite-linux", ENV_API, listing=True)
 TPM_UPSTREAM = Source(TPM_UPSTREAM_REPO, "TPM-rewrite-linux", ENV_UPSTREAM_API)
 
 BINARY_RE = re.compile(r"^TPM-(\d{1,6}(?:\.\d{1,6}){0,3})-linux$")
@@ -226,18 +229,31 @@ def fetch_latest(cache: Path, *, force: bool = False, timeout: float = 20.0,
 
     try:
         payload = json.loads(body.decode("utf-8", "replace"))
-        version = str(payload["tag_name"])
-        asset = next(a for a in payload["assets"] if a.get("name") == source.asset)
-        digest = str(asset.get("digest") or "")
-        release = Release(
-            version,
-            str(asset["browser_download_url"]),
-            int(asset["size"]),
-            digest[7:].lower() if digest.lower().startswith("sha256:") else "",
-        )
-    except StopIteration:
-        raise NoBuild("the newest release has no download called %s" % source.asset) from None
-    except (ValueError, KeyError, TypeError) as exc:
+        # One release, or a list of them with the newest first. Take the newest finished
+        # release that carries the program: one whose build failed has no such download.
+        entries = payload if isinstance(payload, list) else [payload]
+        published = [entry for entry in entries if not entry.get("draft") and not entry.get("prerelease")]
+        if isinstance(payload, list) and not published:
+            raise NoBuild("no release has been published there yet")
+        release = None
+        for entry in published:
+            asset = next((a for a in entry["assets"] if a.get("name") == source.asset), None)
+            if asset is None:
+                continue
+            digest = str(asset.get("digest") or "")
+            release = Release(
+                str(entry["tag_name"]),
+                str(asset["browser_download_url"]),
+                int(asset["size"]),
+                digest[7:].lower() if digest.lower().startswith("sha256:") else "",
+            )
+            break
+        if release is None:
+            raise NoBuild("%s has no download called %s" % (
+                "none of the last releases" if isinstance(payload, list) else "the newest release", source.asset))
+    except UpdateError:
+        raise
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
         raise UpdateError("GitHub sent an unexpected answer (%s)" % exc) from None
     _check_release(release, source)
     _write_cache(cache, release, new_etag, source)

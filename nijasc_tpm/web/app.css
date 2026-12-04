@@ -561,6 +561,57 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
   padding: 12px 0; background: linear-gradient(transparent, hsl(var(--background)) 30%);
 }
 
+.brand-version { font-size: 12px; font-weight: 500; letter-spacing: 0; color: hsl(var(--muted-foreground)); font-variant-numeric: tabular-nums; }
+
+/* ---------------------------------------------------------------- items */
+
+/* an item's picture next to its name */
+.item-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.item-line a { color: inherit; text-decoration: underline; text-decoration-color: hsl(var(--border)); text-underline-offset: 3px; }
+.item-line a:hover { text-decoration-color: currentColor; }
+.table td.truncate { max-width: 0; width: 60%; }
+.item-icon { width: 22px; height: 22px; flex: none; display: inline-grid; place-items: center; border-radius: 4px; }
+.item-icon img { width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
+.item-icon.missing { background: hsl(var(--muted)); border: 1px dashed hsl(var(--border)); }
+.item-icon.fill { width: 100%; height: 100%; }
+.item-icon.fill.missing { background: none; border: 0; }
+.item-icon.fill.missing::before { content: "?"; color: hsl(var(--muted-foreground)); font-weight: 600; }
+
+.section-title { font-size: 17px; font-weight: 600; letter-spacing: -0.01em; }
+img.head { width: 28px; height: 28px; border-radius: 6px; image-rendering: pixelated; }
+.items-grid { align-items: start; }
+@media (max-width: 960px) { .grid.items-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* the inventory, laid out like in the game: three rows, a gap, the hotbar */
+.inv { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 4px; max-width: 432px; }
+.inv-cell {
+  position: relative; aspect-ratio: 1; min-width: 0; padding: 4px; display: grid; place-items: center;
+  border: 1px solid hsl(var(--border)); border-radius: 6px; background: hsl(var(--muted)); color: inherit; font: inherit;
+}
+button.inv-cell { cursor: pointer; }
+button.inv-cell:hover { border-color: hsl(var(--muted-foreground)); }
+button.inv-cell:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 1px; }
+.inv-cell.empty { background: transparent; border-style: dashed; }
+.inv-cell.kept { cursor: default; }
+.inv-cell.kept .item-icon { opacity: 0.45; }
+.inv-cell.chosen { border-color: hsl(var(--primary)); box-shadow: inset 0 0 0 2px hsl(var(--primary)); }
+.inv-cell .count {
+  position: absolute; right: 3px; bottom: 3px; padding: 1px 3px; border-radius: 3px; font-size: 11px; font-weight: 700; line-height: 1;
+  font-variant-numeric: tabular-nums; background: hsl(var(--background) / 0.85);
+}
+.inv-gap { grid-column: 1 / -1; height: 6px; }
+.inv-detail { min-height: 2.8em; }
+/* rarity, as the game colours the item's name: a thin line, never the only sign (the name says it too) */
+.inv-cell[class*="rarity-"]::after { content: ""; position: absolute; left: 5px; right: 5px; top: 2px; height: 2px; border-radius: 2px; background: var(--rarity, transparent); }
+.rarity-f, .rarity-7 { --rarity: #9a9aa3; }
+.rarity-a { --rarity: #3fa55b; }
+.rarity-9 { --rarity: #4c8dff; }
+.rarity-5 { --rarity: #a855f7; }
+.rarity-6 { --rarity: #e8a11a; }
+.rarity-d { --rarity: #e052a8; }
+.rarity-b { --rarity: #26b8d6; }
+.rarity-c, .rarity-4 { --rarity: #e5484d; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }

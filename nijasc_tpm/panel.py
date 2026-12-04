@@ -1,0 +1,303 @@
+"""What TPM writes down about each account for the dashboard.
+
+TPM (tpm/TPM-bot/Panel.js) writes ``SavedData/panel-<account>.json`` every quarter of
+a minute: the purse, the inventory with Coflnet's price for each item, the account's
+own auctions and the flip settings Coflnet uses. This module reads those files and
+turns them into what the dashboard shows, including the sums ("what would I have if
+everything sold").
+
+The files are written by another program, so nothing in them is trusted: every value
+is checked for its type and size, and anything unexpected is dropped rather than
+passed on. A missing, old or broken file is a normal case, not an error.
+"""
+
+import json
+import re
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence
+
+VERSION = 1
+MAX_FILE = 2 * 1024 * 1024
+MAX_COINS = 10 ** 13
+MAX_ITEMS = 60
+MAX_AUCTIONS = 120
+MAX_SETTINGS = 80
+MAX_LIST = 100
+# TPM writes every 15 seconds; older than this and the bot is not running (any more).
+FRESH = 90.0
+
+STATUSES = ("active", "sold", "expired", "ended")
+
+_NAME = re.compile(r"^[A-Za-z0-9_]{1,16}$")
+_TAG = re.compile(r"^[A-Z0-9_:\-]{1,60}$")
+_UUID = re.compile(r"^[0-9a-fA-F\-]{8,40}$")
+_KIND = re.compile(r"^[a-z0-9_]{1,60}$")
+_KEY = re.compile(r"^[A-Za-z0-9_ \-]{1,60}$")
+_FINGERPRINT = re.compile(r"[^A-Za-z0-9_]")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f  ]")
+
+
+def file_for(saved_data: Path, name: str) -> Optional[Path]:
+    """Where TPM writes the account's data, or None for a name that cannot be an account."""
+    if not isinstance(name, str) or not _NAME.match(name):
+        return None
+    return saved_data / ("panel-%s.json" % name)
+
+
+def _text(value: Any, limit: int) -> str:
+    if not isinstance(value, str):
+        return ""
+    return _CONTROL.sub("", value).strip()[:limit]
+
+
+def _number(value: Any, low: int = 0, high: int = MAX_COINS) -> Optional[int]:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if value != value or value in (float("inf"), float("-inf")):
+        return None
+    number = int(round(value))
+    return number if low <= number <= high else None
+
+
+def _time(value: Any) -> Optional[int]:
+    return _number(value, 1, 4 * 10 ** 9)
+
+
+def fingerprint(item: Dict[str, Any]) -> str:
+    """The short key TPM checks a slot against before it sells from it (Panel.js)."""
+    return _FINGERPRINT.sub("", str(item.get("uuid") or item.get("tag") or ""))[:8]
+
+
+def _item(raw: Any, max_slot: int) -> Optional[Dict[str, Any]]:
+    if not isinstance(raw, dict):
+        return None
+    slot = _number(raw.get("slot"), -1, max_slot)
+    name = _text(raw.get("name"), 80)
+    if slot is None or not name:
+        return None
+    tag = _text(raw.get("tag"), 60)
+    tag = tag if _TAG.match(tag) else ""
+    icon = _text(raw.get("icon"), 60)
+    uuid = _text(raw.get("uuid"), 40)
+    kind = _text(raw.get("kind"), 60)
+    color = _text(raw.get("color"), 1).lower()
+    return {
+        "slot": slot,
+        "name": name,
+        "kind": kind if _KIND.match(kind) else "",
+        "color": color if color in "0123456789abcdef" and color else "",
+        "count": _number(raw.get("count"), 1, 9999) or 1,
+        "tag": tag,
+        "icon": icon if _TAG.match(icon) else tag,     # the tag Coflnet has a picture for
+        "uuid": uuid if _UUID.match(uuid) else "",
+    }
+
+
+def _inventory(raw: Any) -> Optional[Dict[str, Any]]:
+    if not isinstance(raw, dict) or not isinstance(raw.get("items"), list):
+        return None
+    items: List[Dict[str, Any]] = []
+    for entry in raw["items"][:MAX_ITEMS]:
+        item = _item(entry, 44)
+        if item is None or item["slot"] < 9:
+            continue
+        item["keep"] = _text(entry.get("keep"), 60)
+        item["value"] = _number(entry.get("value"), 1)
+        item["key"] = "%d:%s" % (item["slot"], fingerprint(item)) if fingerprint(item) else ""
+        items.append(item)
+    return {"at": _time(raw.get("at")), "items": items}
+
+
+def _auctions(raw: Any) -> Optional[Dict[str, Any]]:
+    if not isinstance(raw, dict) or not isinstance(raw.get("items"), list):
+        return None
+    items: List[Dict[str, Any]] = []
+    for entry in raw["items"][:MAX_AUCTIONS]:
+        item = _item(entry, 200)
+        if item is None:
+            continue
+        status = entry.get("status")
+        item["status"] = status if status in STATUSES else "active"
+        item["price"] = _number(entry.get("price"), 0)
+        item["bin"] = entry.get("bin") is not False
+        item["ends"] = _time(entry.get("ends"))
+        item["buyer"] = _text(entry.get("buyer"), 16)
+        items.append(item)
+    return {"at": _time(raw.get("at")), "items": items}
+
+
+def _scalars(raw: Any) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    if not isinstance(raw, dict):
+        return out
+    for key, value in list(raw.items())[:MAX_SETTINGS]:
+        if not isinstance(key, str) or not _KEY.match(key):
+            continue
+        if isinstance(value, bool):
+            out[key] = value
+        elif isinstance(value, (int, float)):
+            if value == value and value not in (float("inf"), float("-inf")):
+                out[key] = value
+        elif isinstance(value, str):
+            out[key] = _text(value, 160)
+    return out
+
+
+def _entries(raw: Any) -> Dict[str, Any]:
+    if not isinstance(raw, dict) or not isinstance(raw.get("items"), list):
+        return {"count": 0, "items": []}
+    items = []
+    for entry in raw["items"][:MAX_LIST]:
+        if not isinstance(entry, dict):
+            continue
+        tag = _text(entry.get("tag"), 60)
+        items.append({"tag": tag if _TAG.match(tag) else "", "name": _text(entry.get("name"), 80),
+                      "filter": _scalars(entry.get("filter"))})
+    count = _number(raw.get("count"), 0, 10 ** 6)
+    return {"count": count if count is not None else len(items), "items": items}
+
+
+def _cofl(raw: Any) -> Optional[Dict[str, Any]]:
+    if not isinstance(raw, dict) or not isinstance(raw.get("settings"), dict):
+        return None
+    settings = raw["settings"]
+    return {
+        "at": _time(raw.get("at")),
+        "main": _scalars(settings.get("main")),
+        "mod": _scalars(settings.get("mod")),
+        "visibility": _scalars(settings.get("visibility")),
+        "filters": _scalars(settings.get("filters")),
+        "whitelist": _entries(settings.get("whitelist")),
+        "blacklist": _entries(settings.get("blacklist")),
+    }
+
+
+def read(saved_data: Path, name: str, now: Optional[float] = None) -> Optional[Dict[str, Any]]:
+    """The account's data, checked and with its sums, or None when there is none."""
+    path = file_for(saved_data, name)
+    if path is None:
+        return None
+    try:
+        if path.stat().st_size > MAX_FILE:
+            return None
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(raw, dict) or raw.get("v") != VERSION:
+        return None
+    at = _time(raw.get("at"))
+    if at is None:
+        return None
+    now = time.time() if now is None else now
+    view: Dict[str, Any] = {
+        "name": name,
+        "at": at,
+        "live": 0 <= now - at <= FRESH,
+        "purse": _number(raw.get("purse")),
+        "slots": None,
+        "inventory": _inventory(raw.get("inventory")),
+        "auctions": _auctions(raw.get("auctions")),
+        "cofl": _cofl(raw.get("cofl")),
+        "note": None,
+    }
+    slots = raw.get("slots")
+    if isinstance(slots, dict):
+        used, most = _number(slots.get("used"), 0, 500), _number(slots.get("max"), 0, 500)
+        if used is not None and most is not None:
+            view["slots"] = {"used": used, "max": most, "relist": slots.get("relist") is not False}
+    note = raw.get("note")
+    if isinstance(note, dict) and _time(note.get("at")) and _text(note.get("text"), 300):
+        view["note"] = {"at": _time(note.get("at")), "text": _text(note.get("text"), 300),
+                        "ok": note.get("ok") is not False}
+    view["totals"] = totals(view)
+    return view
+
+
+def totals(view: Dict[str, Any]) -> Dict[str, Any]:
+    """What the account holds, in coins.
+
+    purse      in the purse right now
+    listed     asking prices of the auctions that are still running
+    sold       auctions that sold and wait to be collected
+    expired    asking prices of expired auctions (the items are still the account's)
+    inventory  Coflnet's prices of the items in the inventory that can be sold
+    total      everything above: what there would be if all of it sold as priced
+    """
+    auctions = (view.get("auctions") or {}).get("items") or []
+    inventory = (view.get("inventory") or {}).get("items") or []
+
+    def of(status: str) -> int:
+        return sum(item["price"] or 0 for item in auctions if item["status"] == status)
+
+    result = {
+        "purse": view.get("purse"),
+        "listed": of("active"),
+        "listed_count": sum(1 for item in auctions if item["status"] == "active"),
+        "sold": of("sold") + of("ended"),
+        "sold_count": sum(1 for item in auctions if item["status"] in ("sold", "ended")),
+        "expired": of("expired"),
+        "expired_count": sum(1 for item in auctions if item["status"] == "expired"),
+        "inventory": sum(item["value"] or 0 for item in inventory if not item["keep"]),
+        "inventory_count": sum(1 for item in inventory if not item["keep"]),
+        "unpriced": sum(1 for item in inventory if not item["keep"] and item["value"] is None),
+        "auctions_known": view.get("auctions") is not None,
+    }
+    result["total"] = (result["purse"] or 0) + result["listed"] + result["sold"] + result["expired"] + result["inventory"]
+    return result
+
+
+def overview(saved_data: Path, names: Sequence[str], now: Optional[float] = None) -> Dict[str, Any]:
+    """All accounts and the sums over them."""
+    accounts = []
+    for name in list(names)[:32]:
+        view = read(saved_data, name, now)
+        if view is not None:
+            accounts.append(view)
+    keys = ("listed", "listed_count", "sold", "sold_count", "expired", "expired_count",
+            "inventory", "inventory_count", "unpriced", "total")
+    summed: Dict[str, Any] = {key: sum(account["totals"][key] for account in accounts) for key in keys}
+    purses = [account["purse"] for account in accounts if account["purse"] is not None]
+    summed["purse"] = sum(purses) if purses else None
+    summed["accounts"] = len(accounts)
+    summed["live"] = sum(1 for account in accounts if account["live"])
+    return {"accounts": accounts, "totals": summed}
+
+
+def money(view: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The short form of overview() for the first page: the sums only. None without any data."""
+    if not view["accounts"]:
+        return None
+    result = dict(view["totals"])
+    result["at"] = max(account["at"] for account in view["accounts"])
+    result["per_account"] = [{"name": account["name"], "purse": account["purse"], "total": account["totals"]["total"],
+                              "live": account["live"]} for account in view["accounts"]]
+    return result
+
+
+def cofl_brief(view: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Coflnet's main flip settings of the first account that has them (the lists as counts)."""
+    for account in view["accounts"]:
+        cofl = account.get("cofl")
+        if cofl and cofl["main"]:
+            return {"account": account["name"], "at": cofl["at"], "main": cofl["main"],
+                    "whitelist": cofl["whitelist"]["count"], "blacklist": cofl["blacklist"]["count"]}
+    return None
+
+
+def sell_command(view: Dict[str, Any], keys: Any) -> Optional[str]:
+    """The console command that sells the chosen inventory items, or None if none is valid.
+
+    ``keys`` is "all" or a list of the "slot:fingerprint" keys the dashboard was given.
+    Only keys of items that are in the data right now and may be sold are passed on.
+    """
+    items = (view.get("inventory") or {}).get("items") or []
+    sellable = {item["key"] for item in items if item["key"] and not item["keep"]}
+    if keys == "all":
+        return "/nt sell all" if sellable else None
+    if not isinstance(keys, list):
+        return None
+    chosen = [key for key in keys[:40] if isinstance(key, str) and key in sellable]
+    if not chosen:
+        return None
+    return "/nt sell " + " ".join(sorted(set(chosen), key=lambda key: int(key.split(":")[0])))
