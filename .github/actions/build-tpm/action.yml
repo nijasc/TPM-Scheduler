@@ -11,11 +11,11 @@ outputs:
 runs:
   using: composite
   steps:
+    # No dependency cache: it is keyed on the lock file and fails the whole build when
+    # that file is absent, which is exactly the state after package.json was changed.
     - uses: actions/setup-node@v7
       with:
         node-version: 22
-        cache: npm
-        cache-dependency-path: tpm/package-lock.json
 
     # With a lock file: exactly the versions it names. Without one (after the
     # dependencies in package.json were changed): resolve them now; CI then commits

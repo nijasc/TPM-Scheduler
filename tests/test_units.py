@@ -747,6 +747,11 @@ class ReleaseToolingTests(unittest.TestCase):
         for needed in ["working-directory: tpm", "npm ci", "--targets node22-linux-x64", "TPM-rewrite-linux",
                        "Trying to log into nijasc_ci_smoke"]:
             self.assertIn(needed, build, needed)
+        # The build must work without tpm/package-lock.json too (it is removed whenever the
+        # dependencies change): nothing in it may require that file.
+        self.assertNotIn("cache-dependency-path", build)
+        self.assertNotIn("cache: npm", build)
+        self.assertIn("npm install", build)
         ci = (support.REPO / ".github" / "workflows" / "ci.yml").read_text()
         for needed in ['python: ["3.9", "3.13"]', "python -m unittest discover -s tests",
                        "tools/check_commit.py --range", "uses: ./.github/actions/build-tpm"]:
