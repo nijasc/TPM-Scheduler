@@ -2762,6 +2762,25 @@
       h('div', { class: 'stack' }, live, choices, extra, error), { footer: apply });
   }
 
+  /* The report anybody may open (/public): on or off, and its address. */
+  function publicReportCard(field, view) {
+    const link = location.origin + '/public';
+    const on = field.value === true;
+    const toggle = switchControl(on, async (next) => {
+      await run(api('/api/settings', { changes: { public_report: next } }), next ? 'The public report is on.' : 'The public report is off.');
+      mountSettings(view);
+    });
+    toggle.setAttribute('aria-label', 'Share a public report');
+    return card('Public report', 'A page that needs no login: what the bots earned, as numbers and charts. Account names, skins, items and single flips are not on it, and coins are rounded.',
+      h('div', { class: 'stack' },
+        formRow('Share the report', 'Anybody who can reach this dashboard\'s address can open it. It has a button that makes a PDF of it.', toggle),
+        on ? h('div', { class: 'row' }, h('code', { class: 'grow truncate', text: link }),
+          button('Copy link', { variant: 'outline sm', onclick: async () => {
+            try { await navigator.clipboard.writeText(link); toast('Copied.'); } catch (_) { toast('Could not copy. Select the address and copy it by hand.', 'bad'); }
+          } }),
+          h('a', { class: 'btn sm', href: '/public', target: '_blank', rel: 'noopener' }, icon('external'), 'Open')) : null));
+  }
+
   async function mountSettings(view) {
     view.dataset.kind = 'settings';
     fill(view, h('div', { class: 'empty', text: 'Loading…' }));
@@ -2772,7 +2791,9 @@
     const about = h('div', { id: 'about-update' });
     renderAbout(about);
     const changes = {};
-    const rows = data.fields.map((field) => {
+    // The public report has a card of its own: it is switched at once, and comes with its link.
+    const shared = data.fields.find((field) => field.key === 'public_report');
+    const rows = data.fields.filter((field) => field !== shared).map((field) => {
       let control;
       if (field.kind === 'bool') {
         control = switchControl(field.value, (next) => { changes[field.key] = next; });
@@ -2798,6 +2819,7 @@
           if (await run(api('/api/settings', { changes }), 'Saved.')) mountSettings(view);
         } })),
       tunnelCard(tunnelInfo, view),
+      shared ? publicReportCard(shared, view) : null,
       card('About nijasc-tpm', 'This program. New versions are offered at the top of the page.', about, {
         footer: [button('Update everything', { variant: 'sm', icon: 'download', onclick: updateEverything }),
           button('Look for updates now', { variant: 'outline sm', icon: 'refresh', onclick: async () => {

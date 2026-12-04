@@ -97,7 +97,7 @@ class FixtureSet:
     name = ""
     asked = ()
     extra = {}      # further answers: the name they are kept under -> what is really asked (set by prepare)
-    extra_settings = {"network_checks": True, "check_for_updates": True, "screenshot_every": "off"}
+    extra_settings = {"network_checks": True, "check_for_updates": True, "screenshot_every": "off", "public_report": True}
     tunables = {"self_check_delay": 0.05}
 
     def before_start(self):
@@ -151,7 +151,7 @@ class FixtureSet:
         now = time.time()
         # its worth, written down three times while it grew
         for age, purse in ((1300, 83_000_000), (700, 85_500_000), (0, 87_322_384)):
-            support.write_panel(paths, name, purse=purse)
+            support.write_panel(paths, name, purse=purse, rank="MVP+")
             instance._panel_cache = None
             instance.sample_worth(now - age)
         instance.clock.spans.insert(0, [now - 2000, now - 100])      # it flipped for a good half hour before
@@ -166,7 +166,7 @@ class FixtureSet:
 
 
 ONE_ACCOUNT = ("/api/session", "/api/state", "/api/items", "/api/worth", "/api/flipping", "/api/screens", "/api/network", "/api/settings",
-               "/api/tunnel", "/api/account", "/api/tpm-config", "/api/update")
+               "/api/tunnel", "/api/account", "/api/tpm-config", "/api/update", "/api/public")
 
 
 class OneAccount(FixtureSet, WebBase):
@@ -221,7 +221,8 @@ class HarnessTests(unittest.TestCase):
         checks = (web / "dashboard.test.js").read_text(encoding="utf-8")
         jscheck.check(checks)
         for needed in ["require('jsdom')", "'fixtures.json'", "window.eval(SCRIPT)", "window.addEventListener('error',",
-                       "process.on('unhandledRejection',", "the recorded data has no answer to that"]:
+                       "process.on('unhandledRejection',", "the recorded data has no answer to that",
+                       "window.eval(PUBLIC_SCRIPT)", "ANSWERS.two['/api/public']"]:      # the public report's script is run as well
             self.assertIn(needed, checks, needed)
         package = json.loads((web / "package.json").read_text(encoding="utf-8"))
         self.assertIn("jsdom", package["devDependencies"])

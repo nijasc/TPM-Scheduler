@@ -22,6 +22,9 @@ const SCRIPT = fs.readFileSync(path.join(WEB, 'app.js'), 'utf8');
 // The script is run by hand below (jsdom does not fetch it), so its tag is taken out.
 const PAGE = fs.readFileSync(path.join(WEB, 'index.html'), 'utf8').replace('<script src="/app.js"></script>', '');
 const ANSWERS = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures.json'), 'utf8'));
+// The public report is a page of its own, with a script of its own.
+const PUBLIC_SCRIPT = fs.readFileSync(path.join(WEB, 'public.js'), 'utf8');
+const PUBLIC_PAGE = fs.readFileSync(path.join(WEB, 'public.html'), 'utf8').replace('<script src="/public.js"></script>', '');
 const ORIGIN = 'https://tpm.example';
 
 // A promise of the page that failed with nobody waiting for it ends up here; every check looks.
@@ -174,7 +177,7 @@ const PAGES = [
     ['Network', ['What holds the bot back', 'Ping to Hypixel']],
     ['Console', ['TPM console', 'Quick commands:']],
     ['Screenshots', ['Take screenshot', 'Library', 'Asked for', 'Auction House', 'Purse:']],
-    ['Settings', ['Scheduler settings', 'Reaching the dashboard', 'About nijasc-tpm']],
+    ['Settings', ['Scheduler settings', 'Reaching the dashboard', 'Public report', 'Share the report', 'About nijasc-tpm']],
     ['Accounts', ['Every account is a bot of its own', 'Minecraft account', 'Coflnet account']],
     ['TPM config', ['Save and restart TPM']],
     ['Coflnet', ['Flip settings', 'Premium Plus', 'Plans', 'Read from Coflnet']],
@@ -480,4 +483,109 @@ test('an account is added and removed under Settings', async () => {
         await pause(60);
         assert.deepStrictEqual(dashboard.posted().map((request) => request.body), [{ action: 'remove', instance: 'main' }]);
     });
+});
+
+// ------------------------------------------------------------- the public report
+
+/* The page anybody may open, with what its one request is answered. */
+async function publicPage(answer, status = 200) {
+    const page = { problems: [], requests: [], printed: 0 };
+    const virtualConsole = new VirtualConsole();
+    virtualConsole.on('jsdomError', (error) => {
+        const kind = error && error.type;
+        if (kind === 'not-implemented' || kind === 'unhandled-exception') return;
+        page.problems.push(error);
+    });
+    const dom = new JSDOM(PUBLIC_PAGE, { url: ORIGIN + '/public', runScripts: 'outside-only', pretendToBeVisual: true, virtualConsole: virtualConsole });
+    const window = page.window = dom.window;
+    page.document = window.document;
+    window.addEventListener('error', (event) => { page.problems.push(event.error || new Error(String(event.message))); });
+    window.matchMedia = () => ({ matches: true, addEventListener() {}, removeEventListener() {} });
+    window.print = () => { page.printed += 1; };
+    window.fetch = async (address, init) => {
+        page.requests.push({ address: String(address), init: init || {} });
+        const copy = JSON.parse(JSON.stringify(answer));
+        return { ok: status === 200, status: status, json: async () => copy };
+    };
+    window.eval(PUBLIC_SCRIPT);
+    await pause(40);
+    page.press = async (label) => {
+        const found = Array.from(page.document.querySelectorAll('button')).find((entry) => entry.textContent.trim() === label);
+        assert.ok(found, 'the report has no button "' + label + '"');
+        found.click();
+        await pause(40);
+    };
+    return page;
+}
+
+test('the public report shows numbers and charts, and nothing that says whose they are', async () => {
+    const told = ANSWERS.two['/api/public'];
+    assert.ok(told && told.accounts.length === 2 && told.line.length >= 2 && told.accounts.some((account) => account.rank === 'MVP+'), 'the recorded data has no report to show');
+    const page = await publicPage(told);
+    try {
+        const text = () => page.document.body.textContent;
+        for (const words of ['Flipping report', 'Today', '2 accounts', 'Profit', 'Per hour', 'Flipping time', 'Flips', 'Worth', 'Flips per day', 'Accounts', 'Export PDF', 'Coins are rounded']) {
+            assert.ok(text().includes(words), 'the report does not say "' + words + '"');
+        }
+        // the worth as a line with both ends marked, and two bars for every day
+        const charts = page.document.querySelectorAll('svg.linechart');
+        assert.strictEqual(charts.length, 2);
+        assert.ok(charts[0].querySelector('path.series-line') && charts[0].querySelectorAll('circle.dot').length === 2, 'the worth has no line');
+        assert.strictEqual(charts[1].querySelectorAll('rect.bar-bought').length, told.days.length);
+        assert.strictEqual(charts[1].querySelectorAll('rect.bar-sold').length, told.days.length);
+        // every account: its place, a face that is nobody's, and a bar with nothing in it and nothing under it
+        const rows = Array.from(page.document.querySelectorAll('.account'));
+        assert.deepStrictEqual(rows.map((row) => row.querySelector('.position').textContent), ['#1', '#2']);
+        for (const row of rows) {
+            const bar = row.querySelector('.redacted');
+            assert.ok(bar, 'an account has no bar where its name would be');
+            assert.strictEqual(bar.childNodes.length, 0);
+            assert.strictEqual(bar.getAttribute('title'), null);
+            assert.ok(row.querySelector('svg.face rect'), 'an account has no face');
+        }
+        assert.deepStrictEqual(rows.map((row) => (row.querySelector('.rank') ? row.querySelector('.rank').textContent : '')).sort(), ['', '[MVP+]']);
+        // the names of the accounts the data was recorded from are nowhere: not in the text, not in an attribute
+        const all = page.document.documentElement.outerHTML;
+        for (const name of ['Notch', 'Steve', 'notch', 'steve', 'tpm-server', 'Hyperion']) assert.ok(!all.includes(name), 'the report contains "' + name + '"');
+        // nothing is loaded from anywhere, and nothing leads anywhere
+        assert.strictEqual(page.document.querySelectorAll('img, a, iframe, form, input').length, 0);
+        assert.deepStrictEqual(page.requests.map((request) => [request.address, request.init.credentials]), [['/api/public', 'omit']]);
+        // another period is asked for
+        await page.press('7 days');
+        assert.deepStrictEqual(page.requests.map((request) => request.address), ['/api/public', '/api/public?span=7d']);
+        // "Export PDF" prints the page, which a browser can do into a file
+        await page.press('Export PDF');
+        assert.strictEqual(page.printed, 1);
+        // on paper it is light, whatever the device is set to
+        assert.strictEqual(page.document.documentElement.dataset.theme, 'dark');
+        page.window.dispatchEvent(new page.window.Event('beforeprint'));
+        assert.strictEqual(page.document.documentElement.dataset.theme, 'light');
+        page.window.dispatchEvent(new page.window.Event('afterprint'));
+        assert.strictEqual(page.document.documentElement.dataset.theme, 'dark');
+        assert.deepStrictEqual(page.problems.map((problem) => (problem && problem.stack) || String(problem)), []);
+    } finally {
+        page.window.close();
+    }
+});
+
+test('a report with nothing known yet, and no report at all', async () => {
+    const empty = { v: 1, span: 'today', spans: [['today', 'Today'], ['7d', '7 days'], ['30d', '30 days']], at: 1800000000, since: 1799950000,
+        totals: { profit: null, per_hour: null, seconds: 0, worth: null, start: null, bought: 0, sold: 0, earned: 0 },
+        line: [], days: [{ day: '2027-01-15', bought: 0, sold: 0, earned: 0 }], accounts: [{ n: 1, rank: null, worth: null, profit: null, per_hour: null, seconds: 0, bought: 0, sold: 0 }] };
+    let page = await publicPage(empty);
+    try {
+        const text = page.document.body.textContent;
+        for (const words of ['Flipping report', '1 account', 'The line starts once the worth was written down twice']) assert.ok(text.includes(words), 'the empty report does not say "' + words + '"');
+        assert.deepStrictEqual(page.problems, []);
+    } finally {
+        page.window.close();
+    }
+    page = await publicPage({ error: 'There is no public report here.' }, 404);
+    try {
+        assert.ok(page.document.body.textContent.includes('There is no public report here.'));
+        assert.strictEqual(page.document.querySelectorAll('button').length, 0);
+        assert.deepStrictEqual(page.problems, []);
+    } finally {
+        page.window.close();
+    }
 });
