@@ -155,7 +155,9 @@ The top row has five places; what belongs together shares one of them and is rea
 small row below it.
 
 - **Overview**: only what you look at every time. State, account and uptime with the buttons
-  for pause, restart and **Update**; three numbers (purse, on auction, total); today in one
+  for pause, restart and **Update**; three numbers (purse, on auction, total); **how long the
+  bot flipped**, what that earned and what it makes per hour, over the line of its worth (see
+  [flipping time](#flipping-time-and-profit-per-hour)); today in one
   line; the **inventory**, laid out as in the game, where pressing items chooses them for
   selling; and the latest flips with picture, price and profit (estimated when bought, real
   once sold), each linked to its auction on Coflnet.
@@ -271,6 +273,30 @@ Things to know before switching it on:
   whose cost is not known. It still refuses a known loss unless `allowLoss` is set.
 
 This needs a TPM newer than 2.3.0; with an older one the tab says so and the Overview shows no purse.
+
+### Flipping time and profit per hour
+
+The card *Flipping* on the Overview answers one question: what does an hour of flipping earn?
+
+| Figure | What it is |
+| --- | --- |
+| Flipping time | How long the bot was able to flip in the period: on its island (or in the hub, without a cookie), past its start-up, and connected to Coflnet. The lobby, the way to the island, restarts, pauses and kicks do not count. TPM says the moment this changes, so the time is exact and not an estimate from samples |
+| Profit | What the account is worth at the end of the period minus what it was worth at the start: purse plus everything on the auction house at its asking price |
+| Per hour | That profit divided by the flipping time between those two moments. Shown after ten minutes of flipping; before that one sale would read as millions per hour |
+
+The line below is the worth from the start of the period to its end, with both marked.
+*Today* starts at midnight, the other two periods seven and thirty days back.
+
+Two things to know when reading it. The worth counts auctions at what they ask, so a profit is
+partly a promise until the items sell (what sales really earned is under
+[how profit is counted](#how-profit-is-counted)). And coins you move in or out of the account
+yourself show up as profit or loss: the dashboard cannot tell them from flips.
+
+With several accounts and all of them shown, the time is how long at least one of them flipped
+and the worth is that of all together.
+
+It needs the TPM that comes with this version; an older one counts as flipping whenever it is
+online and connected to Coflnet.
 
 ### How profit is counted
 
@@ -495,7 +521,7 @@ TPM-<version>-linux   the TPM program
 logs/  SavedData/     written by TPM (SavedData/panel-<account>.json is what the Items tab shows)
 .minecraft/           the saved Microsoft login (TPM runs with this folder as its home)
 .cloudflared/         tunnel credentials, when you use your own domain
-.nijasc-tpm/          control socket, logs, statistics, dashboard password hash, cloudflared
+.nijasc-tpm/          control socket, logs, statistics, flipping time, dashboard password hash, cloudflared
 accounts/<name>/      every further account: a folder like this one for it alone (config.json5,
                       logs/, SavedData/, .minecraft/, .nijasc-tpm/ with its console log and
                       statistics, and a link to the TPM program)
