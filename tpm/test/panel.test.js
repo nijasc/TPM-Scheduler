@@ -279,7 +279,8 @@ test('purse, slots and inventory are written to the file the dashboard reads', a
     cofl.emit('jsonSettings', { type: 'settings', data: 'not json' });
     cofl.emit('jsonSettings', null);
     assert.deepStrictEqual(read().cofl.settings.main, { minProfit: 500000, finders: 'Sniper' });
-    assert.deepStrictEqual(fs.readdirSync(path.dirname(made.file)), ['panel-Tester.json']);     // no temporary file is left
+    // no temporary file is left: the panel's data, and next to it what is on the screen (Screen.js)
+    assert.deepStrictEqual(fs.readdirSync(path.dirname(made.file)).sort(), ['panel-Tester.json', 'screen-Tester.json']);
 });
 
 test('nothing is written before the bot is in the game', () => {
