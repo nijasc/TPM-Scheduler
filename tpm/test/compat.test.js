@@ -109,6 +109,18 @@ test('item components read like the 1.8 tag', () => {
     assert.strictEqual(compat.nbtOf(price), tag);        // built once per item
 });
 
+test('colours given as #rrggbb leave nothing behind in names and prices', () => {
+    fakeBot();
+    const line = compound({ text: text('Sold for: '), color: text('#55ff55'), extra: { type: 'list', value: { type: 'compound', value: [{ text: text('5,000 coins'), color: text('#ffaa00') }] } } });
+    const sold = item('gold_block', [{ type: 'custom_name', data: line }, { type: 'lore', data: [line] }]);
+    const tag = compat.nbtOf(sold);
+    const strip = (value) => value.replace(/§./g, '');
+    assert.strictEqual(strip(tag.value.display.value.Name.value), 'Sold for: 5,000 coins');
+    assert.strictEqual(strip(tag.value.display.value.Lore.value.value[0]), 'Sold for: 5,000 coins');
+    assert.strictEqual(strip(compat.legacyText(line)).replace(/\D/g, ''), '5000');
+    assert.strictEqual(compat.plainText(line), 'Sold for: 5,000 coins');
+});
+
 test('SkyBlock data one level down, other name components and bare items', () => {
     fakeBot();
     const nested = item('diamond_sword', [{ type: 'minecraft:custom_data', data: compound({ ExtraAttributes: compound({ id: text('ASPECT_OF_THE_END') }) }) }]);

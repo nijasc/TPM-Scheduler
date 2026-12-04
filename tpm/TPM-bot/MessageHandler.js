@@ -1,5 +1,5 @@
 const { logmc, getPrefix, debug } = require("../logger.js");
-const { isChat, legacyWindow } = require('./Compat.js');
+const { isChat, legacyWindow, legacyText } = require('./Compat.js');
 const { sendDiscord, stripItemName, nicerFinders, formatNumber, addCommasToNumber, onlyNumbers, betterOnce, sleep, IHATECLAIMINGTAXES, noColorCodes } = require('./Utils.js');
 const { config } = require('../config.js');
 const { webhookFormat, blockUselessMessages, useItemImage } = config;
@@ -330,7 +330,7 @@ class MessageHandler {
                 }
             }
 
-            if (!sentMessage) logmc(`${getPrefix(this.ign)}${message.toMotd()}`);
+            if (!sentMessage) logmc(`${getPrefix(this.ign)}${legacyText(message)}`);
 
         })
 

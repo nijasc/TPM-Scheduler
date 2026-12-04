@@ -82,10 +82,13 @@ function plainText(value) {
     }
 }
 
-/* The text with § colour codes, the way 1.8 stored item names and lore. */
+/* The text with § colour codes, the way 1.8 stored item names and lore. Current versions
+   also know colours given as #rrggbb, which would be written as "§#rrggbb": TPM strips
+   codes as "§ plus one character" and would leave "rrggbb" standing inside names and,
+   worse, inside prices. Those colours are dropped. */
 function legacyText(value) {
     const message = toMessage(value);
-    if (message) return message.toMotd();
+    if (message) return message.toMotd().replace(/§#[0-9a-fA-F]{6}/g, '');
     return typeof value === 'string' ? value : '';
 }
 
