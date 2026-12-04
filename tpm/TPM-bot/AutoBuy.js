@@ -451,8 +451,9 @@ class AutoBuy {
                         try {
                             var { weirdItemName, pricePaid, tag } = relistObject[auctionID]; //ew var
                         } catch {
-                            var weirdItemName = auctionID; //ew var
+                            var weirdItemName = current.action.name || auctionID; //ew var
                             var pricePaid = 0; //ew var
+                            var tag = current.action.tag;
                         }
                         let profit = IHATETAXES(price) - pricePaid;
                         this.relist.listAuction(auctionID, price, profit, weirdItemName, tag, time || null, true, inv);

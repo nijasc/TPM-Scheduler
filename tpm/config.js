@@ -135,6 +135,14 @@ const defaultConfig = `{
     //on any auction. True = TPM places that one bid by itself (it costs those few coins if nobody outbids it).
     "autoVerify": true,
 
+    //Item tags that the dashboard's "Sell inventory" never lists, for example ["HYPERION", "TERMINATOR"].
+    //Stacks, soulbound items, the SkyBlock menu and booster cookies are never listed anyway.
+    "sellInventoryKeep": [],
+
+    //How often (minutes) the bot looks at its own auctions so that the dashboard is up to date. It takes about
+    //two seconds, during which flips wait. 0 = only when you press Refresh on the dashboard.
+    "panelRefreshMinutes": 30,
+
     //Remote control through a TPM backend (the Discord bot of the original TPM). Leave this empty:
     //whoever runs the server you put here is sent your webhook and can control this bot.
     //Example: "wss://example.com:1241"

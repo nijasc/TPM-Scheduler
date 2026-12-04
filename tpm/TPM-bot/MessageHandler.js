@@ -50,6 +50,7 @@ class MessageHandler {
         this.updateBought = updateBought;
         this.tpm = tpm;
         this.webhookObject = {};//"itemName:pricePaid"
+        this.panel = null;//nijasc-tpm: set by AhBot (Panel.js)
         this.relistObject = {};//auctionID. Using a different object ensures that it never lists for the wrong price
         this.soldObject = {};//"itemName:target"
         this.firstGui = null;
@@ -236,6 +237,8 @@ class MessageHandler {
                     return;
                 }
                 const auctionID = clickEvent.replace('/viewauction ', '').replace(/-/g, '');
+                flipLine('sold', { tag: object?.itemTag, auction: auctionID, price: price, profit: object?.profit });
+                if (this.panel) this.panel.sold(item, price);
                 if (!object) {
                     this.soldObject[`${stripItemName(item)}:${IHATECLAIMINGTAXES(price)}`] = { auctionID };//allows for cofl link in webhook
                     debug(`added sold object ${stripItemName(item)}:${Math.round(IHATECLAIMINGTAXES(price))} ${auctionID}`);
@@ -267,7 +270,7 @@ class MessageHandler {
                 if (object?.itemTag) {
                     thumbnail = `https://sky.coflnet.com/static/icon/${object.itemTag}`;
                 }
-                flipLine('sold', { tag: object?.itemTag, auction: object?.auctionID, price: priceNoCommas, profit: object?.profit });
+                if (this.panel) this.panel.collected(item);
                 this.relist.declineSoldAuction();
                 setTimeout(() => {
                     sendDiscord({

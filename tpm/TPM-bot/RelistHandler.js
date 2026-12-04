@@ -56,6 +56,8 @@ class RelistHandler {
         this.savedData = state.getFile("SavedData", `${bot.uuid}.json`);
         this.savedItems = [];
         this.gettingReady = false;
+        this.forceRelist = new Set();//nijasc-tpm: expired auctions the dashboard asked to list again, whatever the config says
+        this.panel = null;//nijasc-tpm: set by AhBot (Panel.js)
         this.getReady();
 
         this.removeExpiredAuction = this.removeExpiredAuction.bind(this);
@@ -128,6 +130,7 @@ class RelistHandler {
                     debug(`Got AH, opening bids menu`);
                     bot.betterClick(15);
                     await betterOnce(bot, 'windowOpen');
+                    if (this.panel) this.panel.sawAuctions(bot.currentWindow);//nijasc-tpm: for the dashboard
                     let claimAll = null;
                     let soldAuctions = [];//if there's no cauldron we click this
                     let expiredAuctons = [];
@@ -421,6 +424,7 @@ class RelistHandler {
             state.set(null);
             state.setAction();
             this.currentAuctions++;
+            if (this.panel) this.panel.listed({ name: weirdItemName, tag: tag, uuid: itemUuid, price: listPrice, hours: listingTime, count: itemCount });//nijasc-tpm
 
             this.tpm.send(JSON.stringify({
                 type: "listed",
@@ -934,19 +938,18 @@ class RelistHandler {
                     debug(`Got item to remove! ${slot.slot}`);
                     bot.betterClick(slot.slot);
                     //sendDiscord(, bot.head, false)
-                    if (relistExpired) {
+                    if (relistExpired || this.forceRelist.delete(itemUuid)) {//nijasc-tpm: or asked for from the dashboard
                         try {
                             let newPrice;
                             if (relistMode === '1') {
                                 newPrice = await this.getNbtPrice(slot);
                             } else {
                                 const percent = parseFloat(relistMode.split(':')[1]) / 100;
-                                console.log(percent);
-                                console.log(relistMode);
                                 newPrice = price * percent;
                             }
                             debug(newPrice);
-                            console.log(newPrice);
+                            //nijasc-tpm: no price, no listing
+                            if (!Number.isFinite(newPrice) || newPrice < 500) throw new Error(`No usable price to list ${name} again (${newPrice})`);
                             sendDiscord({
                                 title: 'Removed Expired Auction',
                                 color: 13320532,

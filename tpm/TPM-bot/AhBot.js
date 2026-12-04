@@ -12,6 +12,7 @@ const RelistHandler = require('./RelistHandler.js');
 const BankHandler = require("./BankHandler.js");
 const { startTelemetry } = require('./Telemetry.js');
 const { CoflVerifier } = require('./Verify.js');
+const { Panel } = require('./Panel.js');
 const { reasonText } = require('./Compat.js');
 const { webhookFormat, useItemImage } = config;
 
@@ -36,6 +37,8 @@ class AhBot {
         this.start = Date.now();
         this.destroyBot = destroyBot;
         this.safeIgn = safeIgn;
+        this.panel = null;
+        this.verifier = null;
 
         this.updateBought = this.updateBought.bind(this);
         this.updateSold = this.updateSold.bind(this);//this whole binding thing is getting annoying
@@ -63,6 +66,14 @@ class AhBot {
         const bank = new BankHandler(bot, state);
 
         const autoBuy = new AutoBuy(bot, webhook, coflSocket, ign, state, relist, bank);
+
+        try {//nijasc-tpm: purse, inventory and auctions for the dashboard, and its buttons (/nt)
+            this.panel = new Panel(bot, bot.username || ign, state, relist, coflSocket, island);
+            relist.panel = this.panel;
+            webhook.panel = this.panel;
+        } catch (e) {
+            debug(`Could not start the dashboard data: ${e}`);
+        }
 
         try {//nijasc-tpm: answers Coflnet's "verify by bidding <n>" by itself
             this.verifier = new CoflVerifier(bot, state, island, coflSocket);
@@ -176,7 +187,11 @@ class AhBot {
                 break;
             case "checkBids": {
                 this.relist.checkBids();
+                break;
             }
+            case "/nt"://nijasc-tpm: what the dashboard's buttons send
+                if (this.panel) this.panel.command(message);
+                break;
         }
     }
 

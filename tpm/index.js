@@ -278,6 +278,7 @@ function askUser() {
         if (getIgns().length !== 1) {
             let prefix = args[0].toLowerCase().trim();
             let askPrefix = askPrefixes[prefix];
+            if (!askPrefix) askPrefix = getIgns().find(name => name.toLowerCase() === prefix);//nijasc-tpm: the full name always works
             args.shift();
             if (askPrefix) {
                 bot = bots[askPrefix];
@@ -288,6 +289,8 @@ function askUser() {
             }
         } else {
             bot = bots[getIgns()[0]];
+            //nijasc-tpm: with one account the name in front is optional, so "Name /stats" works with one and with many
+            if (args.length > 1 && args[0].toLowerCase() === String(getIgns()[0]).toLowerCase()) args.shift();
         }
         let message = args.slice(1).join(' ');
         if (bot) bot.handleTerminal(args[0], message);

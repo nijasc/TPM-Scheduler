@@ -1,0 +1,520 @@
+// nijasc-tpm: checks of TPM-bot/Panel.js, which writes down what the dashboard shows
+// (purse, inventory, auctions, Coflnet's settings), does what its buttons ask for and
+// frees a bot that got stuck. Run by CI before every build, from an empty folder.
+
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { EventEmitter } = require('node:events');
+
+const registry = require('prismarine-registry')('26.1');
+const compat = require('../TPM-bot/Compat.js');
+const { Panel, itemView, keepReason, itemKey, fingerprint, auctionView, settingsView, finderNames, readPurse, coins } = require('../TPM-bot/Panel.js');
+
+function text(value) {
+    return { type: 'string', value: value };
+}
+
+function compound(value) {
+    return { type: 'compound', value: value };
+}
+
+/* An item as the server sends it: a name, lore lines and SkyBlock data. */
+function thing(kind, name, lore, data, count = 1) {
+    const components = [{ type: 'custom_name', data: text(name) }, { type: 'lore', data: (lore || []).map(text) }];
+    if (data) {
+        const fields = {};
+        for (const key of Object.keys(data)) fields[key] = text(data[key]);
+        components.push({ type: 'custom_data', data: compound(fields) });
+    }
+    return { type: 1, count: count, metadata: 0, nbt: null, name: kind, displayName: kind, stackSize: 64, components: components };
+}
+
+function menu(title, slots, size = 54) {
+    const list = new Array(size + 36).fill(null);
+    for (const key of Object.keys(slots)) {
+        list[key] = slots[key];
+        list[key].slot = Number(key);
+    }
+    return { id: 9, title: text(title), slots: list, inventoryStart: size };
+}
+
+const ACTIVE = ['§7Some lore', '', '§8-----------------', '§7Seller: §b[MVP§c+§b] Tester', '§7Buy it now: §61,250,000 coins', '', '§7Ends in: §e5h 30m 10s', '', '§eClick to inspect!'];
+const SOLD = ['§7Seller: §bTester', '§7Sold for: §6900,000 coins', '§7Buyer: §a[VIP] Someone', '', '§7Status: §aSold!', '', '§eClick to inspect!'];
+const EXPIRED = ['§7Seller: §bTester', '§7Buy it now: §62,000,000 coins', '', '§7Status: §cExpired!', '', '§eClick to inspect!'];
+
+function fakeState(start = null) {
+    return {
+        value: start,
+        queue: [],
+        actions: 0,
+        get() { return this.value; },
+        set(next) { this.value = next; },
+        setAction() { this.actions++; },
+        queueAdd(action, state, priority) { this.queue.push({ action: action, state: state, priority: priority }); }
+    };
+}
+
+function fakeRelist() {
+    return {
+        currentAuctions: 3,
+        maxSlots: 14,
+        useRelist: true,
+        ready: true,
+        forceRelist: new Set(),
+        getItemUuid(item) {
+            const view = itemView(item);
+            return view ? itemKey(view) : null;
+        },
+        sillyPriceAlg(median, volume, lbin) {
+            return Math.min(median, lbin);
+        }
+    };
+}
+
+/* A bot on its island with an inventory and a scripted auction house. */
+function panelBot(options = {}) {
+    const client = new EventEmitter();
+    client.write = () => { };
+    const bot = new EventEmitter();
+    bot._client = client;
+    bot.registry = registry;
+    bot.currentWindow = null;
+    bot.username = 'Tester';
+    bot.said = [];
+    bot.clicks = [];
+    compat.setup(bot);
+    bot.inventory = { slots: new Array(46).fill(null) };
+    const inventory = options.inventory || {};
+    for (const key of Object.keys(inventory)) {
+        bot.inventory.slots[key] = inventory[key];
+        inventory[key].slot = Number(key);
+    }
+    bot.scoreboard = options.scoreboard === null ? null : {
+        sidebar: {
+            items: (options.scoreboard || ['§fSkyBlock', 'Purse: §687,322,384 §e(+5)', 'Bits: 1,000']).map((line, index) => ({
+                name: `entry${index}`,
+                displayName: { getText: () => `${line}entry${index}` }
+            }))
+        }
+    };
+    const open = (window) => setTimeout(() => {
+        bot.currentWindow = window;
+        bot.emit('windowOpen', window);
+    }, 3);
+    const auctions = options.auctions === undefined ? { 10: thing('diamond_sword', '§6Hyperion', ACTIVE, { id: 'HYPERION', uuid: 'aaaa1111-2222' }) } : options.auctions;
+    bot.chat = (message) => {
+        bot.said.push(message);
+        if (message !== '/ah') return;
+        if (options.ahMenu) return open(options.ahMenu());
+        const button = auctions ? thing('golden_horse_armor', '§aManage Auctions') : thing('golden_horse_armor', '§aCreate Auction');
+        open(menu('Auction House', { 11: thing('gold_block', '§aAuctions Browser'), 15: button }));
+    };
+    bot.betterClick = (slot) => {
+        const title = compat.windowTitle(bot.currentWindow ? bot.currentWindow.title : null);
+        bot.clicks.push(`${title}:${slot}`);
+        if (title === 'Auction House' && slot === 15) open(options.manageMenu ? options.manageMenu() : menu('Manage Auctions', auctions || {}));
+    };
+    bot.betterWindowClose = () => { bot.currentWindow = null; };
+    return bot;
+}
+
+function panel(bot, options = {}) {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'panel-'));
+    const state = options.state || fakeState();
+    const cofl = new EventEmitter();
+    const asked = [];
+    const relist = options.relist || fakeRelist();
+    const made = new Panel(bot, 'Tester', state, relist, { getWs: () => cofl, handleCommand: (command) => asked.push(command) },
+        { onIslandCheck: () => options.onIsland !== false }, {
+            folder: folder,
+            timers: false,
+            pause: () => new Promise((resolve) => setTimeout(resolve, 1)),
+            fetchPrice: options.fetchPrice || (async () => ({ median: 1000000, volume: 5, lbin: 900000 }))
+        });
+    const read = () => JSON.parse(fs.readFileSync(path.join(folder, 'panel-Tester.json'), 'utf8'));
+    return { panel: made, state: state, cofl: cofl, relist: relist, asked: asked, read: read, folder: folder };
+}
+
+test('amounts, colours and the item data are read from an item', () => {
+    panelBot();
+    assert.strictEqual(coins('§7Buy it now: §61,250,000 coins'), 1250000);
+    assert.strictEqual(coins('Top bid: 1 coin'), 1);
+    assert.strictEqual(coins('Ends in: 5h'), null);
+    assert.strictEqual(coins(null), null);
+    const sword = thing('diamond_sword', '§6Heroic Hyperion §6✪✪', ['§7Damage: §c+500'], { id: 'HYPERION', uuid: 'aaaa1111-2222-3333' });
+    assert.deepStrictEqual(itemView(sword, 12), { slot: 12, kind: 'diamond_sword', name: 'Heroic Hyperion ✪✪', color: '6', count: 1, tag: 'HYPERION', uuid: 'aaaa1111-2222-3333' });
+    assert.strictEqual(itemKey(itemView(sword, 12)), 'aaaa1111-2222-3333');
+    assert.strictEqual(fingerprint(itemView(sword, 12)), 'aaaa1111');
+    const stack = thing('paper', '§fEnchanted Paper', [], { id: 'ENCHANTED_PAPER' }, 16);
+    assert.strictEqual(itemKey(itemView(stack, 9)), 'ENCHANTED_PAPER');
+    assert.strictEqual(fingerprint(itemView(stack, 9)), 'ENCHANTE');
+    assert.strictEqual(itemView(null, 3), null);
+    assert.strictEqual(itemView(undefined, 3), null);
+    const bare = { name: 'stone', displayName: 'Stone', count: 3, components: [] };
+    assert.deepStrictEqual(itemView(bare, 20), { slot: 20, kind: 'stone', name: 'Stone', color: '', count: 3, tag: '', uuid: '' });
+});
+
+test('what "sell inventory" leaves alone', () => {
+    panelBot();
+    const view = (tag, count = 1) => ({ tag: tag, count: count, name: 'x', uuid: '' });
+    assert.strictEqual(keepReason(view('HYPERION'), ['§7Damage']), '');
+    assert.strictEqual(keepReason(view(''), []), 'not a SkyBlock item');
+    assert.strictEqual(keepReason(view('SKYBLOCK_MENU'), []), 'the bot needs it');
+    assert.strictEqual(keepReason(view('BOOSTER_COOKIE'), []), 'the bot needs it');
+    assert.strictEqual(keepReason(view('ABIPHONE_XIII_PRO'), []), 'the bot needs it');
+    assert.strictEqual(keepReason(view('HYPERION'), ['§8§l* §8Co-op Soulbound §8§l*']), 'soulbound');
+    assert.strictEqual(keepReason(view('ENCHANTED_PAPER', 16), []), 'a stack (sell it by hand)');
+    assert.strictEqual(keepReason(view('TERMINATOR'), [], ['TERMINATOR']), 'on your keep list');
+    assert.strictEqual(keepReason(view('HYPERION'), undefined, 'not a list'), '');
+    assert.strictEqual(keepReason(null, []), 'not a SkyBlock item');
+});
+
+test('own auctions are read as running, sold or expired', () => {
+    panelBot();
+    const now = 1700000000000;
+    const active = auctionView(thing('diamond_sword', '§6Hyperion', ACTIVE, { id: 'HYPERION', uuid: 'u-1' }), 10, now);
+    assert.strictEqual(active.status, 'active');
+    assert.strictEqual(active.price, 1250000);
+    assert.strictEqual(active.bin, true);
+    assert.strictEqual(active.ends, Math.round((now + (5 * 3600 + 30 * 60 + 10) * 1000) / 1000));
+    assert.strictEqual(active.name, 'Hyperion');
+    assert.strictEqual(active.tag, 'HYPERION');
+    assert.strictEqual(active.slot, 10);
+    const sold = auctionView(thing('golden_axe', '§5Treecapitator', SOLD, { id: 'TREECAPITATOR_AXE' }), 11, now);
+    assert.deepStrictEqual([sold.status, sold.price, sold.buyer, sold.ends], ['sold', 900000, 'Someone', null]);
+    const expired = auctionView(thing('bow', '§6Terminator', EXPIRED, { id: 'TERMINATOR', uuid: 'u-3' }), 12, now);
+    assert.deepStrictEqual([expired.status, expired.price, expired.ends, expired.bin], ['expired', 2000000, null, true]);
+    const bids = auctionView(thing('stone', '§fJunk', ['§7Seller: §bTester', '§7Starting bid: §6500 coins', '', '§7Ends in: §e2d 3h'], { id: 'JUNK' }), 13, now);
+    assert.deepStrictEqual([bids.status, bids.price, bids.bin], ['active', 500, false]);
+    assert.strictEqual(bids.ends, Math.round((now + (2 * 86400 + 3 * 3600) * 1000) / 1000));
+    // buttons and filler are not auctions
+    assert.strictEqual(auctionView(thing('arrow', '§aGo Back', ['§7To Auction House']), 49, now), null);
+    assert.strictEqual(auctionView(null, 0, now), null);
+});
+
+test("Coflnet's settings are cut down to what a person reads", () => {
+    const view = settingsView({
+        minProfit: 500000, minProfitPercent: 5, minVolume: 2.5, maxCost: 0, lbin: false, onlyBin: true, fastMode: true,
+        publishedAs: 'GodflipperBETA', loadedVersion: '146', changer: 'user-1234', finders: 6, lastChange: null,
+        mod: { justProfit: true, soundOnFlip: false, format: 'x'.repeat(500), nested: { deep: 1 }, maxItemsInInventory: 1 },
+        visibility: { cost: true, sellerOpenBtn: false },
+        filters: { MinProfitPercentage: '>5' },
+        whitelist: [{ tag: 'HYPERION', displayName: '§6Hyperion', filter: { Stars: '5', nested: {} } }, null, 'text'],
+        blacklist: new Array(250).fill({ tag: 'JUNK', filter: {} })
+    });
+    assert.deepStrictEqual(view.main, {
+        minProfit: 500000, minProfitPercent: 5, minVolume: 2.5, maxCost: 0, lbin: false, onlyBin: true, fastMode: true,
+        publishedAs: 'GodflipperBETA', loadedVersion: '146', finders: 'Sniper, Sniper (median)'
+    });
+    assert.strictEqual(view.mod.justProfit, true);
+    assert.strictEqual(view.mod.maxItemsInInventory, 1);
+    assert.strictEqual(view.mod.format.length, 160);
+    assert.strictEqual(view.mod.nested, undefined);
+    assert.deepStrictEqual(view.visibility, { cost: true, sellerOpenBtn: false });
+    assert.deepStrictEqual(view.filters, { MinProfitPercentage: '>5' });
+    assert.deepStrictEqual(view.whitelist, { count: 3, items: [{ tag: 'HYPERION', name: 'Hyperion', filter: { Stars: '5' } }] });
+    assert.strictEqual(view.blacklist.count, 250);
+    assert.strictEqual(view.blacklist.items.length, 100);
+    assert.strictEqual(JSON.stringify(view).includes('user-1234'), false);
+    assert.strictEqual(settingsView(null), null);
+    assert.strictEqual(settingsView('text'), null);
+    assert.strictEqual(settingsView([]), null);
+    assert.strictEqual(finderNames(1 | 16 | 1024), 'Flipper, User, other (1024)');
+    assert.strictEqual(finderNames(0), 'none');
+    assert.strictEqual(finderNames('SNIPER, USER'), 'SNIPER, USER');
+    assert.strictEqual(finderNames(null), undefined);
+});
+
+test('the purse is read from the scoreboard without touching anything', () => {
+    assert.strictEqual(readPurse(panelBot()), 87322384);
+    assert.strictEqual(readPurse(panelBot({ scoreboard: ['Piggy: §6120'] })), 120);
+    assert.strictEqual(readPurse(panelBot({ scoreboard: ['§fSkyBlock', 'Bits: 5'] })), null);
+    assert.strictEqual(readPurse(panelBot({ scoreboard: null })), null);
+    assert.strictEqual(readPurse(null), null);
+});
+
+test('purse, slots and inventory are written to the file the dashboard reads', async () => {
+    const bot = panelBot({
+        inventory: {
+            9: thing('diamond_sword', '§6Hyperion', ['§7Damage'], { id: 'HYPERION', uuid: 'aaaa1111-2222' }),
+            10: thing('paper', '§fEnchanted Paper', [], { id: 'ENCHANTED_PAPER' }, 16),
+            44: thing('nether_star', '§aSkyBlock Menu §7(Click)', [], { id: 'SKYBLOCK_MENU' })
+        }
+    });
+    const { panel: made, read, cofl } = panel(bot);
+    made.lastScan = Date.now();         // no look at the auction house in this check
+    made.tick();
+    let data = read();
+    assert.strictEqual(data.v, 1);
+    assert.strictEqual(data.name, 'Tester');
+    assert.strictEqual(data.purse, 87322384);
+    assert.deepStrictEqual(data.slots, { used: 3, max: 14, relist: true });
+    assert.deepStrictEqual(data.inventory.items.map((entry) => [entry.slot, entry.tag, entry.count, entry.keep, entry.value]), [
+        [9, 'HYPERION', 1, '', null],
+        [10, 'ENCHANTED_PAPER', 16, 'a stack (sell it by hand)', null],
+        [44, 'SKYBLOCK_MENU', 1, 'the bot needs it', null]
+    ]);
+    assert.ok(Math.abs(data.at - Date.now() / 1000) < 5);
+    // prices arrive one item at a time
+    await made.priceOne();
+    await made.priceOne();
+    await made.priceOne();
+    made.tick();
+    data = read();
+    assert.deepStrictEqual(data.inventory.items.map((entry) => entry.value), [900000, 900000, null]);
+    // Coflnet's settings arrive as a message
+    cofl.emit('jsonSettings', { type: 'settings', data: JSON.stringify({ minProfit: 500000, finders: 2 }) });
+    cofl.emit('jsonSettings', { type: 'settings', data: 'not json' });
+    cofl.emit('jsonSettings', null);
+    assert.deepStrictEqual(read().cofl.settings.main, { minProfit: 500000, finders: 'Sniper' });
+    assert.deepStrictEqual(fs.readdirSync(path.dirname(made.file)), ['panel-Tester.json']);     // no temporary file is left
+});
+
+test('nothing is written before the bot is in the game', () => {
+    const bot = panelBot({ scoreboard: null });
+    bot.inventory = null;
+    const { panel: made, folder } = panel(bot);
+    made.lastScan = Date.now();
+    made.tick();
+    assert.deepStrictEqual(fs.readdirSync(folder), []);
+});
+
+test('a price that Coflnet does not have stays empty and is not asked for again at once', async () => {
+    let asked = 0;
+    const bot = panelBot({ inventory: { 9: thing('diamond_sword', '§6Hyperion', [], { id: 'HYPERION', uuid: 'aaaa1111-2222' }) } });
+    const { panel: made, read } = panel(bot, {
+        fetchPrice: async () => {
+            asked++;
+            throw new Error('offline');
+        }
+    });
+    made.lastScan = Date.now();
+    made.tick();
+    await made.priceOne();
+    await made.priceOne();
+    made.tick();
+    assert.strictEqual(asked, 1);
+    assert.strictEqual(read().inventory.items[0].value, null);
+});
+
+test('the auction house is looked at and the bot is given back', async () => {
+    const bot = panelBot({
+        auctions: {
+            10: thing('diamond_sword', '§6Hyperion', ACTIVE, { id: 'HYPERION', uuid: 'u-1' }),
+            11: thing('golden_axe', '§5Treecapitator', SOLD, { id: 'TREECAPITATOR_AXE', uuid: 'u-2' }),
+            12: thing('bow', '§6Terminator', EXPIRED, { id: 'TERMINATOR', uuid: 'u-3' }),
+            49: thing('arrow', '§aGo Back', ['§7To Auction House'])
+        }
+    });
+    const { panel: made, state, read, asked } = panel(bot);
+    assert.strictEqual(await made.refresh(), true);
+    assert.deepStrictEqual(bot.said, ['/ah']);
+    assert.deepStrictEqual(bot.clicks, ['Auction House:15']);
+    assert.strictEqual(bot.currentWindow, null);
+    assert.strictEqual(state.get(), null);
+    assert.deepStrictEqual(asked, ['/cofl get json']);
+    const data = read();
+    assert.deepStrictEqual(data.auctions.items.map((entry) => [entry.name, entry.status, entry.price]), [
+        ['Hyperion', 'active', 1250000], ['Treecapitator', 'sold', 900000], ['Terminator', 'expired', 2000000]
+    ]);
+    assert.strictEqual(data.note.ok, true);
+    assert.match(data.note.text, /3 auctions/);
+});
+
+test('an account without auctions has an empty list, and no menu is clicked', async () => {
+    const bot = panelBot({ auctions: null });
+    const { panel: made, state, read } = panel(bot);
+    assert.deepStrictEqual(await made.scanAuctions(), []);
+    assert.deepStrictEqual(bot.clicks, []);
+    assert.strictEqual(state.get(), null);
+    made.tick();
+    assert.deepStrictEqual(read().auctions.items, []);
+});
+
+test('a menu that is not the auction house costs one attempt, not the bot', async () => {
+    for (const options of [{ ahMenu: () => menu('SkyBlock Menu', { 13: thing('nether_star', '§aSkyBlock Menu') }) },
+        { manageMenu: () => menu('Create BIN Auction', { 13: thing('stone', '§7Click an item') }) }]) {
+        const bot = panelBot(options);
+        const { panel: made, state } = panel(bot);
+        assert.strictEqual(await made.scanAuctions(), null);
+        assert.strictEqual(bot.currentWindow, null);
+        assert.strictEqual(state.get(), null);
+        assert.strictEqual(made.data.auctions, null);
+    }
+});
+
+test('the bot is not taken while it is busy', async () => {
+    const bot = panelBot();
+    const { panel: made, state } = panel(bot, { state: fakeState('buying') });
+    assert.strictEqual(await made.visitAuctions(), null);
+    assert.deepStrictEqual(bot.said, []);
+    assert.strictEqual(state.get(), 'buying');
+});
+
+test('expired auctions are queued to be collected and listed again', async () => {
+    const bot = panelBot({
+        auctions: {
+            10: thing('diamond_sword', '§6Hyperion', ACTIVE, { id: 'HYPERION', uuid: 'u-1' }),
+            12: thing('bow', '§6Terminator', EXPIRED, { id: 'TERMINATOR', uuid: 'u-3' }),
+            13: thing('bow', '§6Juju Shortbow', EXPIRED, { id: 'JUJU_SHORTBOW', uuid: 'u-4' })
+        }
+    });
+    const { panel: made, state, relist, read } = panel(bot);
+    assert.strictEqual(await made.command('relist'), true);
+    assert.deepStrictEqual(state.queue, [{ action: 'u-3', state: 'expired', priority: 3 }, { action: 'u-4', state: 'expired', priority: 3 }]);
+    assert.deepStrictEqual([...relist.forceRelist], ['u-3', 'u-4']);
+    assert.strictEqual(state.get(), null);
+    assert.match(read().note.text, /2 expired auctions/);
+});
+
+test('nothing is queued when no auction has expired', async () => {
+    const bot = panelBot();
+    const { panel: made, state, relist, read } = panel(bot);
+    assert.strictEqual(await made.command('relist'), true);
+    assert.deepStrictEqual(state.queue, []);
+    assert.strictEqual(relist.forceRelist.size, 0);
+    assert.strictEqual(read().note.text, 'No expired auctions.');
+});
+
+function fullInventory() {
+    return {
+        9: thing('diamond_sword', '§6Hyperion', ['§7Damage'], { id: 'HYPERION', uuid: 'aaaa1111-2222' }),
+        10: thing('paper', '§fEnchanted Paper', [], { id: 'ENCHANTED_PAPER' }, 16),
+        11: thing('bow', '§6Terminator', ['§8* Soulbound *'], { id: 'TERMINATOR', uuid: 'bbbb1111-2222' }),
+        12: thing('golden_axe', '§5Treecapitator', [], { id: 'TREECAPITATOR_AXE', uuid: 'cccc1111-2222' }),
+        13: thing('stick', '§fCheap Stick', [], { id: 'CHEAP_STICK', uuid: 'dddd1111-2222' }),
+        20: { name: 'stone', displayName: 'Stone', count: 1, components: [] },
+        44: thing('nether_star', '§aSkyBlock Menu §7(Click)', [], { id: 'SKYBLOCK_MENU' })
+    };
+}
+
+function pricesByTag(item) {
+    const tag = itemView(item).tag;
+    if (tag === 'HYPERION') return { median: 900000000, volume: 5, lbin: 880000000 };
+    if (tag === 'TREECAPITATOR_AXE') return { median: 1200000, volume: 9, lbin: 1100000 };
+    if (tag === 'CHEAP_STICK') return { median: 120, volume: 50, lbin: 100 };
+    return null;
+}
+
+test('"sell all" lists what can be sold, with a price from Coflnet, and says what it left', async () => {
+    const bot = panelBot({ inventory: fullInventory() });
+    const { panel: made, state, read } = panel(bot, { fetchPrice: async (item) => pricesByTag(item) });
+    assert.strictEqual(await made.command('sell all'), true);
+    assert.deepStrictEqual(state.queue, [
+        { action: { price: 880000000, auctionID: 'aaaa1111-2222', inv: 'aaaa1111-2222', time: null, name: 'Hyperion', tag: 'HYPERION' }, state: 'listingNoName', priority: 10 },
+        { action: { price: 1100000, auctionID: 'cccc1111-2222', inv: 'cccc1111-2222', time: null, name: 'Treecapitator', tag: 'TREECAPITATOR_AXE' }, state: 'listingNoName', priority: 10 }
+    ]);
+    const note = read().note;
+    assert.strictEqual(note.ok, true);
+    assert.match(note.text, /^Listing 2 items for 881,100,000 coins in total\./);
+    assert.match(note.text, /Cheap Stick: worth less than 500 coins/);
+    assert.strictEqual(bot.said.length, 0);         // listing itself is done by TPM's own queue
+});
+
+test('chosen items are sold only if the slot still holds what the dashboard showed', async () => {
+    const bot = panelBot({ inventory: fullInventory() });
+    const { panel: made, state, read } = panel(bot, { fetchPrice: async (item) => pricesByTag(item) });
+    // 9 is right, 12 was something else when the page was drawn, 11 is soulbound, 30 is empty, "x" is nonsense
+    assert.strictEqual(await made.command('sell 9:aaaa1111 12:ffff0000 11:bbbb1111 30:aaaa1111 x'), true);
+    assert.deepStrictEqual(state.queue.map((entry) => entry.action.name), ['Hyperion']);
+    const note = read().note.text;
+    assert.match(note, /slot 12 holds something else now/);
+    assert.match(note, /Terminator: soulbound/);
+});
+
+test('without a price nothing is listed', async () => {
+    const bot = panelBot({ inventory: fullInventory() });
+    const { panel: made, state, read } = panel(bot, { fetchPrice: async () => { throw new Error('offline'); } });
+    assert.strictEqual(await made.command('sell all'), false);
+    assert.deepStrictEqual(state.queue, []);
+    assert.match(read().note.text, /Coflnet has no price/);
+    for (const broken of [async () => null, async () => ({ median: 'x', lbin: undefined }), async () => ({ median: 0, volume: 0, lbin: 0 }), async () => ({ median: -5, volume: 1, lbin: -5 })]) {
+        const again = panel(panelBot({ inventory: fullInventory() }), { fetchPrice: broken });
+        assert.strictEqual(await again.panel.command('sell all'), false);
+        assert.deepStrictEqual(again.state.queue, []);
+    }
+});
+
+test('an unknown request and an empty one change nothing', async () => {
+    const bot = panelBot({ inventory: fullInventory() });
+    const { panel: made, state } = panel(bot);
+    assert.strictEqual(await made.command('sell'), false);
+    assert.strictEqual(await made.command('destroy everything'), false);
+    assert.strictEqual(await made.command(''), false);
+    assert.strictEqual(await made.command(null), false);
+    assert.deepStrictEqual(state.queue, []);
+    assert.deepStrictEqual(bot.said, []);
+});
+
+test('what TPM lists, sells and collects itself shows up between two looks at the menu', () => {
+    const bot = panelBot();
+    const { panel: made, read } = panel(bot);
+    made.lastScan = Date.now();
+    made.tick();
+    made.listed({ name: 'Hyperion', tag: 'HYPERION', uuid: 'u-1', price: 880000000, hours: 48, count: 1 });
+    let items = read().auctions.items;
+    assert.deepStrictEqual([items[0].name, items[0].status, items[0].price, items[0].tag], ['Hyperion', 'active', 880000000, 'HYPERION']);
+    assert.ok(Math.abs(items[0].ends - (Date.now() / 1000 + 48 * 3600)) < 5);
+    made.sold('§6Hyperion', 123);               // another price: not this one
+    assert.strictEqual(read().auctions.items[0].status, 'active');
+    made.sold('§6Hyperion', 880000000);
+    assert.strictEqual(read().auctions.items[0].status, 'sold');
+    made.collected('Hyperion');
+    assert.deepStrictEqual(read().auctions.items, []);
+    made.collected('Hyperion');                 // nothing left: fine
+    made.sold(null, null);
+    made.listed({});
+    assert.strictEqual(read().auctions.items.length, 1);
+});
+
+test('a state that nobody cleared is cleared after two minutes', () => {
+    const bot = panelBot();
+    bot.currentWindow = menu('Auction House', {});
+    const state = fakeState();
+    const { panel: made, relist } = panel(bot, { state: state });
+    const start = Date.now();
+    state.set('expired');
+    assert.strictEqual(made.unstick(start + 60 * 1000), false);
+    assert.strictEqual(state.get(), 'expired');
+    assert.strictEqual(made.unstick(start + 125 * 1000), true);
+    assert.strictEqual(state.get(), null);
+    assert.strictEqual(bot.currentWindow, null);
+    // an idle bot, a bot on its way and a bot that is being stopped are left alone
+    assert.strictEqual(made.unstick(start + 999 * 1000), false);
+    for (const fine of ['moving', 'DEAAAATHHH']) {
+        state.set(fine);
+        assert.strictEqual(made.unstick(Date.now() + 999 * 1000), false);
+        assert.strictEqual(state.get(), fine);
+    }
+    // every change of state starts the clock again
+    state.set('buying');
+    state.set('buying');
+    assert.strictEqual(made.unstick(Date.now() + 100 * 1000), false);
+    // a start-up check that never ran gets longer, and the bot flips afterwards
+    relist.ready = false;
+    state.set('getting ready');
+    assert.strictEqual(made.unstick(Date.now() + 130 * 1000), false);
+    assert.strictEqual(made.unstick(Date.now() + 250 * 1000), true);
+    assert.strictEqual(state.get(), null);
+    assert.strictEqual(relist.ready, true);
+});
+
+test('after a while the auctions are looked at again without being asked, but only by an idle bot', async () => {
+    const bot = panelBot();
+    const { panel: made, state } = panel(bot);
+    made.lastScan = Date.now() - 31 * 60 * 1000;
+    state.set('buying');
+    made.tick();
+    assert.deepStrictEqual(bot.said, []);
+    state.set(null);
+    made.tick();
+    assert.deepStrictEqual(bot.said, ['/ah']);
+    made.tick();                                    // not a second time while the first is under way
+    assert.deepStrictEqual(bot.said, ['/ah']);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.strictEqual(state.get(), null);
+    assert.strictEqual(made.data.auctions.items.length, 1);
+});

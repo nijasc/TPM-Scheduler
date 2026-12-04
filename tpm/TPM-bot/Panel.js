@@ -1,0 +1,704 @@
+const fs = require('fs');
+const path = require('path');
+const axios = require('axios');
+const { logmc, debug } = require('../logger.js');
+const { config } = require('../config.js');
+const { nbtOf, legacyItem, describeWindow } = require('./Compat.js');
+const { sleep, betterOnce, getWindowName, getSlotLore, noColorCodes, normalTime } = require('./Utils.js');
+
+// nijasc-tpm: what the dashboard shows about an account, and what it can ask the bot to do.
+//
+// Every quarter of a minute this writes SavedData/panel-<account>.json:
+//
+//     purse       coins in the purse, from the scoreboard
+//     slots       auction slots in use and available
+//     inventory   the items the bot carries, each with Coflnet's price for it
+//     auctions    the account's own auctions as last seen in "Manage Auctions"
+//     cofl        the flip settings Coflnet uses for this connection
+//     note        what the last action asked for from the dashboard did
+//
+// nijasc-tpm reads that file; nothing is printed for it. The dashboard's buttons arrive
+// as console commands:
+//
+//     /nt refresh          look at the auctions again and ask Coflnet for its settings
+//     /nt relist           collect every expired auction and list it again
+//     /nt sell all         list everything in the inventory that can be sold
+//     /nt sell 9:1a2b3c4d  list the item in slot 9, if it still is the one that was shown
+//
+// Rules this file keeps:
+//   - the bot is only taken while it is idle on its island, and always given back
+//     (try/finally), so a menu that is not what was expected costs one attempt, not the bot;
+//   - nothing is listed without a price from Coflnet of at least 500 coins;
+//   - stacks, soulbound items, the SkyBlock menu and booster cookies are never listed;
+//   - a state that has not changed for two minutes is cleared (see unstick), whoever set it.
+
+const VERSION = 1;
+const WRITE_EVERY = 15000;
+const PRICE_EVERY = 2500;
+const PRICE_KEEP = 30 * 60 * 1000;
+const PRICE_RETRY = 10 * 60 * 1000;
+const STUCK_AFTER = 120000;
+const STUCK_GETTING_READY = 240000;
+const NEVER_STUCK = ['moving', 'DEAAAATHHH'];
+const NEVER_SOLD = ['SKYBLOCK_MENU', 'BOOSTER_COOKIE'];
+const MIN_PRICE = 500;
+const MAX_LIST = 100;
+const FINDERS = [[1, 'Flipper'], [2, 'Sniper'], [4, 'Sniper (median)'], [8, 'AI'], [16, 'User'], [32, 'TFM'], [64, 'Stonks'], [128, 'External'], [256, 'Craft cost']];
+
+function plain(text) {
+    return (noColorCodes(String(text === null || text === undefined ? '' : text)) || '').trim();
+}
+
+function firstColor(text) {
+    const match = /§([0-9a-f])/i.exec(String(text || ''));
+    return match ? match[1].toLowerCase() : '';
+}
+
+/* "Buy it now: 1,250,000 coins" -> 1250000, null without an amount. */
+function coins(text) {
+    const match = /(\d[\d,]*) coins?\b/.exec(plain(text));
+    if (!match) return null;
+    const value = parseInt(match[1].replace(/,/g, ''), 10);
+    return Number.isFinite(value) ? value : null;
+}
+
+/* Two names for the same item: equal, or one inside the other ("Hyperion" and
+   "Heroic Hyperion"). Never true for an empty name. */
+function sameItem(a, b) {
+    return Boolean(a) && Boolean(b) && (a === b || a.includes(b) || b.includes(a));
+}
+
+/* What an item is, as plain data. */
+function itemView(item, slot) {
+    if (!item || typeof item !== 'object') return null;
+    const tag = nbtOf(item);
+    const display = tag && tag.value && tag.value.display && tag.value.display.value ? tag.value.display.value : null;
+    const rawName = display && display.Name ? String(display.Name.value || '') : '';
+    const extra = tag && tag.value && tag.value.ExtraAttributes && tag.value.ExtraAttributes.value ? tag.value.ExtraAttributes.value : null;
+    const id = extra && extra.id && typeof extra.id.value === 'string' ? extra.id.value : '';
+    const uuid = extra && extra.uuid && typeof extra.uuid.value === 'string' ? extra.uuid.value : '';
+    return {
+        slot: typeof slot === 'number' ? slot : Number(item.slot),
+        kind: String(item.name || ''),
+        name: (plain(rawName) || String(item.displayName || item.name || '')).slice(0, 80),
+        color: firstColor(rawName),
+        count: Number(item.count) > 0 ? Number(item.count) : 1,
+        tag: id.slice(0, 60),
+        uuid: uuid.slice(0, 40)
+    };
+}
+
+/* Why the dashboard's "sell" leaves an item alone ('' = it may be sold). */
+function keepReason(view, lore, keep = []) {
+    if (!view || !view.tag) return 'not a SkyBlock item';
+    if (NEVER_SOLD.includes(view.tag) || view.tag.includes('ABIPHONE')) return 'the bot needs it';
+    if (Array.isArray(keep) && keep.includes(view.tag)) return 'on your keep list';
+    const text = (Array.isArray(lore) ? lore : []).map(plain).join('\n');
+    if (/soulbound/i.test(text)) return 'soulbound';
+    if (view.count > 1) return 'a stack (sell it by hand)';
+    return '';
+}
+
+/* The key an item is recognised by: its uuid, or its tag when it has none. */
+function itemKey(view) {
+    return view.uuid || view.tag || '';
+}
+
+/* The short form of the key the dashboard sends back with a slot ("9:1a2b3c4d"). */
+function fingerprint(view) {
+    return itemKey(view).replace(/[^A-Za-z0-9_]/g, '').slice(0, 8);
+}
+
+/* One of the account's own auctions as "Manage Auctions" shows it, or null. */
+function auctionView(item, slot, now = Date.now()) {
+    const lore = (getSlotLore(item) || []).map(plain);
+    const last = (prefix) => {
+        for (let i = lore.length - 1; i >= 0; i--) {
+            if (lore[i].startsWith(prefix)) return lore[i];
+        }
+        return null;
+    };
+    if (!last('Seller:')) return null;
+    const view = itemView(item, slot);
+    if (!view) return null;
+    const binLine = last('Buy it now:');
+    const bidLine = last('Top bid:') || last('Starting bid:');
+    const soldLine = last('Sold for:');
+    const buyer = last('Buyer:');
+    const ends = last('Ends in:');
+    const status = last('Status:') || '';
+    view.status = 'active';
+    if (buyer || soldLine || /sold/i.test(status)) view.status = 'sold';
+    else if (/expired/i.test(status) || (!ends && lore.some((line) => line.includes('Expired')))) view.status = 'expired';
+    else if (/ended/i.test(status)) view.status = 'ended';
+    const price = [soldLine, binLine, bidLine].map(coins).find((value) => value !== null);
+    view.price = price === undefined ? null : price;
+    view.bin = Boolean(binLine);
+    const left = view.status === 'active' && ends ? normalTime(ends) : null;
+    view.ends = Number.isFinite(left) && left > 0 ? Math.round((now + left) / 1000) : null;
+    view.buyer = buyer ? buyer.replace('Buyer:', '').trim().split(' ').pop().slice(0, 16) : '';
+    return view;
+}
+
+function scalar(value) {
+    if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
+    if (typeof value === 'boolean') return value;
+    if (typeof value === 'string') return value.slice(0, 160);
+    return undefined;
+}
+
+function flat(object, limit = 80) {
+    const out = {};
+    if (!object || typeof object !== 'object' || Array.isArray(object)) return out;
+    for (const key of Object.keys(object).slice(0, limit)) {
+        const value = scalar(object[key]);
+        if (value !== undefined) out[String(key).slice(0, 60)] = value;
+    }
+    return out;
+}
+
+function finderNames(value) {
+    if (typeof value === 'string') return value.slice(0, 160);
+    if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+    const names = [];
+    let rest = value;
+    for (const [bit, name] of FINDERS) {
+        if (value & bit) {
+            names.push(name);
+            rest &= ~bit;
+        }
+    }
+    if (rest) names.push(`other (${rest})`);
+    return names.join(', ') || 'none';
+}
+
+function listEntry(entry) {
+    if (!entry || typeof entry !== 'object') return null;
+    return {
+        tag: typeof entry.tag === 'string' ? entry.tag.slice(0, 60) : '',
+        name: typeof entry.displayName === 'string' ? plain(entry.displayName).slice(0, 80) : '',
+        filter: flat(entry.filter, 12)
+    };
+}
+
+/* Coflnet's flip settings, cut down to what a person reads. */
+function settingsView(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const view = { main: {}, mod: {}, visibility: {}, filters: {}, whitelist: { count: 0, items: [] }, blacklist: { count: 0, items: [] } };
+    for (const key of Object.keys(raw).slice(0, 120)) {
+        const value = raw[key];
+        if (key === 'changer') continue;                    // an account id: nothing to show
+        if (key === 'finders') {
+            const names = finderNames(value);
+            if (names !== undefined) view.main.finders = names;
+        } else if (key === 'mod' || key === 'visibility' || key === 'filters') {
+            view[key] = flat(value);
+        } else if (key === 'whitelist' || key === 'blacklist') {
+            const list = Array.isArray(value) ? value : [];
+            view[key] = { count: list.length, items: list.slice(0, MAX_LIST).map(listEntry).filter(Boolean) };
+        } else {
+            const simple = scalar(value);
+            if (simple !== undefined) view.main[key] = simple;
+        }
+    }
+    return view;
+}
+
+/* The purse as the scoreboard shows it, or null. Reads only. */
+function readPurse(bot) {
+    try {
+        const items = bot && bot.scoreboard && bot.scoreboard.sidebar ? bot.scoreboard.sidebar.items : null;
+        if (!Array.isArray(items)) return null;
+        for (const item of items) {
+            const line = plain(item.displayName.getText(null).replace(item.name, ''));
+            if (!line.includes('Purse:') && !line.includes('Piggy:')) continue;
+            let text = line.substring(line.indexOf(':') + 1);
+            if (text.includes('(')) text = text.split('(')[0];
+            const value = parseInt(text.replace(/\D/g, ''), 10);
+            return Number.isFinite(value) ? value : null;
+        }
+    } catch (e) {
+        debug(`Could not read the purse: ${e}`);
+    }
+    return null;
+}
+
+async function coflPrice(item) {
+    const window = { _events: {}, _eventsCount: 0, id: 0, type: 'minecraft:inventory', title: 'Inventory', slots: [legacyItem(item)] };
+    const response = await axios.post('https://sky.coflnet.com/api/price/nbt', { jsonNbt: JSON.stringify(window) }, {
+        headers: { accept: 'text/plain', 'Content-Type': 'application/json-patch+json' },
+        timeout: 15000
+    });
+    return Array.isArray(response.data) ? response.data[0] : null;
+}
+
+class Panel {
+
+    constructor(bot, name, state, relist, coflSocket, island, options = {}) {
+        this.bot = bot;
+        this.name = String(name);
+        this.state = state;
+        this.relist = relist;
+        this.cofl = coflSocket;
+        this.island = island;
+        this.fetchPrice = options.fetchPrice || coflPrice;
+        this.pause = options.pause || sleep;
+        this.keep = Array.isArray(config.sellInventoryKeep) ? config.sellInventoryKeep : [];
+        const base = options.folder || path.join(process.pkg ? path.dirname(process.execPath) : __dirname, 'SavedData');
+        this.folder = base;
+        this.file = path.join(base, `panel-${this.name.replace(/[^A-Za-z0-9_]/g, '_')}.json`);
+        this.data = { v: VERSION, name: this.name, at: 0, purse: null, slots: null, inventory: null, auctions: null, cofl: null, note: null };
+        this.prices = new Map();        // item key -> { value, at }
+        this.pricing = false;
+        this.busy = false;
+        this.stateSince = Date.now();
+        this.lastScan = 0;
+        this.timers = [];
+        this.onSettings = this.onSettings.bind(this);
+        this.watchState();
+        try {
+            coflSocket.getWs().on('jsonSettings', this.onSettings);
+        } catch (e) {
+            debug(`Could not listen for Coflnet's settings: ${e}`);
+        }
+        if (options.timers !== false) {
+            this.timers.push(setInterval(() => { this.tick(); }, options.every || WRITE_EVERY));
+            this.timers.push(setInterval(() => { this.priceOne(); }, options.priceEvery || PRICE_EVERY));
+            this.timers.push(setInterval(() => { this.unstick(); }, 5000));
+        }
+        try {
+            bot.once('end', () => this.stop());
+        } catch (e) {
+            this.stop();
+        }
+    }
+
+    stop() {
+        for (const timer of this.timers) clearInterval(timer);
+        this.timers = [];
+    }
+
+    // -- a state nobody ever cleared -------------------------------------------------
+
+    watchState() {
+        const { state } = this;
+        const original = state.set.bind(state);
+        state.set = (next) => {
+            this.stateSince = Date.now();
+            return original(next);
+        };
+    }
+
+    /* Whatever the bot is doing, it does not take two minutes. A state that old means a
+       menu never opened or an error went unnoticed, and until it is cleared no flip is
+       bought. Returns true when it cleared one. */
+    unstick(now = Date.now()) {
+        try {
+            const current = this.state.get();
+            if (current === null || current === undefined || NEVER_STUCK.includes(current)) return false;
+            const limit = current === 'getting ready' ? STUCK_GETTING_READY : STUCK_AFTER;
+            if (now - this.stateSince < limit) return false;
+            logmc(`§6[§bTPM§6] §c${this.name} was stuck in "${current}" for ${Math.round((now - this.stateSince) / 1000)}s. Closing the menu and carrying on.`);
+            try { this.bot.betterWindowClose(); } catch (e) { /* nothing open */ }
+            if (current === 'getting ready' && this.relist) this.relist.ready = true;
+            this.state.set(null);
+            this.state.setAction();
+            return true;
+        } catch (e) {
+            debug(`Could not check for a stuck state: ${e}`);
+            return false;
+        }
+    }
+
+    // -- what is written down --------------------------------------------------------
+
+    tick() {
+        try {
+            const purse = readPurse(this.bot);
+            if (purse !== null) this.data.purse = purse;
+            this.readInventory();
+            if (this.relist && Number.isFinite(this.relist.currentAuctions) && Number.isFinite(this.relist.maxSlots)) {
+                this.data.slots = { used: Math.max(0, this.relist.currentAuctions), max: this.relist.maxSlots, relist: Boolean(this.relist.useRelist) };
+            }
+            const every = Number(config.panelRefreshMinutes === undefined ? 30 : config.panelRefreshMinutes);
+            if (every > 0 && this.relist && this.relist.ready && Date.now() - this.lastScan > every * 60000 && this.idle()) {
+                this.scanAuctions().catch((e) => debug(`Could not look at the auctions: ${e}`));
+            }
+            this.write();
+        } catch (e) {
+            debug(`Could not write the panel data: ${e}`);
+        }
+    }
+
+    readInventory() {
+        const slots = this.bot.inventory && Array.isArray(this.bot.inventory.slots) ? this.bot.inventory.slots : null;
+        if (!slots) return;
+        const items = [];
+        for (let slot = 9; slot <= 44; slot++) {
+            const view = itemView(slots[slot], slot);
+            if (!view) continue;
+            view.keep = keepReason(view, getSlotLore(slots[slot]), this.keep);
+            const known = this.prices.get(itemKey(view));
+            view.value = known && Number.isFinite(known.value) ? Math.round(known.value) : null;
+            items.push(view);
+        }
+        this.data.inventory = { at: Math.round(Date.now() / 1000), items: items };
+    }
+
+    write() {
+        if (this.data.purse === null && !this.data.inventory) return;       // not in the game yet
+        this.data.at = Math.round(Date.now() / 1000);
+        try {
+            if (!fs.existsSync(this.folder)) fs.mkdirSync(this.folder, { recursive: true });
+            const temporary = `${this.file}.${process.pid}.tmp`;
+            fs.writeFileSync(temporary, JSON.stringify(this.data));
+            fs.renameSync(temporary, this.file);
+        } catch (e) {
+            debug(`Could not write ${this.file}: ${e}`);
+        }
+    }
+
+    note(text, ok = true) {
+        this.data.note = { at: Math.round(Date.now() / 1000), text: String(text).slice(0, 300), ok: Boolean(ok) };
+        logmc(`§6[§bTPM§6] ${ok ? '§3' : '§c'}${text}`);
+        this.write();
+    }
+
+    onSettings(message) {
+        try {
+            const raw = typeof message.data === 'string' ? JSON.parse(message.data) : message.data;
+            const view = settingsView(raw);
+            if (!view) return;
+            this.data.cofl = { at: Math.round(Date.now() / 1000), settings: view };
+            this.write();
+        } catch (e) {
+            debug(`Could not read Coflnet's settings: ${e}`);
+        }
+    }
+
+    // -- prices ----------------------------------------------------------------------
+
+    /* The price to list an item for, or null. Never throws. */
+    async priceOf(item) {
+        try {
+            const estimate = await this.fetchPrice(item);
+            if (!estimate || typeof estimate !== 'object') return null;
+            const price = this.relist.sillyPriceAlg(Number(estimate.median), Number(estimate.volume), Number(estimate.lbin));
+            return Number.isFinite(price) && price > 0 ? Math.round(price) : null;
+        } catch (e) {
+            debug(`No price from Coflnet: ${e}`);
+            return null;
+        }
+    }
+
+    /* Look up one price that is missing or old. One at a time, so that a full inventory
+       is a trickle of requests and not a burst. */
+    async priceOne() {
+        if (this.pricing || !this.data.inventory) return;
+        const slots = this.bot.inventory && Array.isArray(this.bot.inventory.slots) ? this.bot.inventory.slots : null;
+        if (!slots) return;
+        const now = Date.now();
+        for (const view of this.data.inventory.items) {
+            if (!view.tag || view.tag === 'SKYBLOCK_MENU') continue;
+            const key = itemKey(view);
+            const known = this.prices.get(key);
+            if (known && now - known.at < (known.value === null ? PRICE_RETRY : PRICE_KEEP)) continue;
+            const item = slots[view.slot];
+            const current = itemView(item, view.slot);
+            if (!current || itemKey(current) !== key) continue;        // it moved since it was written down
+            this.pricing = true;
+            try {
+                this.prices.set(key, { value: await this.priceOf(item), at: Date.now() });
+            } finally {
+                this.pricing = false;
+            }
+            return;
+        }
+        if (this.prices.size > 400) this.prices.clear();
+    }
+
+    // -- the auction house -----------------------------------------------------------
+
+    idle() {
+        return this.state.get() === null && !this.bot.currentWindow && this.island.onIslandCheck();
+    }
+
+    /* Write down the auctions an open "Manage Auctions" menu shows. */
+    sawAuctions(window) {
+        try {
+            if (!window || !Array.isArray(window.slots)) return [];
+            const end = typeof window.inventoryStart === 'number' ? window.inventoryStart : window.slots.length - 36;
+            const items = [];
+            for (let slot = 0; slot < end; slot++) {
+                const view = auctionView(window.slots[slot], slot);
+                if (view) items.push(view);
+            }
+            this.lastScan = Date.now();
+            this.data.auctions = { at: Math.round(Date.now() / 1000), items: items };
+            return items;
+        } catch (e) {
+            debug(`Could not read the auctions: ${e}`);
+            return [];
+        }
+    }
+
+    /* Open "Manage Auctions", write down what is there, hand the open menu to `work` and
+       close it again. Returns the auctions, or null when the menus could not be opened
+       (the reason is printed). The bot is given back in every case. */
+    async visitAuctions(work = null) {
+        if (!this.idle()) return null;
+        const { bot, state } = this;
+        state.set('checking');
+        state.setAction();
+        try {
+            bot.chat('/ah');
+            await betterOnce(bot, 'windowOpen');
+            await this.pause(300);
+            let title = getWindowName(bot.currentWindow) || '';
+            if (!title.includes('Auction House')) throw new Error(`"${title}" opened instead of the Auction House`);
+            const manage = itemView(bot.currentWindow.slots[15], 15);
+            if (!manage || !manage.name.includes('Manage Auctions')) {
+                // the button says "Create Auction": there is nothing listed
+                this.lastScan = Date.now();
+                this.data.auctions = { at: Math.round(Date.now() / 1000), items: [] };
+                return [];
+            }
+            bot.betterClick(15);
+            await betterOnce(bot, 'windowOpen');
+            await this.pause(300);
+            title = getWindowName(bot.currentWindow) || '';
+            if (!title.includes('Auctions') || title.includes('Auction House')) {
+                throw new Error(`"${title}" opened instead of the list of auctions. Menu: ${describeWindow(bot.currentWindow)}`);
+            }
+            const items = this.sawAuctions(bot.currentWindow);
+            if (work) await work(bot.currentWindow, items);
+            return items;
+        } catch (e) {
+            logmc(`§6[§bTPM§6] §cCould not look at the auctions: ${e && e.message ? e.message : e}`);
+            return null;
+        } finally {
+            try { bot.betterWindowClose(); } catch (e) { /* nothing open */ }
+            if (state.get() === 'checking') state.set(null);
+            state.setAction();
+            this.write();
+        }
+    }
+
+    async scanAuctions() {
+        this.lastScan = Date.now();         // also when it fails: not again right away
+        return this.visitAuctions();
+    }
+
+    /* Something TPM itself just listed: shown at once, the next look at the menu corrects it. */
+    listed(entry) {
+        try {
+            if (!this.data.auctions) this.data.auctions = { at: Math.round(Date.now() / 1000), items: [] };
+            const hours = Number(entry.hours);
+            this.data.auctions.items.push({
+                slot: -1, kind: '', name: plain(entry.name).slice(0, 80), color: '', count: Number(entry.count) > 0 ? Number(entry.count) : 1,
+                tag: typeof entry.tag === 'string' ? entry.tag.slice(0, 60) : '', uuid: typeof entry.uuid === 'string' ? entry.uuid.slice(0, 40) : '',
+                status: 'active', price: Number.isFinite(Number(entry.price)) ? Math.round(Number(entry.price)) : null, bin: true,
+                ends: Number.isFinite(hours) && hours > 0 ? Math.round(Date.now() / 1000 + hours * 3600) : null, buyer: ''
+            });
+            this.write();
+        } catch (e) {
+            debug(`Could not note a new auction: ${e}`);
+        }
+    }
+
+    /* "[Auction] X bought <item> for <price> coins": mark it sold until it is collected. */
+    sold(name, price) {
+        try {
+            if (!this.data.auctions) return;
+            const wanted = plain(name);
+            const found = this.data.auctions.items.find((entry) => entry.status === 'active' && entry.price === Number(price) && sameItem(entry.name, wanted));
+            if (found) {
+                found.status = 'sold';
+                found.ends = null;
+                this.write();
+            }
+        } catch (e) {
+            debug(`Could not note a sale: ${e}`);
+        }
+    }
+
+    /* "You collected ... from selling <item>": it is gone from the list. */
+    collected(name) {
+        try {
+            if (!this.data.auctions) return;
+            const wanted = plain(name);
+            const index = this.data.auctions.items.findIndex((entry) => entry.status === 'sold' && sameItem(entry.name, wanted));
+            if (index !== -1) {
+                this.data.auctions.items.splice(index, 1);
+                this.write();
+            }
+        } catch (e) {
+            debug(`Could not note a collected auction: ${e}`);
+        }
+    }
+
+    // -- what the dashboard asks for -------------------------------------------------
+
+    async command(text) {
+        const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+        const action = (words.shift() || '').toLowerCase();
+        try {
+            if (action === 'refresh') return await this.refresh();
+            if (action === 'relist') return await this.relistExpired();
+            if (action === 'sell') return await this.sellInventory(words);
+            logmc(`§6[§bTPM§6] §c/nt knows: refresh, relist, sell all, sell <slot:id> ...`);
+        } catch (e) {
+            this.busy = false;
+            this.note(`That did not work: ${e && e.message ? e.message : e}`, false);
+        }
+        return false;
+    }
+
+    async waitUntilIdle(limit = 20000) {
+        for (let waited = 0; waited < limit; waited += 500) {
+            if (this.idle()) return true;
+            await this.pause(500);
+        }
+        return this.idle();
+    }
+
+    async refresh() {
+        this.lastScan = Date.now();         // the look below is the one: tick() must not start another
+        try {
+            this.cofl.handleCommand('/cofl get json', false);
+        } catch (e) {
+            debug(`Could not ask Coflnet for its settings: ${e}`);
+        }
+        this.tick();
+        if (!(await this.waitUntilIdle())) {
+            this.note('The bot is busy, so the auctions were not looked at. Try again in a moment.', false);
+            return false;
+        }
+        const items = await this.scanAuctions();
+        if (items === null) {
+            this.note('Could not open the auction house.', false);
+            return false;
+        }
+        this.note(`Looked at the auction house: ${items.length} auction${items.length === 1 ? '' : 's'}.`);
+        return true;
+    }
+
+    async relistExpired() {
+        if (this.busy) {
+            this.note('Still busy with the last request.', false);
+            return false;
+        }
+        this.busy = true;
+        try {
+            if (!(await this.waitUntilIdle())) {
+                this.note('The bot is busy, so nothing was relisted. Try again in a moment.', false);
+                return false;
+            }
+            const keys = [];
+            const items = await this.visitAuctions((window, seen) => {
+                for (const view of seen) {
+                    if (view.status !== 'expired') continue;
+                    const key = this.relist.getItemUuid(window.slots[view.slot], false);
+                    if (key) keys.push(key);
+                }
+            });
+            if (items === null) {
+                this.note('Could not open the auction house.', false);
+                return false;
+            }
+            if (!keys.length) {
+                this.note('No expired auctions.');
+                return true;
+            }
+            for (const key of keys) {
+                this.relist.forceRelist.add(key);
+                this.state.queueAdd(key, 'expired', 3);
+            }
+            this.note(`Collecting ${keys.length} expired auction${keys.length === 1 ? '' : 's'} and listing ${keys.length === 1 ? 'it' : 'them'} again.`);
+            return true;
+        } finally {
+            this.busy = false;
+        }
+    }
+
+    /* The inventory items a request to sell means. words: ["all"] or ["9:1a2b3c4d", ...]. */
+    chosen(words) {
+        const slots = this.bot.inventory && Array.isArray(this.bot.inventory.slots) ? this.bot.inventory.slots : [];
+        const everything = words.length === 1 && words[0].toLowerCase() === 'all';
+        const wanted = new Map();
+        if (!everything) {
+            for (const word of words.slice(0, 40)) {
+                const match = /^(\d{1,2}):([A-Za-z0-9_]{1,8})$/.exec(word);
+                if (match) wanted.set(Number(match[1]), match[2]);
+            }
+        }
+        const picked = [];
+        const left = [];
+        for (let slot = 9; slot <= 44; slot++) {
+            const item = slots[slot];
+            const view = itemView(item, slot);
+            if (!view) continue;
+            if (!everything) {
+                if (!wanted.has(slot)) continue;
+                if (wanted.get(slot) !== fingerprint(view)) {
+                    left.push(`slot ${slot} holds something else now`);
+                    continue;
+                }
+            }
+            const reason = keepReason(view, getSlotLore(item), this.keep);
+            if (reason) {
+                if (!everything) left.push(`${view.name}: ${reason}`);
+                continue;
+            }
+            picked.push({ view: view, item: item });
+        }
+        return { picked: picked, left: left };
+    }
+
+    async sellInventory(words) {
+        if (this.busy) {
+            this.note('Still busy with the last request.', false);
+            return false;
+        }
+        if (!words.length) {
+            this.note('Nothing was chosen to sell.', false);
+            return false;
+        }
+        this.busy = true;
+        try {
+            const { picked, left } = this.chosen(words);
+            const seen = new Set();
+            let queued = 0;
+            let total = 0;
+            for (const { view, item } of picked) {
+                const key = itemKey(view);
+                if (seen.has(key)) {
+                    left.push(`${view.name}: twice in the inventory, one at a time`);
+                    continue;
+                }
+                seen.add(key);
+                const price = await this.priceOf(item);
+                if (price === null || price < MIN_PRICE) {
+                    left.push(`${view.name}: ${price === null ? 'Coflnet has no price' : 'worth less than 500 coins'}`);
+                    continue;
+                }
+                this.prices.set(key, { value: price, at: Date.now() });
+                this.state.queueAdd({ price: price, auctionID: key, inv: key, time: null, name: view.name, tag: view.tag }, 'listingNoName', 10);
+                queued++;
+                total += price;
+                await this.pause(400);
+            }
+            const leftText = left.length ? ` Left alone: ${left.slice(0, 6).join('; ')}${left.length > 6 ? ` and ${left.length - 6} more` : ''}.` : '';
+            if (!queued) {
+                this.note(`Nothing to sell.${leftText}`, left.length === 0);
+                return false;
+            }
+            this.note(`Listing ${queued} item${queued === 1 ? '' : 's'} for ${total.toLocaleString('en-US')} coins in total.${leftText}`);
+            return true;
+        } finally {
+            this.busy = false;
+        }
+    }
+}
+
+module.exports = { Panel, itemView, keepReason, itemKey, fingerprint, auctionView, settingsView, finderNames, readPurse, coins };
