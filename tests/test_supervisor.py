@@ -900,11 +900,14 @@ class NotifierTests(Base):
     async def test_edit_falls_back_to_a_new_message(self):
         paths = self.configure("try:Notch; in:Notch; chat", settings={"restart_every": "1.5s"})
         async with RunningSupervisor(paths) as running:
-            await self.titles(2)                                        # online + planned restart
-            self.discord.missing_messages.add(self.discord.requests[1]["id"])
-            titles = await self.titles(3)
-            # the edit hit a deleted message (not counted), so the news was posted fresh
+            await self.titles(1)                                        # online
+            # From here on every message that is edited turns out to be deleted. (Deleting
+            # only the first "planned restart" was a race: TPM is back, and the message
+            # edited, a moment after it is posted.)
+            self.discord.every_message_missing = True
+            # the edit hit a deleted message, so the news was posted fresh
             await wait_for(lambda: "🔄 Restarted" in self.discord.titles(), 10, "the fallback post")
+            self.assertIn("edit:🔄 Restarted", self.discord.titles())
 
     async def test_no_webhook_means_silence_not_errors(self):
         paths = self.configure("try:Notch; in:Notch; chat", discord=False)

@@ -172,6 +172,7 @@ class FakeDiscord:
         self.requests: List[Dict[str, Any]] = []
         self.fail_next: List[Tuple[int, Dict[str, Any]]] = []
         self.missing_messages: set = set()
+        self.every_message_missing = False      # every edit finds its message deleted
         self._ids = 1000
         outer = self
 
@@ -209,7 +210,7 @@ class FakeDiscord:
                     return
                 if method == "PATCH":
                     message_id = self.path.split("?")[0].rsplit("/", 1)[-1]
-                    if message_id in outer.missing_messages:
+                    if outer.every_message_missing or message_id in outer.missing_messages:
                         self._reply(404, {"message": "Unknown Message", "code": 10008})
                         return
                     self._reply(200, {"id": message_id})
