@@ -109,7 +109,7 @@ class LifecycleTests(Base):
             await running.starts(7, timeout=30)
             self.assertGreaterEqual(running.sup.failures, 6)
             self.assertGreaterEqual(running.sup._backoff(), 1.6)      # doubled every time ...
-            running.sup.failures = 40
+            running.sup.primary.failures = 40
             self.assertEqual(running.sup._backoff(), 5.0)             # ... up to max_backoff
         titles = self.discord.titles()
         self.assertEqual(titles.count("🚨 TPM keeps failing"), 1)

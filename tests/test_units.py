@@ -1530,8 +1530,8 @@ class TpmSourceTests(unittest.TestCase):
         # the scheduler puts the account's full name in front; that has to work with one account and with several
         self.assertIn("askPrefix = getIgns().find(name => name.toLowerCase() === prefix)", index)
         self.assertIn("args[0].toLowerCase() === String(getIgns()[0]).toLowerCase()) args.shift();", index)
-        supervisor = (support.REPO / "nijasc_tpm" / "supervisor.py").read_text(encoding="utf-8")
-        self.assertIn('self.write_input("%s %s" % (account, command), limit=1200)', supervisor)
+        instance = (support.REPO / "nijasc_tpm" / "instance.py").read_text(encoding="utf-8")
+        self.assertIn('self.write_input("%s %s" % (account, command), limit=1200)', instance)
         # what must never be sold or left hanging
         for needle in ["const NEVER_SOLD = ['SKYBLOCK_MENU', 'BOOSTER_COOKIE'];", "const MIN_PRICE = 500;", "if (/soulbound/i.test(text)) return 'soulbound';",
                        "if (view.count > 1) return 'a stack (sell it by hand)';", "const STUCK_AFTER = 120000;",

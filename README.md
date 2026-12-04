@@ -578,7 +578,8 @@ create and approve pull requests* under the repository's Settings > Actions > Ge
 ```
 install.sh              one-command installer
 nijasc-tpm              entry point
-nijasc_tpm/supervisor   runs TPM on a pseudo-terminal, decides when to restart
+nijasc_tpm/supervisor   the long-running process: what all accounts share
+nijasc_tpm/instance     one account: runs its TPM on a pseudo-terminal, decides when to restart
 nijasc_tpm/detectors    what TPM's output means
 nijasc_tpm/messages     the Discord messages      notifier, webhook: delivery
 nijasc_tpm/updater      download and verify TPM   tunnel: cloudflared
