@@ -28,6 +28,9 @@ Changes are made in ordinary commits with the scope `tpm` (`fix(tpm): …`), so
   and nothing is queued.
 - **Built for Node.js 22** (the original targeted Node.js 18, which the packaging tool no longer
   supports).
+- **A statistics line every half minute**, `[TPM] Stats <account> tps=19.98 lag=3`: how fast the
+  server ticks and how late TPM's own timers fire (`TPM-bot/Telemetry.js`). nijasc-tpm shows both
+  on the Network tab of its dashboard and keeps the line out of the console.
 
 Not copied: the original's committed `node_modules` (the dependencies are installed from
 `package-lock.json` instead) and its `SavedData` folder.

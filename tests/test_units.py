@@ -971,7 +971,7 @@ class TpmSourceTests(unittest.TestCase):
         sys.path.insert(0, str(support.REPO / "tests"))
         import jscheck
 
-        self.assertGreaterEqual(len(self.sources()), 16)
+        self.assertGreaterEqual(len(self.sources()), 17)
         for path in self.sources():
             self.assertNotIn("node_modules", path.parts)
             try:
@@ -992,6 +992,23 @@ class TpmSourceTests(unittest.TestCase):
         for line in ["Trying to log into Notch", "Notch logged in!", "[TPM] Notch kicked because Server closed :(",
                      "What's your minecraft name (caps matter): ", "There was an error: TypeError: x"]:
             self.assertIsNotNone(detectors.detect(line), line)
+
+    def test_statistics_line_is_the_one_the_scheduler_reads(self):
+        import re
+
+        source = (self.TPM / "TPM-bot" / "Telemetry.js").read_text(encoding="utf-8")
+        template = re.search(r"logmc\(`([^`]*)`\)", source).group(1)
+        self.assertEqual(template, "§6[§bTPM§6] §8Stats ${ign} tps=${tps} lag=${lag}")
+        for tps, lag in (("19.98", "3"), ("?", "0"), ("20.00", "1250")):
+            printed = re.sub("§.", "", template).replace("${ign}", "Notch").replace("${tps}", tps).replace("${lag}", lag)
+            self.assertEqual(netstat.Monitor().feed(detectors.clean_line(printed)), "telemetry", printed)
+        ahbot = (self.TPM / "TPM-bot" / "AhBot.js").read_text(encoding="utf-8")
+        self.assertIn("require('./Telemetry.js')", ahbot)
+        self.assertEqual(ahbot.count("startTelemetry(bot, ign);"), 1)
+        # it must never be able to take the bot down with it
+        self.assertIn("} catch (e) {", source)
+        self.assertNotIn("process.exit", source)
+        self.assertNotIn("throw ", source)
 
     def test_remote_backend_is_off_unless_configured(self):
         socket = (self.TPM / "TpmSocket.js").read_text(encoding="utf-8")

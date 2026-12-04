@@ -10,6 +10,7 @@ const MessageHandler = require('./MessageHandler.js');
 const AutoBuy = require('./AutoBuy.js');
 const RelistHandler = require('./RelistHandler.js');
 const BankHandler = require("./BankHandler.js");
+const { startTelemetry } = require('./Telemetry.js');
 const { webhookFormat, useItemImage } = config;
 
 
@@ -40,6 +41,8 @@ class AhBot {
 
     async startBot() {
         const { bot, safeIgn: ign, tpm } = this //screw "this"
+
+        startTelemetry(bot, ign);//nijasc-tpm: server TPS and timer lag for the dashboard
 
         let packets = getPackets(ign);
 
