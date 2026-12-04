@@ -51,8 +51,12 @@ No `curl`? Use `wget -qO- https://raw.githubusercontent.com/nijasc/TPM-Scheduler
   and every line it prints are seen immediately. See [what it watches for](#what-it-watches-for).
 - **Discord alerts** that say what happened and what happens next, with times shown in your own
   time zone. The Microsoft sign-in code is posted too, so you can sign in from your phone.
-- **Web dashboard**: live status, flip statistics, TPM's console (read and type), account and
-  Coflnet management, all settings. Password protected, reachable through Cloudflare Tunnel.
+- **Web dashboard**: live status, flip statistics, TPM's console (read and type), what the bot
+  has on its screen, account and Coflnet management, all settings. Password protected,
+  reachable through Cloudflare Tunnel.
+- **A report to show around**: what the bots earned as numbers and charts, on a page that needs
+  no login and holds no account name, with a button that makes a PDF of it. Off until you
+  switch it on. See [the public report](#the-public-report).
 - **Several accounts**, each a bot of its own: its own TPM, settings, Coflnet link and
   statistics. What happens to one does not touch the others; the dashboard shows each one and
   all of them together. See [several accounts](#several-accounts).
@@ -173,14 +177,20 @@ small row below it.
     bot back. Four tiles (connection to Hypixel, Hypixel's server, this machine, Coflnet), each
     rated good, fair or slow with the bottleneck marked, and a chart per measure for the last
     two hours or the last day. See [what is measured](#what-the-network-tab-measures).
-- **Console**: TPM's live output with colours, and a box to type commands.
+- **Console**
+  - *Console*: TPM's live output with colours, and a box to type commands.
+  - *Screenshots*: what the bot has on its screen, kept every quarter of an hour and whenever
+    you press the button. See [screenshots](#screenshots).
 - **Settings**
-  - *General*: restart schedule, alerts, the watchdog timings, the tunnel, the installed
-    version of nijasc-tpm with **Update everything**, and links.
+  - *General*: restart schedule, alerts, the watchdog timings, the tunnel, the
+    [public report](#the-public-report), the installed version of nijasc-tpm with **Update
+    everything**, and links.
   - *Accounts*: add or remove accounts; and per account its Minecraft name, Discord ID and
     webhooks, and the Coflnet session (replace it to reuse a linked account, or reset it).
   - *TPM config*: every TPM setting as a form, or the whole file as text.
-  - *Coflnet*: connection, plan, and the flip settings Coflnet uses.
+  - *Coflnet*: connection, plan, the flip settings Coflnet uses, and which account has which
+    plan. See [Coflnet plans](#coflnet-plans-across-accounts).
+  - *Danger zone*: reset what was collected. See [resetting data](#resetting-data).
 - Buttons for **restart**, **pause** and **resume**, and the Microsoft sign-in code when one is
   needed. **Update** does what `update.sh` does: it installs the newest nijasc-tpm if there is
   one and the newest TPM, and keeps every setting. Where the dashboard is not allowed to replace
@@ -189,7 +199,12 @@ small row below it.
 - **Coflnet link**: when the bot is not linked to your Coflnet account, the Overview and the
   Accounts tab show a **Sign in to Coflnet** button. It opens Coflnet's own page with the link
   Coflnet handed to TPM; nothing is typed into the dashboard. *Get a sign-in link* asks Coflnet
-  for a fresh one (the same as typing `/cofl login`).
+  for a fresh one (the same as typing `/cofl login`). After you signed in there is nothing left
+  to do: Coflnet does not always tell the bot that somebody signed in, so the bot asks
+  (`/cofl verify`, every few seconds once the button was pressed, every minute otherwise),
+  and asks once more when it is signed in, which makes Coflnet check whether it knows the
+  Minecraft account as yours. If it does not, Coflnet names a small bid; TPM places it
+  (`autoVerify` in the TPM config) and the bot asks again until Coflnet has seen it.
 - **Update banner**: a new version of nijasc-tpm is announced at the top of every tab, with
   *What's new* (the changelog since your version) and *Update now*. See
   [Updating nijasc-tpm](#updating-nijasc-tpm).
@@ -292,8 +307,16 @@ partly a promise until the items sell (what sales really earned is under
 [how profit is counted](#how-profit-is-counted)). And coins you move in or out of the account
 yourself show up as profit or loss: the dashboard cannot tell them from flips.
 
+The worth is only written down once TPM has read both the purse and the auction house. After
+a start that takes a moment; until then the line simply has no new point, instead of one that
+is too low by what was not read yet.
+
 With several accounts and all of them shown, the time is how long at least one of them flipped
-and the worth is that of all together.
+and the worth is that of all together. An account that is added later counts with what it had
+when it was first written down, also before that: adding an account is not a profit.
+
+To start over, with the next reading as the new starting point, reset *Worth and flipping
+time* under [Settings > Danger zone](#resetting-data).
 
 It needs the TPM that comes with this version; an older one counts as flipping whenever it is
 online and connected to Coflnet.
@@ -334,6 +357,90 @@ spike does not change it. Its limits are rules of thumb: a ping under 70 ms, 19.
 timers less than 15 ms late and flips arriving within 80 ms without a Coflnet delay count as
 good. Coflnet's free flip finder always counts as the bottleneck, because it gets flips later.
 `nijasc-tpm config set network_checks false` stops the checks of Hypixel and Coflnet.
+
+### Screenshots
+
+TPM has no graphics: it exchanges packets with the server and never draws anything. What a
+player would have in front of them is all there as data, though, and that is what a screenshot
+is here. TPM writes it down (scoreboard, chat, the line above the hotbar, the open menu with
+its items, the hotbar, health and food) and the dashboard draws it the way the game lays it
+out, with the game's colours.
+
+*Console > Screenshots* shows the newest one and a library below it, by day and time. One is
+kept by itself every quarter of an hour while the account is online (`screenshot_every`; `off`
+keeps none by itself), and **Take screenshot** keeps one of this very moment. The newest 400
+per account are kept, about four days; single ones can be deleted.
+
+The pictures stay on the server and behind the dashboard's password. The chat on them is other
+people's text and is only ever shown as text. It needs the TPM that comes with this version.
+
+### Coflnet plans across accounts
+
+A paid Coflnet plan belongs to your Coflnet account, not to a Minecraft account. It covers one
+Minecraft account at a time; further accounts get a plan through *slots* that you buy on
+Coflnet and assign to one account each (older purchases are *licenses*, which work the same
+way). Coflnet has no page for moving these around: it is done with commands in the game.
+
+*Settings > Coflnet > Plans* does it for you. **Read from Coflnet** lets the bot ask
+(`/cofl licenses list` and `/cofl licenses slots`; the questions show up in the console), and
+every account of the scheduler appears in a row with its skin, its plan and how it is covered:
+by the account plan, by a slot or by a license.
+
+| Button | What the bot sends | What it does |
+| --- | --- | --- |
+| Use account plan | `/cofl licenses default <name>` | Your own plan is used on that account from now on |
+| Assign slot N | `/cofl licenses slots <N> <name>` | A free slot goes to that account |
+| Release slot | `/cofl licenses slots <N> clear` | The slot is free for another account |
+| Update end dates | `/cofl licenses refresh` | Coflnet reads the end dates again |
+
+Each asks before it does anything, and what Coflnet answered is shown word for word under the
+list. Buying and extending stay on Coflnet's own page, which the card links to. It needs a bot
+that is running and signed in to Coflnet.
+
+This was written from Coflnet's published code and tested against a stand-in for it. If Coflnet
+words an answer differently one day, the list may stay empty, but the answer itself is still
+shown, and the commands work in the console as before.
+
+### The public report
+
+Something to show around: `https://<your dashboard>/public`, a page that needs no login.
+Switch it on under *Settings > Public report* (or `nijasc-tpm config set public_report true`);
+the card shows the address. Until then the page does not exist.
+
+On it, for today, the last 7 or the last 30 days: profit, profit per hour, flipping time and
+the number of flips; the worth as a line; flips per day; and one row per account with its
+worth, profit, profit per hour, flipping time and Hypixel rank. **Export PDF** prints the page,
+which every browser can do into a PDF file.
+
+What it never holds, because the server does not send it to that page:
+
+- **Names.** An account is a number, in the order of what it earned. Where its name would
+  stand there is a black bar, and the bar is an empty box: there is no text under it, on the
+  screen or in the PDF. The face next to it is drawn from that number and is nobody's skin.
+- **Items, single flips, auctions and the times of purchases.** The auction house is public: an
+  item bought at a known price in a known minute leads straight to its buyer.
+- **Exact amounts.** Coins are rounded to three digits that count (166,612,384 becomes
+  167,000,000).
+- The host's name, the console, settings, and everything else of the dashboard: all of that
+  still needs the password.
+
+The rank is read by TPM off the account's own name tag on its way through the lobby; it shows
+up after the first start with the TPM that comes with this version.
+
+### Resetting data
+
+*Settings > Danger zone* forgets what was collected, without stopping the bot.
+
+| Reset | What goes | Afterwards |
+| --- | --- | --- |
+| Statistics | Flips bought and sold, profit, the finders, the list of recent flips | Counting starts again from now |
+| Worth and flipping time | The line of the worth, the flipping time, profit per hour | The next reading of purse and auction house is the new starting point |
+| Network measurements | What the Network tab shows | Measuring goes on |
+| Screenshots | Every picture in the library | The next one is taken as usual |
+
+Each asks once. With several accounts it is the account that is shown. **Reset all data** does
+all four for every account and asks for the dashboard password again. Settings, accounts,
+sign-ins and log files are not touched by any of it.
 
 ### Several accounts
 
@@ -403,7 +510,7 @@ TPM only says what is going on through what it prints, so nijasc-tpm reads every
 | TPM freezes | Nothing printed, and TPM's own log untouched, for `stall_timeout` | Restart |
 | Hypixel wants a newer Minecraft | Hypixel's own line `You must be using Minecraft Version … or later to play SkyBlock!` (TPM is sent back to the lobby again and again while still looking "online") | TPM is stopped, because restarting cannot fix it. One alert. Every 30 minutes nijasc-tpm looks for a new TPM release and starts it by itself; `resume` tries again at once |
 | Microsoft sign-in needed | The sign-in library's two exact lines | Code shown in `status`, the dashboard and Discord. A new code replaces the old message instead of pinging again |
-| Coflnet not linked | Coflnet's own `Please click … to login` line | The link becomes a button on the dashboard. Only Coflnet's own sign-in page is ever offered |
+| Coflnet not linked | Coflnet's own `Please click … to login` line | The link becomes a button on the dashboard. Only Coflnet's own sign-in page is ever offered. While the link is out the bot asks Coflnet whether somebody signed in, and has the account verified once somebody did |
 | TPM asks for a name | The prompt appears | Stop and point you to the setup, instead of hanging forever |
 | A second copy of TPM | Another process running the same program in the bot folder | It is stopped before TPM starts |
 | New TPM release | Checked before each start (at most every ten minutes). TPM is built from `tpm/` and attached to every release of this repository; until a release has such a build, the last release of the original TPM is used | Downloaded, verified, old version removed |
@@ -448,6 +555,8 @@ Times are written like `30s`, `5m`, `1h`, `1h30m`, or `off`.
 | `auto_update` | `true` | Download new TPM releases before each start |
 | `check_for_updates` | `true` | Look for new versions of nijasc-tpm itself and offer them on the dashboard |
 | `network_checks` | `true` | Measure the connection to Hypixel and Coflnet for the Network tab |
+| `screenshot_every` | `15m` | Keep a picture of what the bot sees this often. `off`: only when you press the button |
+| `public_report` | `false` | Serve [the public report](#the-public-report) at `/public`, without login |
 | `notifications` | `true` | Send Discord alerts |
 | `webhook_url` | empty | Webhook for alerts. Empty = the one from TPM's `config.json5` |
 | `webhook_username` | `nijasc-tpm` | Name shown on the alerts |
@@ -521,7 +630,8 @@ TPM-<version>-linux   the TPM program
 logs/  SavedData/     written by TPM (SavedData/panel-<account>.json is what the Items tab shows)
 .minecraft/           the saved Microsoft login (TPM runs with this folder as its home)
 .cloudflared/         tunnel credentials, when you use your own domain
-.nijasc-tpm/          control socket, logs, statistics, flipping time, dashboard password hash, cloudflared
+.nijasc-tpm/          control socket, logs, statistics, flipping time, screenshots (screens/),
+                      dashboard password hash, cloudflared
 accounts/<name>/      every further account: a folder like this one for it alone (config.json5,
                       logs/, SavedData/, .minecraft/, .nijasc-tpm/ with its console log and
                       statistics, and a link to the TPM program)
@@ -568,6 +678,10 @@ the old service. What changed:
 - **Secrets stay on the server.** Config, settings and logs are readable by the bot's user only.
   Webhook addresses, the Coflnet session and login tokens are masked in `status`, `config`, the
   dashboard and Discord messages.
+- **The public report** is the one page without a password, and it is off until you switch it
+  on. It is not the dashboard with things hidden: it is built from a short list of rounded
+  numbers, and names, items and single flips are never sent to it. See
+  [the public report](#the-public-report).
 - **The dashboard** has one password (stored as a PBKDF2 hash), an HttpOnly/SameSite cookie,
   refuses cross-site requests, locks the login after repeated wrong passwords, sends a strict
   Content-Security-Policy, and never lets the browser change the start command, its password or
@@ -595,7 +709,8 @@ the old service. What changed:
 | Login keeps timing out | Hypixel down, or the account is banned. Look at `nijasc-tpm console` |
 | "TPM is too old for Hypixel" | Hypixel raised the Minecraft version SkyBlock needs and TPM cannot connect with it. Only a newer TPM helps; nijasc-tpm installs it by itself when one is released. `nijasc-tpm update` looks right now |
 | The dashboard looks like an older version after an update | A cache between the server and your browser kept the old script (Cloudflare keeps scripts for four hours). From the version after 2.10.0 on this cannot happen: the script's address changes with its content, and a page that still runs an old one reloads itself. Coming from 2.10.0 or older, reload once without the cache (Ctrl+Shift+R; on a phone, clear the site's data) |
-| Coflnet says "not linked" | Press **Sign in to Coflnet** on the dashboard (or follow Coflnet's link in the console) once; the session is then remembered |
+| Coflnet says "not linked" | Press **Sign in to Coflnet** on the dashboard (or follow Coflnet's link in the console) once; the bot notices by itself and the session is then remembered |
+| The worth dipped to nothing after restarts | That was a bug up to 2.13: samples were written before purse and auction house were read. Such samples are taken out when you update. To start the line over: *Settings > Danger zone > Worth and flipping time* |
 | No "Update now" button, only a command | The update helper is missing (installs made with 2.0.0). Run `sudo nijasc-tpm self-update` once |
 | An update "did not finish" | `journalctl -u nijasc-tpm-update -n 50` (user install: `nijasc-tpm logs --scheduler` and `~/nijasc-tpm/.nijasc-tpm/update.log`) |
 | Service will not start | `journalctl -u nijasc-tpm -n 50` (user install: `journalctl --user -u nijasc-tpm -n 50`) |
