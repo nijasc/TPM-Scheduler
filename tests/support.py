@@ -7,11 +7,13 @@ import asyncio
 import contextlib
 import hashlib
 import http.server
+import io
 import json
 import os
 import shutil
 import socket
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -33,6 +35,7 @@ ENTRY = REPO / "nijasc-tpm"
 FAST_SETTINGS = {
     "restart_every": "off",
     "auto_update": False,
+    "check_for_updates": False,
     "startup_timeout": "4s",
     "stall_timeout": "off",
     "kick_restart_delay": "0.5s",
@@ -325,6 +328,127 @@ class FakeGitHub:
     def close(self) -> None:
         self.server.shutdown()
         self.server.server_close()
+
+
+# ---------------------------------------------------------------------------
+# fake GitHub releases of nijasc-tpm itself
+# ---------------------------------------------------------------------------
+
+PROGRAM_FILES = ("nijasc-tpm", "LICENSE", "README.md", "install.sh")
+
+
+def program_archive(version: Optional[str] = None, *, broken: bool = False, top: str = "nijasc-tpm-src") -> bytes:
+    """The program as a release archive, optionally claiming another version."""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        files = sorted(list((REPO / "nijasc_tpm").rglob("*")) + [REPO / name for name in PROGRAM_FILES])
+        for path in files:
+            if "__pycache__" in path.parts or not path.is_file():
+                continue
+            data = path.read_bytes()
+            relative = str(path.relative_to(REPO))
+            if version and relative == "nijasc_tpm/__init__.py":
+                lines = data.decode().splitlines()
+                lines = ['__version__ = "%s"' % version if line.startswith("__version__") else line for line in lines]
+                data = ("\n".join(lines) + "\n").encode()
+            if broken and path.name == "cli.py":
+                data = b"def broken(:\n"
+            info = tarfile.TarInfo("%s/%s" % (top, relative))
+            info.size = len(data)
+            info.mode = 0o755 if os.access(str(path), os.X_OK) else 0o644
+            archive.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+class FakeReleases:
+    """GitHub's list of nijasc-tpm releases, each with its downloadable archive."""
+
+    def __init__(self) -> None:
+        self.releases: List[Dict[str, Any]] = []
+        self.archives: Dict[str, bytes] = {}
+        self.status = 200
+        self.api_calls = 0
+        self.downloads = 0
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args: Any) -> None:
+                pass
+
+            def _send(self, status: int, body: bytes, kind: str) -> None:
+                self.send_response(status)
+                self.send_header("Content-Type", kind)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self) -> None:  # noqa: N802
+                if self.path.startswith("/releases") or self.path.startswith("/latest"):
+                    outer.api_calls += 1
+                    if outer.status != 200:
+                        self._send(outer.status, b"{}", "application/json")
+                        return
+                    if self.path.startswith("/latest"):
+                        stable = [r for r in outer.releases if not r.get("draft") and not r.get("prerelease")]
+                        if not stable:
+                            self._send(404, b"{}", "application/json")
+                            return
+                        self._send(200, json.dumps(stable[0]).encode(), "application/json")
+                    else:
+                        self._send(200, json.dumps(outer.releases).encode(), "application/json")
+                elif self.path.startswith("/download/"):
+                    outer.downloads += 1
+                    data = outer.archives.get(self.path.split("/")[2])
+                    if data is None:
+                        self._send(404, b"", "text/plain")
+                    else:
+                        self._send(200, data, "application/octet-stream")
+                else:
+                    self._send(404, b"", "text/plain")
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_address[1]
+        self.api = "http://127.0.0.1:%d/releases" % self.port
+        self.latest_api = "http://127.0.0.1:%d/latest" % self.port
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def add(self, version: str, notes: str = "", *, archive: Optional[bytes] = None, asset: bool = True,
+            digest: Optional[str] = None, url: Optional[str] = None, **flags: Any) -> None:
+        """Publish a release (it becomes the first entry, as on GitHub)."""
+        data = program_archive(version) if archive is None else archive
+        self.archives[version] = data
+        release: Dict[str, Any] = {
+            "tag_name": "v" + version, "body": notes, "published_at": "2026-12-05T10:00:00Z",
+            "html_url": "https://github.com/nijasc/TPM-Scheduler/releases/tag/v" + version,
+            "draft": False, "prerelease": False, "assets": []}
+        release.update(flags)
+        if asset:
+            entry = {"name": "nijasc-tpm.tar.gz", "size": len(data),
+                     "browser_download_url": url or "http://127.0.0.1:%d/download/%s/nijasc-tpm.tar.gz" % (self.port, version)}
+            checksum = "sha256:" + hashlib.sha256(data).hexdigest() if digest is None else digest
+            if checksum:
+                entry["digest"] = checksum
+            release["assets"].append(entry)
+        self.releases.insert(0, release)
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+
+
+NOTES = """## [9.1.0](https://github.com/nijasc/TPM-Scheduler/compare/v9.0.0...v9.1.0) (2026-12-05)
+
+
+### Features
+
+* **dashboard:** tunnel settings in the browser ([abc1234](https://github.com/nijasc/TPM-Scheduler/commit/abc1234def))
+* one-click update ([#12](https://github.com/nijasc/TPM-Scheduler/issues/12)) ([0123abc](https://github.com/x/y/commit/0123abc))
+
+
+### Bug Fixes
+
+* stop when Hypixel wants a newer `Minecraft` version
+"""
 
 
 @contextlib.contextmanager

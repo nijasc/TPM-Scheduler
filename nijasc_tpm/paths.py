@@ -143,6 +143,29 @@ class Paths:
         return self.runtime / "background.log"
 
     @property
+    def self_release_cache(self) -> Path:
+        """What GitHub last said about nijasc-tpm's own releases."""
+        return self.runtime / "self-release.json"
+
+    @property
+    def update_request(self) -> Path:
+        """Created by the dashboard to ask for an update of nijasc-tpm itself."""
+        return self.runtime / "update-request"
+
+    @property
+    def update_result(self) -> Path:
+        """How the last update of nijasc-tpm itself went."""
+        return self.runtime / "update-result.json"
+
+    @property
+    def update_log(self) -> Path:
+        return self.runtime / "update.log"
+
+    @property
+    def web_sessions(self) -> Path:
+        return self.runtime / "sessions.json"
+
+    @property
     def tpm_logs(self) -> Path:
         return self.home / "logs"
 

@@ -25,6 +25,9 @@ _COFL_TIER = re.compile(r"You have (.+?) until (.+?)$")
 _COFL_FREE = "You use the FREE version of the flip finder"
 _COFL_CONNECTED = "[TPM] Started cofl connection!"
 _COFL_DOWN = "[TPM] Cofl connection stopped"
+_COFL_VERIFIED = re.compile(r"\b(?:successfully verified|(?:is|are) now verified|verification (?:was )?successful)",
+                            re.IGNORECASE)
+MAX_COFL_LOGINS = 8
 
 KEEP_DAYS = 90
 RECENT = 40
@@ -54,7 +57,10 @@ class Stats:
         self.session: Dict[str, int] = dict(_EMPTY)
         self.recent: Deque[Dict[str, Any]] = collections.deque(maxlen=RECENT)
         self.speeds: Deque[int] = collections.deque(maxlen=50)
-        self.cofl: Dict[str, Any] = {"connected": False, "tier": "", "until": "", "linked": None}
+        # logins: sign-in links Coflnet handed out, newest last ({"ign", "url", "at"}).
+        # verify: Coflnet asking to prove that the Minecraft account is yours.
+        self.cofl: Dict[str, Any] = {"connected": False, "tier": "", "until": "", "linked": None,
+                                     "logins": [], "verify": None}
         self._dirty = False
         self._saved_at = 0.0
         self._load()
@@ -138,9 +144,13 @@ class Stats:
             self.cofl["connected"] = True
             return "cofl"
         if line.startswith(_COFL_DOWN):
-            self.cofl["connected"] = False
+            # A sign-in link belongs to one connection and dies with it.
+            self.cofl.update(connected=False, logins=[])
             return "cofl"
         # Coflnet's own lines only: chat from other people always starts with the sender.
+        if line.startswith("[Coflnet]") and _COFL_VERIFIED.search(line):
+            self.cofl["verify"] = None
+            return "cofl"
         if line.startswith("[Coflnet]") or line.startswith("You "):
             if _COFL_FREE in line:
                 self.cofl.update(tier="Free", until="")
@@ -156,10 +166,29 @@ class Stats:
     def set_cofl_linked(self, linked: Optional[bool]) -> None:
         self.cofl["linked"] = linked
 
+    def set_cofl_login(self, ign: str, url: str) -> None:
+        """Coflnet printed a sign-in link (one per account; a new one replaces the old)."""
+        logins = [entry for entry in self.cofl["logins"] if entry["ign"] != ign]
+        logins.append({"ign": ign, "url": url, "at": time.time()})
+        self.cofl["logins"] = logins[-MAX_COFL_LOGINS:]
+        self.cofl["linked"] = False
+
+    def set_cofl_signed_in(self, ign: str) -> None:
+        """Coflnet greeted the account: it is signed in, so its link is used up."""
+        self.cofl["logins"] = [entry for entry in self.cofl["logins"] if entry["ign"] not in (ign, "")]
+        if not self.cofl["logins"]:
+            self.cofl["linked"] = True
+
+    def set_cofl_verify(self, ign: str, amount: str) -> None:
+        self.cofl["verify"] = {"ign": ign, "amount": amount, "at": time.time()}
+
+    def cofl_view(self) -> Dict[str, Any]:
+        """What is known about Coflnet right now (a copy)."""
+        return dict(self.cofl, logins=[dict(entry) for entry in self.cofl["logins"]])
+
     def reset_run(self) -> None:
         """A new TPM process: connection facts start over."""
-        self.cofl["connected"] = False
-        self.cofl["linked"] = None
+        self.cofl.update(connected=False, linked=None, logins=[], verify=None)
 
     def _count(self, kind: str, coins_key: str, price: int, item: str, who: str) -> None:
         day = time.strftime("%Y-%m-%d")
@@ -192,7 +221,7 @@ class Stats:
             "days": series,
             "recent": list(self.recent)[::-1][:25],
             "buy_speed": round(sum(speeds) / len(speeds)) if speeds else None,
-            "cofl": dict(self.cofl),
+            "cofl": self.cofl_view(),
         }
 
 

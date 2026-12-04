@@ -64,11 +64,16 @@ MSA_SIGNED_IN = "msa-signed-in"
 CRASH_ERROR = "crash-error"
 IGN_PROMPT = "ign-prompt"
 COFL_NOT_LINKED = "cofl-not-linked"
+COFL_LOGIN_LINK = "cofl-login-link"
+COFL_SIGNED_IN = "cofl-signed-in"
+COFL_VERIFY = "cofl-verify"
 NOT_OWNED = "not-owned"
+TOO_OLD = "too-old"
 
 KICK_GENERIC = "generic"
 KICK_BANNED = "banned"
 KICK_OTHER_LOCATION = "other-location"
+KICK_TOO_OLD = "too-old"
 
 # Every pattern is anchored to the start of the line on purpose. TPM also prints
 # chat written by other players ("Name: text", "[Chat] Name: text"), and those
@@ -84,6 +89,29 @@ _RE_MSA_CODE = re.compile(
 _RE_CRASH = re.compile(r"^There was an error:\s*(.*)$")
 _RE_BANNED = re.compile(r"\bbann?ed\b|\bban\b|blacklist", re.IGNORECASE)
 _RE_OTHER_LOCATION = re.compile(r"another location|logged in from|logged into this account", re.IGNORECASE)
+
+# Hypixel refusing to let an old Minecraft version into SkyBlock. TPM shows the
+# server's own line as it is (with "<account>: " in front when it runs several
+# accounts). Chat from players always carries the sender's name first, so only
+# Hypixel itself can produce a line that starts like this.
+_RE_TOO_OLD = re.compile(
+    r"^(?:([A-Za-z0-9_]{1,16}): )?You must be using Minecraft Version "
+    r"(\d{1,4}(?:\.\d{1,4}){0,3}) or later\b")
+# The same sentence inside a kick reason (TPM may put commas between its parts).
+_RE_TOO_OLD_REASON = re.compile(
+    r"You must be using\W{1,4}Minecraft Version\W{1,4}(\d{1,4}(?:\.\d{1,4}){0,3})\W{1,4}or later",
+    re.IGNORECASE)
+
+# Coflnet's own messages, printed by TPM with this exact prefix.
+_COFL = r"^\[Coflnet\]:\s+"
+COFL_LOGIN_PREFIX = "https://sky.coflnet.com/authmod?"
+_RE_COFL_LOGIN = re.compile(
+    _COFL + r"Please click (https://sky\.coflnet\.com/authmod\?[A-Za-z0-9%&=_.~+\-]{1,400}) to login\b")
+_RE_COFL_MCID = re.compile(r"[?&]mcid=([A-Za-z0-9_]{1,16})(?:&|$)")
+_RE_COFL_HELLO = re.compile(_COFL + r"Hello ([A-Za-z0-9_]{1,16}) \(")
+_RE_COFL_VERIFY = re.compile(
+    _COFL + r"You connected from an unknown account\. Please verify that you are indeed "
+    r"([A-Za-z0-9_]{1,16}) by bidding (\d{1,6}) on a random auction")
 
 IGN_PROMPT_TEXT = "What's your minecraft name"
 _COFL_NOT_LINKED_TEXT = "Until you do you are using the free version"
@@ -116,7 +144,15 @@ class Event:
         return "Event(%s)" % fields
 
 
+def required_version(reason: str) -> str:
+    """The Minecraft version a kick reason asks for ("" if it does not ask for one)."""
+    match = _RE_TOO_OLD_REASON.search(reason)
+    return match.group(1) if match else ""
+
+
 def classify_kick(reason: str) -> str:
+    if required_version(reason):
+        return KICK_TOO_OLD
     if _RE_BANNED.search(reason):
         return KICK_BANNED
     if _RE_OTHER_LOCATION.search(reason):
@@ -159,6 +195,22 @@ def detect(line: str) -> Optional[Event]:
 
     if line.startswith(IGN_PROMPT_TEXT):
         return Event(IGN_PROMPT)
+
+    match = _RE_TOO_OLD.match(line)
+    if match:
+        return Event(TOO_OLD, ign=match.group(1) or "", text=match.group(2))
+
+    if line.startswith("[Coflnet]:"):
+        match = _RE_COFL_LOGIN.match(line)
+        if match:
+            account = _RE_COFL_MCID.search(match.group(1))
+            return Event(COFL_LOGIN_LINK, url=match.group(1), ign=account.group(1) if account else "")
+        match = _RE_COFL_HELLO.match(line)
+        if match:
+            return Event(COFL_SIGNED_IN, ign=match.group(1))
+        match = _RE_COFL_VERIFY.match(line)
+        if match:
+            return Event(COFL_VERIFY, ign=match.group(1), code=match.group(2))
 
     if _COFL_NOT_LINKED_TEXT in line:
         return Event(COFL_NOT_LINKED)

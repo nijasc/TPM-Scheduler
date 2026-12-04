@@ -43,7 +43,7 @@ commands:
   update              look for a new TPM version now
   test-webhook        send a test message to Discord
   doctor              check that everything is in order
-  self-update         update nijasc-tpm itself
+  self-update         update nijasc-tpm itself (--check only looks)
   uninstall           remove the service and the program (--purge also deletes the bot folder)
 
 examples:
@@ -54,7 +54,7 @@ examples:
 """
 
 # Commands that manage system services or files outside the bot folder keep root.
-_KEEP_ROOT = {"setup", "uninstall", "self-update", "start", "stop", "doctor", "version", "help"}
+_KEEP_ROOT = {"setup", "uninstall", "self-update", "post-update", "start", "stop", "doctor", "version", "help"}
 
 
 class CliError(Exception):
@@ -135,7 +135,10 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("test-webhook", help="send a test message to Discord")
     sub.add_parser("doctor", help="check that everything is in order")
     p = sub.add_parser("self-update", help="update nijasc-tpm itself")
-    p.add_argument("--ref", default="main", help="branch or tag to install (default: main)")
+    p.add_argument("--check", action="store_true", help="only say whether a newer release exists")
+    p.add_argument("--ref", metavar="NAME", help="install this branch or tag instead of the newest release "
+                                                 "(e.g. main; such downloads have no checksum)")
+    sub.add_parser("post-update", help=argparse.SUPPRESS)
     p = sub.add_parser("uninstall", help="remove nijasc-tpm")
     p.add_argument("--purge", action="store_true", help="also delete the bot folder (config, logins, logs)")
     p.add_argument("-y", "--yes", action="store_true", help="do not ask")
@@ -385,9 +388,19 @@ def cmd_status(args: argparse.Namespace, paths: Paths, ui: UI) -> int:
     if isinstance(last, dict):
         what = {"scheduled": "planned restart", "manual": "restart on request", "exit": "TPM stopped by itself",
                 "kicked": "kicked from Hypixel", "stalled": "TPM froze", "startup-timeout": "login took too long",
-                "pause": "paused", "spawn-failed": "TPM could not be started"}.get(str(last.get("kind")), str(last.get("kind")))
+                "pause": "paused", "spawn-failed": "TPM could not be started",
+                "outdated": "TPM is too old for Hypixel"}.get(str(last.get("kind")), str(last.get("kind")))
         rows.append(("Last event", "%s at %s" % (what, _clock(float(last.get("at") or now)))))
     rows.append(("Alerts", "on (Discord)" if status.get("notifications") else "off (no webhook)"))
+    cofl = status.get("cofl") or {}
+    links = [entry.get("url") for entry in cofl.get("logins") or []
+             if isinstance(entry, dict) and str(entry.get("url")).startswith(detectors.COFL_LOGIN_PREFIX)]
+    if links:
+        rows.append(("Coflnet", ui.style("not linked. Sign in here: %s" % links[-1], "yellow")))
+    elif cofl.get("linked") is True:
+        rows.append(("Coflnet", "linked%s" % (" (%s)" % cofl["tier"] if cofl.get("tier") else "")))
+    elif cofl.get("linked") is False:
+        rows.append(("Coflnet", ui.style("not linked. Get a link with: %s send /cofl login" % APP_NAME, "yellow")))
     web = status.get("web") or {}
     tunnel_state = status.get("tunnel") or {}
     if web.get("enabled"):
@@ -398,6 +411,10 @@ def cmd_status(args: argparse.Namespace, paths: Paths, ui: UI) -> int:
     else:
         rows.append(("Service", "background process (no systemd)"))
     rows.append(("Bot folder", str(paths.home)))
+    update = status.get("update") or {}
+    if update.get("available"):
+        rows.append(("Update", ui.style("%s %s is available. Install it from the dashboard or with: %s self-update"
+                                        % (APP_NAME, update.get("latest"), APP_NAME), "yellow")))
     ui.rows(rows)
     for item in status.get("problems") or []:
         ui.warn(str(item))
@@ -819,17 +836,24 @@ def _app_dir() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
-def cmd_self_update(args: argparse.Namespace, ui: UI) -> int:
+def _print_changelog(ui: UI, changelog: List[Dict[str, Any]]) -> None:
+    for release in changelog:
+        ui.heading("%s%s" % (release["version"], "  %s" % ui.style(release["date"], "dim") if release["date"] else ""))
+        for section in release["sections"]:
+            ui.write("  %s" % ui.style(section["title"], "bold"))
+            for item in section["items"]:
+                ui.write("    %s %s" % (ui.sym("•", "-"), item))
+
+
+def _install_ref(ref: str, ui: UI) -> int:
+    """`self-update --ref`: install a branch or tag with the installer from that ref."""
     import re
 
-    if not re.match(r"^[A-Za-z0-9._/-]{1,80}$", args.ref) or ".." in args.ref:
+    from . import selfupdate
+
+    if not re.match(r"^[A-Za-z0-9._/-]{1,80}$", ref) or ".." in ref:
         raise CliError("Invalid branch or tag name.")
-    app = _app_dir()
-    if (app / ".git").exists():
-        raise CliError("This copy runs from a git checkout (%s). Update it with: git pull" % app)
-    if not os.access(str(app.parent), os.W_OK):
-        raise CliError("No permission to update %s. Run: sudo %s self-update" % (app, APP_NAME))
-    url = "https://raw.githubusercontent.com/%s/%s/install.sh" % (REPO, args.ref)
+    url = "https://raw.githubusercontent.com/%s/%s/install.sh" % (REPO, ref)
     ui.info("Downloading the installer from %s" % url)
     try:
         request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
@@ -843,12 +867,104 @@ def cmd_self_update(args: argparse.Namespace, ui: UI) -> int:
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(script)
-        env = dict(os.environ, NIJASC_TPM_REF=args.ref)
+        env = dict(os.environ, NIJASC_TPM_REF=ref, NIJASC_TPM_PREFIX=str(selfupdate.app_dir().parent),
+                   NIJASC_TPM_PYTHON=sys.executable or "")
         code = subprocess.call(["bash", name, "--upgrade"], env=env)
     finally:
         with contextlib.suppress(OSError):
             os.unlink(name)
     return code
+
+
+def cmd_self_update(args: argparse.Namespace, ui: UI) -> int:
+    from . import selfupdate
+
+    paths = Paths(resolve_home(args.home))
+    # The dashboard asks for an update by leaving a request file (see selfupdate.py).
+    requested = selfupdate.take_request(paths)
+    mode = selfupdate.mode()
+
+    def refuse(message: str) -> CliError:
+        if requested:
+            selfupdate.write_result(paths, ok=False, old=__version__, new="", error=message)
+        return CliError(message)
+
+    if not args.check:
+        if mode == selfupdate.CHECKOUT:
+            raise refuse(selfupdate.how_to(mode))
+        if mode != selfupdate.DIRECT:
+            raise refuse("No permission to update %s. Run: sudo %s self-update"
+                         % (selfupdate.app_dir(), APP_NAME))
+        if args.ref:
+            return _install_ref(args.ref, ui)
+
+    try:
+        # Asked fresh every time: root never relies on a cache inside the bot folder.
+        info = selfupdate.check(None, force=True)
+    except selfupdate.UpdateError as exc:
+        raise refuse("Could not look for a new version: %s" % exc) from None
+    if not info.available:
+        ui.ok("%s %s is the newest version" % (APP_NAME, __version__))
+        return 0
+    target = info.target
+    assert target is not None
+    changelog = info.changelog()
+    if args.check:
+        ui.info("%s %s is available (installed: %s)" % (APP_NAME, target.version, __version__))
+        _print_changelog(ui, changelog)
+        ui.blank()
+        ui.note(selfupdate.how_to(mode) if mode in (selfupdate.CHECKOUT, selfupdate.MANUAL, selfupdate.HELPER)
+                else "Install it with: %s self-update" % APP_NAME)
+        return 0
+
+    ui.info("Updating %s %s to %s" % (APP_NAME, __version__, target.version))
+    app = selfupdate.app_dir()
+    bar = DownloadBar(ui, "%s %s" % (APP_NAME, target.version))
+    try:
+        selfupdate.apply(target, progress=bar)
+    except selfupdate.UpdateError as exc:
+        bar.done()
+        message = "The update failed, %s is still installed: %s" % (__version__, exc)
+        selfupdate.write_result(paths, ok=False, old=__version__, new=target.version, error=str(exc))
+        raise CliError(message) from None
+    bar.done()
+    # From here on the files of this running program have been replaced: only
+    # code that is already loaded is used, and the rest is left to the new version.
+    selfupdate.write_result(paths, ok=True, old=__version__, new=target.version)
+    command = [sys.executable or "python3", "-I", str(app / "nijasc-tpm")]
+    if args.home:
+        command += ["--home", args.home]
+    subprocess.call(command + ["post-update"], stdin=subprocess.DEVNULL)
+    ui.ok("%s is now at version %s" % (APP_NAME, target.version))
+    _print_changelog(ui, changelog)
+    return 0
+
+
+def cmd_post_update(args: argparse.Namespace, ui: UI) -> int:
+    """Run by the installer right after an upgrade, with the new code: adapt the
+    service files to this version and restart the scheduler if it was running."""
+    paths = Paths(resolve_home(args.home))
+    backend = _backend()
+    if backend != service.NONE:
+        try:
+            if service.refresh_units(backend):
+                ui.ok("Brought the systemd service up to date")
+        except (service.ServiceError, OSError) as exc:
+            ui.warn("Could not refresh the systemd service: %s" % exc)
+        if service.is_active(backend) in ("active", "activating", "reloading"):
+            ui.info("Restarting the scheduler so it runs the new version")
+            service.restart(backend)
+        return 0
+    try:
+        running = control.status(paths) is not None
+    except control.ControlError:
+        running = False
+    if running:
+        ui.info("Restarting the scheduler so it runs the new version")
+        _drop_to_owner(paths)
+        restart = argparse.Namespace(service=True, home=args.home)
+        return cmd_restart(restart, paths, ui)
+    return 0
 
 
 def cmd_uninstall(args: argparse.Namespace, paths: Paths, ui: UI) -> int:
@@ -971,6 +1087,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return cmd_setup(args, ui)
         if command == "self-update":
             return cmd_self_update(args, ui)
+        if command == "post-update":
+            return cmd_post_update(args, ui)
         paths = Paths(resolve_home(args.home))
         if command not in _KEEP_ROOT:
             _drop_to_owner(paths)

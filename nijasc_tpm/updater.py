@@ -242,8 +242,13 @@ def _write_cache(cache: Path, release: Release, etag: str, source: Source = TPM)
         atomic_write(Path(cache), json.dumps(data, indent=2), 0o600)
 
 
-def _looks_executable(head: bytes) -> bool:
-    return head.startswith(b"\x7fELF") or head.startswith(b"#!")
+PROGRAM = "program"     # an ELF binary or a script
+ARCHIVE = "archive"     # a gzip-compressed tar file
+_MAGIC = {PROGRAM: (b"\x7fELF", b"#!"), ARCHIVE: (b"\x1f\x8b",)}
+
+
+def _looks_like(kind: str, head: bytes) -> bool:
+    return head.startswith(_MAGIC[kind])
 
 
 def download(release: Release, home: Path, progress: Optional[Progress] = None,
@@ -256,7 +261,7 @@ def download(release: Release, home: Path, progress: Optional[Progress] = None,
 
 
 def download_to(release: Release, dest: Path, progress: Optional[Progress] = None,
-                timeout: float = 60.0, source: Source = TPM) -> Path:
+                timeout: float = 60.0, source: Source = TPM, expect: str = PROGRAM) -> Path:
     """Download a release to ``dest``: size, checksum and file type are verified first."""
     _check_release(release, source)
     dest = Path(dest)
@@ -311,8 +316,9 @@ def download_to(release: Release, dest: Path, progress: Optional[Progress] = Non
                 "the download was cut short (%s of %s)" % (format_bytes(received), format_bytes(release.size)))
         if release.sha256 and digest.hexdigest() != release.sha256:
             raise UpdateError("the downloaded file does not match GitHub's checksum; not using it")
-        if not _looks_executable(head):
-            raise UpdateError("the downloaded file is not a program; not using it")
+        if not _looks_like(expect, head):
+            raise UpdateError("the downloaded file is not %s; not using it"
+                              % ("a program" if expect == PROGRAM else "an archive"))
         os.chmod(str(part), 0o700)
         os.replace(str(part), str(dest))
     except BaseException:

@@ -19,7 +19,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import support  # noqa: E402
 
-from nijasc_tpm import control, settings as settings_mod, tpmconfig, tunnel, updater  # noqa: E402
+from nijasc_tpm import __version__, control, selfupdate, settings as settings_mod, tpmconfig  # noqa: E402
+from nijasc_tpm import tunnel, updater  # noqa: E402
 from nijasc_tpm.paths import Paths  # noqa: E402
 
 REPO = support.REPO
@@ -503,7 +504,9 @@ class NotifyProtocolTests(CliBase):
         self.assertEqual(support.runs(self.home)[0]["env_leak"], [])
 
 
-class InstallerTests(unittest.TestCase):
+class InstallBase(unittest.TestCase):
+    """A throwaway home to install into, and ways to run the installer."""
+
     def setUp(self):
         self.root = support.make_home("inst")
         self.fake_home = self.root / "home"
@@ -577,6 +580,7 @@ class InstallerTests(unittest.TestCase):
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         return "http://127.0.0.1:%d/main.tar.gz" % self.server.server_address[1]
 
+class InstallerTests(InstallBase):
     def test_install_from_a_checkout(self):
         result = self.install("--no-setup")
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -621,7 +625,7 @@ class InstallerTests(unittest.TestCase):
         url = self.serve(self.tarball())
         result = self.install("--no-setup", env={"NIJASC_TPM_TARBALL_URL": url}, piped=True)
         self.assertEqual(result.returncode, 0, result.stdout)
-        self.assertIn("Downloading nijasc-tpm (main)", result.stdout)
+        self.assertIn("Downloading nijasc-tpm", result.stdout)
         self.assertTrue(self.launcher.exists())
         # with setup: no terminal on stdin and --yes given, so it runs without asking
         result = self.install("--yes", "--ign", "Notch", "--no-service", "--no-download", env={"NIJASC_TPM_TARBALL_URL": url}, piped=True)
@@ -637,6 +641,7 @@ class InstallerTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("previous install was left untouched", result.stdout)
         self.assertEqual((self.prefix / "app" / "nijasc_tpm" / "cli.py").read_bytes(), before)
+        self.assertEqual([path.name for path in self.prefix.iterdir()], ["app"])         # no half-unpacked copy is left
         self.assertEqual(subprocess.run([str(self.launcher), "--version"], env=self.env, stdout=subprocess.PIPE).returncode, 0)
         for bad_url in ["http://127.0.0.1:19/none.tar.gz", "ftp://example.com/x", "file:///etc/passwd"]:
             result = self.install("--upgrade", env={"NIJASC_TPM_FORCE_DOWNLOAD": "1", "NIJASC_TPM_TARBALL_URL": bad_url})
@@ -694,3 +699,164 @@ class InstallerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SelfUpdateTests(InstallBase):
+    """`nijasc-tpm self-update` against a stand-in for GitHub's releases, on a real install."""
+
+    def setUp(self):
+        super().setUp()
+        self.releases = support.FakeReleases()
+        self.addCleanup(self.releases.close)
+        self.env["NIJASC_TPM_SELF_API"] = self.releases.api
+        self.assertEqual(self.install("--no-setup").returncode, 0)
+
+    def run_installed(self, *args, env=None):
+        environment = dict(self.env)
+        environment.update(env or {})
+        return subprocess.run([str(self.launcher)] + list(args), env=environment, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=180)
+
+    def version(self):
+        return self.run_installed("--version").stdout.strip()
+
+    def leftovers(self):
+        return sorted(path.name for path in self.prefix.iterdir() if path.name not in ("app", ".update.lock"))
+
+    def test_newest_release_is_installed_after_its_checksum_was_checked(self):
+        self.releases.add("99.0.0", "### Bug Fixes\n\n* an older fix")
+        self.releases.add("99.1.0", support.NOTES)
+        result = self.run_installed("self-update", "--check")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("nijasc-tpm 99.1.0 is available (installed: %s)" % __version__, result.stdout)
+        self.assertIn("dashboard: tunnel settings in the browser", result.stdout)
+        self.assertIn("an older fix", result.stdout)                         # everything since the installed version
+        self.assertEqual(self.version(), "nijasc-tpm %s" % __version__)       # --check changes nothing
+        self.assertEqual(self.releases.downloads, 0)
+
+        result = self.run_installed("self-update")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("nijasc-tpm is now at version 99.1.0", result.stdout)
+        self.assertIn("Unpacking the downloaded release", result.stdout)
+        self.assertEqual(self.version(), "nijasc-tpm 99.1.0")
+        self.assertEqual(self.releases.downloads, 1)                          # 99.0.0 was skipped, not installed first
+        self.assertEqual(self.leftovers(), [])                                # no archive or work folder is left behind
+        self.assertFalse((self.prefix / "app" / "tests").exists())
+
+        result = self.run_installed("self-update")                            # the new version looks for itself
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("nijasc-tpm 99.1.0 is the newest version", result.stdout)
+        self.assertEqual(self.releases.downloads, 1)
+
+    def test_tampered_download_is_refused(self):
+        self.releases.add("99.1.0", digest="sha256:" + "00" * 32)
+        result = self.run_installed("self-update")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not match GitHub's checksum", result.stdout)
+        self.assertIn("%s is still installed" % __version__, result.stdout)
+        self.assertEqual(self.version(), "nijasc-tpm %s" % __version__)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_release_without_a_checksum_or_from_elsewhere_is_not_offered(self):
+        self.releases.add("99.1.0", digest="")
+        self.releases.add("99.2.0", url="http://example.com/nijasc-tpm.tar.gz")
+        self.releases.add("99.3.0", asset=False)
+        self.releases.add("99.4.0", prerelease=True)
+        self.releases.add("99.5.0", draft=True)
+        result = self.run_installed("self-update")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("is the newest version", result.stdout)
+        self.assertEqual(self.releases.downloads, 0)
+
+    def test_release_that_does_not_start_leaves_the_old_version(self):
+        self.releases.add("99.1.0", archive=support.program_archive("99.1.0", broken=True))
+        result = self.run_installed("self-update")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("previous install was left untouched", result.stdout)
+        self.assertEqual(self.version(), "nijasc-tpm %s" % __version__)
+        self.assertEqual(self.leftovers(), [])
+
+    def test_archive_without_an_installer_is_refused(self):
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+            info = tarfile.TarInfo("top/README.md")
+            info.size = 2
+            archive.addfile(info, io.BytesIO(b"hi"))
+        self.releases.add("99.1.0", archive=buffer.getvalue())
+        result = self.run_installed("self-update")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("contains no installer", result.stdout)
+        self.assertEqual(self.version(), "nijasc-tpm %s" % __version__)
+
+    def test_github_trouble_is_explained(self):
+        self.releases.status = 503
+        result = self.run_installed("self-update")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Could not look for a new version", result.stdout)
+        self.assertNotIn("Traceback", result.stdout)
+
+    def test_request_from_the_dashboard_gets_its_answer(self):
+        home = self.fake_home / "nijasc-tpm"
+        paths = support.configure(home)
+        selfupdate.make_request(paths)
+        self.releases.add("99.1.0", support.NOTES)
+        result = self.run_installed("--home", str(home), "self-update")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertFalse(paths.update_request.exists())
+        outcome = selfupdate.read_result(paths)
+        self.assertEqual((outcome["ok"], outcome["from"], outcome["to"]), (True, __version__, "99.1.0"))
+        # and when it goes wrong, the dashboard is told why
+        selfupdate.make_request(paths)
+        self.releases.add("99.2.0", digest="sha256:" + "00" * 32)
+        result = self.run_installed("--home", str(home), "self-update")
+        self.assertNotEqual(result.returncode, 0)
+        outcome = selfupdate.read_result(paths)
+        self.assertEqual((outcome["ok"], outcome["from"], outcome["to"]), (False, "99.1.0", "99.2.0"))
+        self.assertIn("checksum", outcome["error"])
+        self.assertFalse(paths.update_request.exists())
+
+    def test_running_scheduler_is_restarted_into_the_new_version(self):
+        home = self.fake_home / "nijasc-tpm"
+        paths = support.configure(home)
+        support.install_fake_tpm(home)
+        support.write_scenario(home, "try:Notch; in:Notch; chat")
+        self.addCleanup(support.stop_scheduler, home)
+        self.assertEqual(self.run_installed("--home", str(home), "start").returncode, 0)
+        support.wait_blocking(lambda: (control.status(paths) or {}).get("state") == "online", 20, "the bot")
+        self.assertEqual(control.status(paths)["version"], __version__)
+        self.releases.add("99.1.0", support.NOTES)
+        result = self.run_installed("--home", str(home), "self-update")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Restarting the scheduler", result.stdout)
+        support.wait_blocking(lambda: (control.status(paths) or {}).get("version") == "99.1.0", 30, "the new scheduler")
+        support.wait_blocking(lambda: (control.status(paths) or {}).get("state") == "online", 20, "the bot again")
+        updated = control.status(paths)["update"]["updated"]
+        self.assertEqual((updated["from"], updated["to"]), (__version__, "99.1.0"))
+
+    def test_a_checkout_is_never_replaced(self):
+        self.releases.add("99.1.0", support.NOTES)
+        result = support.run_cli(["self-update"], self.env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("git pull", result.stdout)
+        self.assertEqual(self.releases.downloads, 0)
+        result = support.run_cli(["self-update", "--check"], self.env)        # looking is always allowed
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("99.1.0 is available", result.stdout)
+        with support.env(NIJASC_TPM_SELF_MODE=selfupdate.DIRECT, NIJASC_TPM_SELF_API=self.releases.api):  # even when told it may
+            releases = selfupdate.fetch(None, force=True)
+            with self.assertRaises(selfupdate.UpdateError):
+                selfupdate.apply(releases[0], echo=False)
+        self.assertEqual(self.releases.downloads, 0)
+
+    def test_installer_takes_the_newest_release_and_checks_it(self):
+        self.releases.add("99.1.0", support.NOTES)
+        environment = {"NIJASC_TPM_FORCE_DOWNLOAD": "1", "NIJASC_TPM_LATEST_API": self.releases.latest_api}
+        result = self.install("--upgrade", env=environment)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("release v99.1.0", result.stdout)
+        self.assertEqual(self.version(), "nijasc-tpm 99.1.0")
+        self.releases.add("99.2.0", digest="sha256:" + "11" * 32)
+        result = self.install("--upgrade", env=environment)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not match the checksum", result.stdout)
+        self.assertEqual(self.version(), "nijasc-tpm 99.1.0")

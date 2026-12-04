@@ -35,9 +35,10 @@ import sys
 import termios
 import time
 from pathlib import Path
-from typing import Any, Deque, Dict, List, Optional, Set, Tuple
+from typing import Any, Awaitable, Callable, Deque, Dict, List, Optional, Set, Tuple
 
-from . import __version__, control, detectors, messages, sdnotify, tpmconfig, updater
+from . import APP_NAME, REPO_URL, __version__, control, detectors, messages, sdnotify, selfupdate
+from . import tpmconfig, updater
 from .durations import format_duration
 from .fsutil import redact
 from .notifier import Notifier, Target
@@ -45,7 +46,7 @@ from .paths import Paths
 from .settings import Settings
 from .settings import load as load_settings
 from .stats import Stats
-from .tunnel import TunnelManager, load_secrets
+from .tunnel import DomainSetup, TunnelManager, load_secrets
 from .webhook import is_webhook_url
 
 log = logging.getLogger("nijasc_tpm")
@@ -64,6 +65,7 @@ STOPPED = "stopped"
 
 STABLE_AFTER = 600.0        # online this long = the run counts as healthy
 CRASH_LOOP_AT = 5           # consecutive failures before the loud alert
+OUTDATED_CHECK_EVERY = 1800.0   # while TPM is too old for Hypixel: look for a new release this often
 BASE_BACKOFF = 5.0
 SHIM = str(Path(__file__).with_name("_ptyshim.py"))
 _TPM_DATED_LOG = re.compile(r"^\d{1,2}-\d{1,2}-\d{2}_\d{1,2}-\d{2}(?:am|pm)\.log$")
@@ -104,6 +106,10 @@ class AlreadyRunning(Exception):
     pass
 
 
+class Refused(Exception):
+    """Something the dashboard asked for cannot be done right now; the text says why."""
+
+
 class Supervisor:
     def __init__(self, paths: Paths, *, echo: Optional[bool] = None):
         self.paths = paths
@@ -124,6 +130,9 @@ class Supervisor:
         self.tpm_version = ""
         self.last_end: Optional[Dict[str, Any]] = None
         self.halted_reason = ""
+        # Set while TPM is stopped because Hypixel wants a newer Minecraft version
+        # than TPM speaks: {"needs", "tpm", "since", "auto", "checked_at"}.
+        self.outdated: Optional[Dict[str, Any]] = None
         self.paused_until: Optional[float] = None
         self.resume_at: Optional[float] = None
         self.next_restart_at: Optional[float] = None
@@ -151,7 +160,15 @@ class Supervisor:
         self._web_key: Optional[Tuple[str, int]] = None
         self.web_error = ""
         self._tunnel: Optional[TunnelManager] = None
+        self._tunnel_setup: Optional[DomainSetup] = None
+        self._tunnel_setup_task: Optional["asyncio.Task[None]"] = None
         self._force_update = False
+        # nijasc-tpm's own updates (see selfupdate.py). state: idle, running, restarting, failed.
+        self.update: Dict[str, Any] = {
+            "current": __version__, "latest": "", "available": False, "mode": "", "state": "idle",
+            "error": "", "checked_at": None, "check_error": "", "updated": None}
+        self._update_info: Optional[selfupdate.Info] = None
+        self._update_tasks: Set["asyncio.Task[None]"] = set()
         self.download_percent: Optional[int] = None
 
         self._shutdown = False
@@ -165,6 +182,12 @@ class Supervisor:
         self.base_backoff = BASE_BACKOFF
         self.signin_min_runtime = 120.0
         self.msa_code_lifetime = float(detectors.MSA_CODE_LIFETIME)
+        self.outdated_check_every = OUTDATED_CHECK_EVERY
+        self.self_check_delay = 20.0
+        self.self_check_every = float(selfupdate.CHECK_EVERY)
+        self.self_update_timeout = 900.0
+        self.helper_timeout = 60.0
+        self.restart_grace = 120.0
 
         self._run_started = 0.0
         self._run_started_wall = 0.0
@@ -278,6 +301,7 @@ class Supervisor:
             "paused_until": None if self.paused_until in (None, math.inf) else self.paused_until,
             "paused": self.paused_until is not None,
             "halted_reason": self.halted_reason,
+            "outdated": dict(self.outdated) if self.outdated else None,
             "login": dict(self.login) if self.login else None,
             "failures": self.failures,
             "stats": dict(self.stats),
@@ -298,6 +322,8 @@ class Supervisor:
                 "password_set": bool(load_secrets(self.paths).get("password")),
             },
             "tunnel": self.tunnel_status(),
+            "update": dict(self.update),
+            "cofl": self.flips.cofl_view(),
         }
 
     # ------------------------------------------------------------------
@@ -314,9 +340,145 @@ class Supervisor:
         return list(self._recent)
 
     def tunnel_status(self) -> Dict[str, Any]:
-        if self._tunnel is None:
-            return {"mode": "off", "state": "off", "url": "", "error": ""}
-        return self._tunnel.status()
+        status = {"mode": "off", "state": "off", "url": "", "error": ""} if self._tunnel is None \
+            else self._tunnel.status()
+        status["setup"] = self._tunnel_setup.status() if self._tunnel_setup is not None else None
+        return status
+
+    def tunnel_setup_running(self) -> bool:
+        return self._tunnel_setup is not None and not self._tunnel_setup.finished
+
+    def start_tunnel_setup(self, hostname: str, overwrite_dns: bool = False) -> None:
+        """Create a tunnel on the user's own domain in the background (dashboard)."""
+        if self._loop is None:
+            raise Refused("The scheduler is not ready yet.")
+        if self.tunnel_setup_running():
+            raise Refused("A tunnel is already being set up. Cancel that first.")
+        job = DomainSetup(self.paths, hostname, overwrite_dns=overwrite_dns)
+        self._tunnel_setup = job
+
+        async def runner() -> None:
+            if await job.run():
+                self.reload_config()
+
+        self._tunnel_setup_task = self._loop.create_task(runner())
+
+    async def cancel_tunnel_setup(self) -> None:
+        task, self._tunnel_setup_task = self._tunnel_setup_task, None
+        if task is not None and not task.done():
+            task.cancel()
+            with contextlib.suppress(BaseException):
+                await task
+        self._tunnel_setup = None
+
+    # -- updates of nijasc-tpm itself -----------------------------------------
+
+    def _keep(self, coroutine: Awaitable[None]) -> None:
+        """Run something in the background and stop it with the supervisor."""
+        assert self._loop is not None
+        task = self._loop.create_task(coroutine)  # type: ignore[arg-type]
+        self._update_tasks.add(task)
+        task.add_done_callback(self._update_tasks.discard)
+
+    async def check_self_update(self, *, force: bool = False) -> None:
+        """Ask GitHub (at most every few hours unless forced) for newer releases."""
+        assert self._loop is not None
+        self.update["mode"] = selfupdate.mode()
+        try:
+            info = await self._loop.run_in_executor(None, functools.partial(
+                selfupdate.check, self.paths.self_release_cache, force=force))
+        except selfupdate.UpdateError as exc:
+            self.update["check_error"] = str(exc)
+            log.debug("could not look for a new nijasc-tpm: %s", exc)
+            return
+        announce = info.available and info.latest != self.update["latest"]
+        self._update_info = info
+        self.update.update(latest=info.latest, available=info.available, checked_at=info.checked_at,
+                           check_error="")
+        if announce:
+            log.info("%s %s is available (this is %s)", APP_NAME, info.latest, __version__)
+
+    def update_details(self) -> Dict[str, Any]:
+        """What the dashboard shows behind "What's new"."""
+        info = self._update_info
+        done = self.update["updated"]
+        page = info.target.page if info is not None and info.target is not None else REPO_URL + "/releases"
+        return {
+            "status": dict(self.update),
+            "pending": info.changelog() if info is not None else [],
+            "recent": info.changelog(since=done["from"], upto=done["to"])
+            if info is not None and done else [],
+            "page": page,
+            "how_to": selfupdate.how_to(self.update["mode"])
+            if self.update["mode"] in (selfupdate.MANUAL, selfupdate.CHECKOUT) else "",
+        }
+
+    def start_self_update(self) -> None:
+        """Install the newest release now. The scheduler is restarted when it is in place."""
+        if self._loop is None:
+            raise Refused("The scheduler is not ready yet.")
+        if self.update["state"] in ("running", "restarting"):
+            raise Refused("An update is already running.")
+        if not self.update["available"]:
+            raise Refused("There is no newer version to install.")
+        mode = selfupdate.mode()
+        self.update["mode"] = mode
+        started = time.time()
+        try:
+            if mode == selfupdate.HELPER:
+                selfupdate.make_request(self.paths)
+            elif mode == selfupdate.DIRECT:
+                selfupdate.spawn(self.paths)
+            else:
+                raise Refused(selfupdate.how_to(mode))
+        except OSError as exc:
+            raise Refused("Could not start the update: %s" % (exc.strerror or exc)) from None
+        log.info("updating %s to %s", APP_NAME, self.update["latest"])
+        self.update.update(state="running", error="")
+        self._keep(self._watch_self_update(started, mode))
+
+    async def _watch_self_update(self, started: float, mode: str) -> None:
+        """Follow an update through the result file the updater leaves behind."""
+        begun = time.monotonic()
+        while time.monotonic() - begun < self.self_update_timeout:
+            await asyncio.sleep(0.5)
+            result = selfupdate.read_result(self.paths)
+            if result is not None and result["at"] >= started - 1:
+                if not result["ok"]:
+                    log.error("updating %s failed: %s", APP_NAME, result["error"])
+                    self.update.update(state="failed", error=result["error"] or "The update failed.")
+                    return
+                # The updater restarts the scheduler next; the new one takes over from
+                # here. Still being alive a while later means that restart never came.
+                self.update.update(state="restarting", error="")
+                await asyncio.sleep(self.restart_grace)
+                self.update.update(state="failed", error="Version %s is installed, but the scheduler was "
+                                   "not restarted. Run on the server: %s restart --service"
+                                   % (result["to"], APP_NAME))
+                return
+            if (mode == selfupdate.HELPER and time.monotonic() - begun >= self.helper_timeout
+                    and self.paths.update_request.exists()):
+                # Nobody picked the request up: the helper unit is not running.
+                with contextlib.suppress(OSError):
+                    self.paths.update_request.unlink()
+                self.update.update(state="failed", error="The update helper did not react. "
+                                   + selfupdate.how_to(selfupdate.MANUAL))
+                return
+        self.update.update(state="failed", error="The update did not finish. "
+                           + selfupdate.how_to(selfupdate.MANUAL))
+
+    async def _self_update_loop(self) -> None:
+        self.update["mode"] = selfupdate.mode()
+        result = selfupdate.read_result(self.paths)
+        if (result is not None and result["ok"] and result["to"] == __version__
+                and time.time() - result["at"] < 7 * 86400):
+            self.update["updated"] = {"from": result["from"], "to": result["to"], "at": result["at"]}
+            log.info("%s was updated from %s to %s", APP_NAME, result["from"], result["to"])
+        await asyncio.sleep(self.self_check_delay)
+        while True:
+            if self.settings["check_for_updates"]:
+                await self.check_self_update()
+            await asyncio.sleep(self.self_check_every)
 
     def request_restart(self, reason: str = "manual") -> None:
         self._request_restart(reason)
@@ -333,6 +495,10 @@ class Supervisor:
     def request_pause(self, seconds: Optional[float]) -> None:
         self._cmd_pause = time.time() + seconds if seconds else math.inf
         self._wake_up()
+
+    def request_cofl_login(self) -> bool:
+        """Ask Coflnet (through TPM's console) for a fresh sign-in link."""
+        return self.write_input("/cofl login")
 
     def reload_config(self) -> None:
         """Re-read both config files now (the dashboard and tunnel follow at once)."""
@@ -408,6 +574,7 @@ class Supervisor:
             watchdog = self._loop.create_task(self._watchdog())
             self._tunnel = TunnelManager(self.paths, lambda: self.settings, self._on_tunnel_url)
             tunnel_task = self._loop.create_task(self._tunnel.run())
+            self._keep(self._self_update_loop())
             await self._apply_web()
             if self.echo and sys.stdin is not None and sys.stdin.isatty():
                 with contextlib.suppress(Exception):
@@ -426,6 +593,10 @@ class Supervisor:
             self._set_state(STOPPED)
             if watchdog is not None:
                 watchdog.cancel()
+            for task in list(self._update_tasks):
+                task.cancel()
+            with contextlib.suppress(Exception):
+                await self.cancel_tunnel_setup()
             if self._tunnel is not None:
                 with contextlib.suppress(Exception):
                     await asyncio.wait_for(self._tunnel.stop(), 20)
@@ -553,16 +724,22 @@ class Supervisor:
     def _apply_pause(self, until: float) -> None:
         self.paused_until = until
         self.halted_reason = ""
+        self.outdated = None
         if until == math.inf:
             log.info("paused until resumed")
         else:
             log.info("paused for %s", format_duration(until - time.time()))
         self._notify(messages.paused(self._ctx(), until=None if until == math.inf else until))
 
-    async def _hold(self, state: str, detail: str, until: Optional[float]) -> str:
-        """Wait while idle. Returns "go", "shutdown" or "pause"."""
+    async def _hold(self, state: str, detail: str, until: Optional[float], *,
+                    check: Optional[Callable[[], Awaitable[bool]]] = None, every: float = 0.0) -> str:
+        """Wait while idle. Returns "go", "shutdown" or "pause".
+
+        ``check`` is asked every ``every`` seconds whether the wait is over.
+        """
         self.resume_at = until if until not in (None, math.inf) else None
         self._set_state(state, detail)
+        next_check = time.monotonic() + every if check is not None else None
         try:
             while True:
                 command = self._pop_command()
@@ -577,7 +754,16 @@ class Supervisor:
                 remaining = None if until is None or until == math.inf else until - time.time()
                 if remaining is not None and remaining <= 0:
                     return "go"
-                await self._wait(None if remaining is None else min(remaining, 30.0))
+                timeout = None if remaining is None else min(remaining, 30.0)
+                if check is not None and next_check is not None:
+                    due = next_check - time.monotonic()
+                    if due <= 0:
+                        next_check = time.monotonic() + every
+                        if await check():
+                            return "go"
+                        continue
+                    timeout = due if timeout is None else min(timeout, due)
+                await self._wait(timeout)
         finally:
             self.resume_at = None
 
@@ -598,8 +784,15 @@ class Supervisor:
                 continue
 
             if self.halted_reason:
-                if await self._hold(HALTED, self.halted_reason, None) == "go":
+                # Too old for Hypixel: only a new TPM release helps, so keep looking for one.
+                waiting_for_release = bool(self.outdated and self.outdated["auto"])
+                outcome = await self._hold(
+                    HALTED, self.halted_reason, None,
+                    check=self._newer_tpm_released if waiting_for_release else None,
+                    every=self.outdated_check_every)
+                if outcome == "go":
                     self.halted_reason = ""
+                    self.outdated = None
                     self.failures = 0
                     self.startup_timeouts = 0
                     self._ban_suspected = ""
@@ -621,6 +814,45 @@ class Supervisor:
         self.halted_reason = reason
         if notify:
             self._notify(messages.halted(self._ctx(), why=reason, detail=detail))
+
+    def _halt_outdated(self, needs: str) -> None:
+        """Hypixel wants a newer Minecraft version than TPM speaks. Restarting cannot
+        fix that, so stop - and start again by itself once a newer TPM is published."""
+        managed = not str(self.settings["command"]).strip()
+        version = self.tpm_version if managed else ""
+        auto = managed and bool(self.settings["auto_update"]) and bool(version)
+        self.outdated = {"needs": needs, "tpm": version, "since": time.time(), "auto": auto,
+                         "checked_at": None}
+        wanted = "Minecraft %s or later" % needs if needs else "a newer Minecraft version"
+        reason = "Hypixel now requires %s for SkyBlock, and %s cannot connect with it." % (
+            wanted, "TPM %s" % version if version else "this TPM")
+        if auto:
+            reason += " Waiting for a TPM update; it is installed and started automatically."
+        elif managed:
+            reason += " Run `%s update` once a newer TPM is out." % APP_NAME
+        else:
+            reason += " Update the program behind your custom start command, then resume."
+        self._halt(reason, notify=False)
+        self._notify(messages.outdated(self._ctx(), needs=needs, tpm_version=version, auto=auto,
+                                       check_every=self.outdated_check_every))
+
+    async def _newer_tpm_released(self) -> bool:
+        """Asked regularly while stopped for being too old: is there a newer TPM now?"""
+        info = self.outdated
+        if not info or self._loop is None:
+            return False
+        try:
+            release = await self._loop.run_in_executor(None, functools.partial(
+                updater.fetch_latest, self.paths.release_cache, force=True))
+            newer = updater.version_key(release.version) > updater.version_key(str(info["tpm"]))
+        except (updater.UpdateError, ValueError) as exc:
+            log.debug("could not look for a new TPM release: %s", exc)
+            return False
+        finally:
+            info["checked_at"] = time.time()
+        if newer:
+            log.info("TPM %s was released; trying it", release.version)
+        return newer
 
     async def _prepare(self) -> Optional[List[str]]:
         """Work out what to run; download or update TPM if needed."""
@@ -861,6 +1093,10 @@ class Supervisor:
 
         if kind == "needs-setup":
             self._halt("TPM is asking for a Minecraft name. Run: nijasc-tpm setup")
+            return
+
+        if kind == "outdated":
+            self._halt_outdated(end.detail)
             return
 
         if kind == "kicked":
@@ -1139,7 +1375,17 @@ class Supervisor:
             if event.ign not in self.logged_in:
                 return  # only an account we saw log in during this run can be kicked
             self.logged_in.remove(event.ign)
-            self._on_kick(event)
+            if event.kick == detectors.KICK_TOO_OLD:
+                self._on_too_old(detectors.required_version(event.text))
+            else:
+                self._on_kick(event)
+
+        elif kind == detectors.TOO_OLD:
+            # Hypixel only says this to an account that is on the server, and TPM only
+            # puts a name in front that is one of ours.
+            if not self.logged_in or (event.ign and event.ign not in self.logged_in):
+                return
+            self._on_too_old(event.text)
 
         elif kind == detectors.MSA_CODE:
             # Only believed right after the library's own announcement line, and only
@@ -1182,6 +1428,24 @@ class Supervisor:
                 self._cofl_warned = True
                 log.warning("Coflnet reports that this account is not linked (free flip finder)")
                 self._notify(messages.cofl_not_linked(self._ctx()))
+
+        elif kind == detectors.COFL_LOGIN_LINK:
+            self.flips.set_cofl_login(event.ign, event.url)
+
+        elif kind == detectors.COFL_SIGNED_IN:
+            self.flips.set_cofl_signed_in(event.ign)
+
+        elif kind == detectors.COFL_VERIFY:
+            self.flips.set_cofl_verify(event.ign, event.code)
+
+    def _on_too_old(self, needs: str) -> None:
+        if self._pending_end is not None and self._pending_end.kind == "outdated":
+            return  # TPM repeats the line every half minute
+        log.error("Hypixel refuses this TPM: Minecraft %s or later is required for SkyBlock",
+                  needs or "(newer)")
+        self._deferred = None
+        self._pending_end = RunEnd("outdated", needs)
+        self._wake_up()
 
     def _became_online(self) -> None:
         first = self.state != ONLINE

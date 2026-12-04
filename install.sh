@@ -11,17 +11,20 @@
 # program is downloaded and unpacked with Python itself (no git, tar or unzip),
 # and then `nijasc-tpm setup` guides you through the rest.
 #
+# What is installed is the newest published release, checked against the
+# SHA-256 that GitHub reports for it.
+#
 # Options (after `bash -s --` when piping):
 #   --no-setup     install only, do not start the guided setup
 #   --upgrade      update an existing install and restart it (used by self-update)
-#   --ref NAME     branch or tag to install (default: main)
+#   --ref NAME     branch or tag to install instead of the newest release, e.g. main
 #   anything else  is passed on to `nijasc-tpm setup` (e.g. --web, --yes --ign Name)
 
 set -euo pipefail
 
 main() {
   REPO="${NIJASC_TPM_REPO:-nijasc/TPM-Scheduler}"
-  REF="${NIJASC_TPM_REF:-main}"
+  REF="${NIJASC_TPM_REF:-latest}"
   APP_NAME="nijasc-tpm"
   RUN_SETUP=1
   UPGRADE=0
@@ -75,9 +78,11 @@ main() {
   path_hint
 
   if [ "$UPGRADE" -eq 1 ]; then
-    if "$BIN_DIR/$APP_NAME" status --json >/dev/null 2>&1 </dev/null; then
-      info "Restarting the scheduler so it runs the new version"
-      "$BIN_DIR/$APP_NAME" restart --service </dev/null || warn "Could not restart it. Run: $APP_NAME restart --service"
+    if [ -z "${NIJASC_TPM_NO_RESTART:-}" ]; then
+      # The new version brings the service files up to date and restarts the
+      # scheduler if it is running.
+      "$BIN_DIR/$APP_NAME" post-update </dev/null \
+        || warn "Could not restart the scheduler. Run: $APP_NAME restart --service"
     fi
     ok "Update finished"
     return 0
@@ -106,7 +111,7 @@ main() {
 }
 
 usage() {
-  sed -n '2,18p' "${BASH_SOURCE[0]:-/dev/null}" 2>/dev/null | sed 's/^# \{0,1\}//' || true
+  sed -n '2,21p' "${BASH_SOURCE[0]:-/dev/null}" 2>/dev/null | sed 's/^# \{0,1\}//' || true
 }
 
 setup_colours() {
@@ -260,24 +265,87 @@ install_program() {
     done
     find "$staging" -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
   else
-    local url="${NIJASC_TPM_TARBALL_URL:-https://codeload.github.com/$REPO/tar.gz/$REF}"
-    info "Downloading nijasc-tpm ($REF)"
-    "$PYTHON" -I - "$url" "$staging" <<'PYTHON_EOF' || die "Could not download nijasc-tpm. Check the internet connection and try again."
-import io, os, sys, tarfile, urllib.request
+    local url="${NIJASC_TPM_TARBALL_URL:-}" file="${NIJASC_TPM_TARBALL_FILE:-}"
+    if [ -n "$file" ]; then
+      info "Unpacking the downloaded release"
+    elif [ -n "$url" ]; then
+      info "Downloading nijasc-tpm"
+    elif [ "$REF" = "latest" ]; then
+      info "Downloading the newest release of nijasc-tpm"
+    else
+      info "Downloading nijasc-tpm ($REF)"
+    fi
+    "$PYTHON" -I - "$staging" "$REPO" "$REF" "$url" "$file" <<'PYTHON_EOF' || { rm -rf "$staging"; die "Could not download nijasc-tpm. Check the internet connection and try again."; }
+import hashlib, io, json, os, sys, tarfile, urllib.request
 
-url, dest = sys.argv[1], sys.argv[2]
+dest, repo, ref, url, local = sys.argv[1:6]
 KEEP = ("nijasc_tpm", "nijasc-tpm", "LICENSE", "README.md", "install.sh")
 LIMIT = 30 * 1024 * 1024
-if not (url.startswith("https://") or url.startswith("http://127.0.0.1:")):
-    sys.exit("refusing to download from %r" % url)
-try:
-    request = urllib.request.Request(url, headers={"User-Agent": "nijasc-tpm-installer"})
+ASSET = "nijasc-tpm.tar.gz"
+TEST_API = os.environ.get("NIJASC_TPM_LATEST_API", "")      # test-suite only
+
+
+def get(address, limit=LIMIT, accept="*/*"):
+    if not (address.startswith("https://") or address.startswith("http://127.0.0.1:")):
+        sys.exit("refusing to download from %r" % address)
+    request = urllib.request.Request(address, headers={"User-Agent": "nijasc-tpm-installer", "Accept": accept})
     with urllib.request.urlopen(request, timeout=60) as response:
-        data = response.read(LIMIT + 1)
+        data = response.read(limit + 1)
+    if len(data) > limit:
+        sys.exit("the download is unexpectedly large")
+    return data
+
+
+def newest_release():
+    """(address, sha256, tag) of the newest published release, or None if there is none."""
+    api = TEST_API or "https://api.github.com/repos/%s/releases/latest" % repo
+    try:
+        release = json.loads(get(api, 2000000, "application/vnd.github+json").decode("utf-8", "replace"))
+        tag = str(release["tag_name"])
+        assets = release.get("assets") or []
+    except SystemExit:
+        raise
+    except Exception:
+        return None
+    if not tag or tag.strip("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-"):
+        return None
+    prefix = "https://github.com/%s/releases/download/" % repo
+    for asset in assets:
+        if not isinstance(asset, dict) or asset.get("name") != ASSET:
+            continue
+        address = str(asset.get("browser_download_url") or "")
+        digest = str(asset.get("digest") or "").lower()
+        if digest.startswith("sha256:") and (address.startswith(prefix) or (TEST_API and address.startswith("http://127.0.0.1:"))):
+            return address, digest[7:], tag
+    # A release without the checked archive: take the tagged source instead.
+    return "https://codeload.github.com/%s/tar.gz/refs/tags/%s" % (repo, tag), "", tag
+
+
+checksum = ""
+try:
+    if local:
+        with open(local, "rb") as handle:
+            data = handle.read(LIMIT + 1)
+        if len(data) > LIMIT:
+            sys.exit("the download is unexpectedly large")
+    else:
+        if not url and ref == "latest":
+            found = newest_release()
+            if found is None:
+                print("    no published release was found; installing the development version (main)")
+                ref = "main"
+            else:
+                url, checksum, tag = found
+                print("    release %s%s" % (tag, "" if checksum else " (no checksum published for it)"))
+        if not url:
+            url = "https://codeload.github.com/%s/tar.gz/%s" % (repo, ref)
+        data = get(url)
+except SystemExit:
+    raise
 except Exception as exc:
     sys.exit("download failed: %s" % exc)
-if len(data) > LIMIT:
-    sys.exit("the download is unexpectedly large")
+if checksum and hashlib.sha256(data).hexdigest() != checksum:
+    sys.exit("the download does not match the checksum GitHub reports for it; not installing it")
 count = 0
 try:
     archive = tarfile.open(fileobj=io.BytesIO(data), mode="r:gz")
@@ -305,10 +373,11 @@ if not os.path.isfile(os.path.join(dest, "nijasc_tpm", "__init__.py")) or \
 PYTHON_EOF
   fi
 
-  [ -f "$staging/nijasc_tpm/__init__.py" ] || die "The program files are incomplete; nothing was changed."
+  [ -f "$staging/nijasc_tpm/__init__.py" ] \
+    || { rm -rf "$staging"; die "The program files are incomplete; nothing was changed."; }
   chmod 755 "$staging/nijasc-tpm"
   "$PYTHON" -I "$staging/nijasc-tpm" --version >/dev/null 2>&1 </dev/null \
-    || die "The new version does not start with $PYTHON; the previous install was left untouched."
+    || { rm -rf "$staging"; die "The new version does not start with $PYTHON; the previous install was left untouched."; }
   "$PYTHON" -I -m compileall -q "$staging" >/dev/null 2>&1 </dev/null || true
 
   rm -rf "$PREFIX/app.old"

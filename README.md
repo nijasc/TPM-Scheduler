@@ -26,6 +26,7 @@ No `curl`? Use `wget -qO- https://raw.githubusercontent.com/nijasc/TPM-Scheduler
 - [What it watches for](#what-it-watches-for)
 - [Discord messages](#discord-messages)
 - [Settings](#settings)
+- [Updating nijasc-tpm](#updating-nijasc-tpm)
 - [Files and folders](#files-and-folders)
 - [Coming from TPM-Scheduler 1.x](#coming-from-tpm-scheduler-1x)
 - [Security](#security)
@@ -46,6 +47,10 @@ No `curl`? Use `wget -qO- https://raw.githubusercontent.com/nijasc/TPM-Scheduler
   time zone. The Microsoft sign-in code is posted too, so you can sign in from your phone.
 - **Web dashboard**: live status, flip statistics, TPM's console (read and type), account and
   Coflnet management, all settings. Password protected, reachable through Cloudflare Tunnel.
+  A fresh install is finished in the browser with a step-by-step wizard: Minecraft account,
+  Discord, start, Microsoft sign-in, Coflnet link.
+- **Updates itself.** New versions of nijasc-tpm are announced on the dashboard with their
+  changelog and installed with one click (or `nijasc-tpm self-update`), checksum-verified.
 - **A sandboxed service.** Installed as root, TPM runs as its own unprivileged user that can only
   write inside its folder.
 - **No dependencies.** Pure Python standard library: no `pip`, no virtualenv, no Node, no build.
@@ -60,6 +65,10 @@ No `curl`? Use `wget -qO- https://raw.githubusercontent.com/nijasc/TPM-Scheduler
 Requirements: 64-bit Intel/AMD Linux (TPM is only published for x86_64) with glibc. Python 3.9 or
 newer is installed for you if it is missing (on AlmaLinux/Rocky/RHEL 8 the installer picks
 `python3.12`, `python3.11` or `python39`, because their default `python3` is 3.6).
+
+The installer installs the newest [release](https://github.com/nijasc/TPM-Scheduler/releases) and
+checks the download against the SHA-256 GitHub reports for it. `--ref main` installs the
+development version instead.
 
 Options go after `bash -s --`:
 
@@ -95,7 +104,13 @@ checkout instead of downloading.
    right there (and on Discord, and in the dashboard).
 
 Choosing **In the browser** shortens this to the dashboard and the service; you then open the
-address it prints, log in with the password it shows, and fill in the rest on a set-up page.
+address it prints, log in with the password it shows, and a wizard takes you through the rest:
+
+1. **Account**: the Minecraft name (checked with Mojang).
+2. **Discord**: your user ID, TPM's webhook and where alerts go. All optional.
+3. **Schedule**: how often TPM is restarted. Then the bot is started.
+4. **Start**: follows the download and the login. The Microsoft sign-in code is shown right there.
+5. **Coflnet**: a button opens Coflnet's own sign-in page; the wizard notices when the bot is linked.
 
 Run the setup again whenever you like. It keeps what is there and only asks about what is missing.
 
@@ -116,7 +131,7 @@ Run the setup again whenever you like. It keeps what is there and only asks abou
 | `nijasc-tpm test-webhook` | Send a test message to Discord |
 | `nijasc-tpm doctor` | Check that everything is in order |
 | `nijasc-tpm start` / `stop` | Start or stop the background service |
-| `nijasc-tpm self-update` | Update nijasc-tpm itself |
+| `nijasc-tpm self-update` | Update nijasc-tpm itself to the newest release. `--check` only looks and shows the changelog |
 | `nijasc-tpm uninstall` | Remove the service and the program. `--purge` also deletes the bot folder |
 
 On a system-wide install, run them with `sudo`.
@@ -131,9 +146,17 @@ Turn it on during setup or later with `nijasc-tpm web enable`.
 - **Accounts**: add or remove Minecraft accounts, Discord ID and webhooks, and the Coflnet
   session (replace it to reuse a linked account, or reset it).
 - **TPM config**: every TPM setting as a form, or the whole file as text.
-- **Settings**: restart schedule, alerts and the watchdog timings.
+- **Settings**: restart schedule, alerts, the watchdog timings, the tunnel, and the installed
+  version of nijasc-tpm.
 - Buttons for **restart**, **pause**, **resume** and **update**, and the Microsoft sign-in code
   when one is needed.
+- **Coflnet link**: when the bot is not linked to your Coflnet account, the Overview and the
+  Accounts tab show a **Sign in to Coflnet** button. It opens Coflnet's own page with the link
+  Coflnet handed to TPM; nothing is typed into the dashboard. *Get a sign-in link* asks Coflnet
+  for a fresh one (the same as typing `/cofl login`).
+- **Update banner**: a new version of nijasc-tpm is announced at the top of every tab, with
+  *What's new* (the changelog since your version) and *Update now*. See
+  [Updating nijasc-tpm](#updating-nijasc-tpm).
 
 The look follows [shadcn/ui](https://ui.shadcn.com) (same design tokens and component shapes,
 light and dark). It is plain HTML, CSS and JavaScript served by nijasc-tpm itself, so there is no
@@ -141,9 +164,11 @@ Node, no build step and nothing loaded from a CDN.
 
 ### Reaching it
 
-The dashboard listens only on the server itself (`127.0.0.1:8717`). `nijasc-tpm web tunnel` makes
-it reachable from outside through [Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/):
-`cloudflared` connects *out* to Cloudflare, so no port is opened and Cloudflare provides HTTPS.
+The dashboard listens only on the server itself (`127.0.0.1:8717`). A
+[Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/)
+makes it reachable from outside: `cloudflared` connects *out* to Cloudflare, so no port is opened
+and Cloudflare provides HTTPS. Choose how under **Settings > Reaching the dashboard**, or on the
+server with `nijasc-tpm web tunnel`:
 
 | Choice | What you get | What you need |
 | --- | --- | --- |
@@ -154,6 +179,12 @@ it reachable from outside through [Cloudflare Tunnel](https://developers.cloudfl
 
 `cloudflared` is downloaded from Cloudflare's GitHub releases (checksum-verified) into the bot
 folder and run by nijasc-tpm; nothing is installed system-wide.
+
+For **My own domain** in the browser: type the address, press *Apply*, open the Cloudflare link
+that appears and pick the domain. The tunnel and the DNS record are then created for you.
+Changing the tunnel while you are looking at the dashboard *through* it cuts that connection, so
+the page asks first; the new address is posted to your Discord alerts and shown by
+`nijasc-tpm web` on the server.
 
 ## What it watches for
 
@@ -167,7 +198,9 @@ TPM only says what is going on through what it prints, so nijasc-tpm reads every
 | Possible ban | The kick reason mentions a ban | One more try to confirm. If the login is then refused: stop, alert, wait for `resume` |
 | Login never completes | No "logged in" within `startup_timeout` (TPM prints nothing when a login is refused) | Restart, with a warning that grows louder if it keeps happening |
 | TPM freezes | Nothing printed, and TPM's own log untouched, for `stall_timeout` | Restart |
+| Hypixel wants a newer Minecraft | Hypixel's own line `You must be using Minecraft Version … or later to play SkyBlock!` (TPM is sent back to the lobby again and again while still looking "online") | TPM is stopped, because restarting cannot fix it. One alert. Every 30 minutes nijasc-tpm looks for a new TPM release and starts it by itself; `resume` tries again at once |
 | Microsoft sign-in needed | The sign-in library's two exact lines | Code shown in `status`, the dashboard and Discord. A new code replaces the old message instead of pinging again |
+| Coflnet not linked | Coflnet's own `Please click … to login` line | The link becomes a button on the dashboard. Only Coflnet's own sign-in page is ever offered |
 | TPM asks for a name | The prompt appears | Stop and point you to the setup, instead of hanging forever |
 | A second copy of TPM | Another process running the same program in the bot folder | It is stopped before TPM starts |
 | New TPM release | Checked before each start (at most every ten minutes) | Downloaded, verified, old version removed |
@@ -191,6 +224,7 @@ Alerts go to the same webhook as TPM's flips unless you set a separate one.
 | 🚨 TPM keeps failing | Five failures in a row (mentions you) |
 | 👢 Kicked · 👤 Account in use elsewhere · ⚠️ Possible ban | With the reason and what happens next |
 | ⛔ Stopped — needs you | Automatic restarts were stopped (mentions you) |
+| 📦 TPM is too old for Hypixel | Hypixel requires a newer Minecraft version than TPM speaks (mentions you) |
 | 🔐 Microsoft sign-in needed → 🔓 Signed in | Link and code (mentions you) |
 | ⌛ Login is taking too long · 🧊 TPM looked frozen | The watchdogs |
 | ⬆️ TPM updated · 📡 Download failed | Updates |
@@ -209,6 +243,7 @@ Times are written like `30s`, `5m`, `1h`, `1h30m`, or `off`.
 | --- | --- | --- |
 | `restart_every` | `1h` | Planned restart of TPM. `off` disables it |
 | `auto_update` | `true` | Download new TPM releases before each start |
+| `check_for_updates` | `true` | Look for new versions of nijasc-tpm itself and offer them on the dashboard |
 | `notifications` | `true` | Send Discord alerts |
 | `webhook_url` | empty | Webhook for alerts. Empty = the one from TPM's `config.json5` |
 | `webhook_username` | `nijasc-tpm` | Name shown on the alerts |
@@ -226,9 +261,36 @@ Times are written like `30s`, `5m`, `1h`, `1h30m`, or `off`.
 | `web_enabled`, `web_port`, `web_bind` | `false`, `8717`, `127.0.0.1` | The dashboard |
 | `tunnel`, `tunnel_hostname` | `off`, empty | Cloudflare Tunnel: `off`, `quick`, `domain` or `token` |
 
-`command`, the dashboard and the tunnel can only be changed on the command line, never from the
-browser. TPM's own settings (delays, relisting, skip, …) live in `config.json5`: edit them in the
-dashboard or with `nijasc-tpm config tpm`.
+`command` and the dashboard's own switch, port and address can only be changed on the command
+line, never from the browser. The tunnel has its own form in the dashboard (Settings). TPM's own
+settings (delays, relisting, skip, …) live in `config.json5`: edit them in the dashboard or with
+`nijasc-tpm config tpm`.
+
+## Updating nijasc-tpm
+
+nijasc-tpm follows [semantic versioning](https://semver.org): `2.1.3` to `2.1.4` fixes things,
+`2.2.0` adds things, `3.0.0` changes something you have to know about. Every version is a
+[GitHub release](https://github.com/nijasc/TPM-Scheduler/releases) with its changelog.
+
+- **On the dashboard**: when a newer release exists, a banner appears. *What's new* shows the
+  changelog of everything since your version; *Update now* installs it. The scheduler and TPM
+  restart (about a minute offline), the page reconnects by itself and you stay signed in.
+- **On the server**: `nijasc-tpm self-update` (with `sudo` for a system-wide install).
+  `nijasc-tpm self-update --check` only looks. `--ref main` installs the development version.
+- `nijasc-tpm status` mentions a waiting update. Switch the check off with
+  `nijasc-tpm config set check_for_updates false`.
+
+What an update does: download the release archive, compare it with the SHA-256 GitHub reports,
+unpack it next to the running version, make sure the new version starts, swap the two, bring the
+systemd service files up to date and restart the scheduler. If any step fails, the old version
+keeps running and the dashboard says why.
+
+On a system-wide install the dashboard runs as the unprivileged bot user and cannot replace the
+program in `/opt`. *Update now* therefore only leaves a request file in the bot folder; a small
+root-owned systemd unit (`nijasc-tpm-update.path`, installed by the setup) notices it and runs
+`nijasc-tpm self-update`. The request says nothing about *what* to install: root always fetches
+the newest official release itself. Coming from 2.0.0, update once on the command line
+(`sudo nijasc-tpm self-update`); that installs the helper.
 
 ## Files and folders
 
@@ -269,22 +331,30 @@ the old service. What changed:
   bot folder drop to that user first.
 - **Downloads are verified**: HTTPS only, the release's SHA-256 from GitHub is checked, version
   names and addresses are validated before anything is written, and a failed update never
-  replaces a working copy. This protects against damaged or tampered transfers; it cannot make
-  TPM itself trustworthy. You are running a third-party program.
+  replaces a working copy. This holds for TPM, `cloudflared` and nijasc-tpm's own updates. It
+  protects against damaged or tampered transfers; it cannot make TPM itself trustworthy. You are
+  running a third-party program.
+- **Updates cannot be steered from the bot's side.** The dashboard (and so TPM, which runs as
+  the same user) can only *ask* for an update of nijasc-tpm. On a system-wide install root does
+  the work, reads nothing from the bot folder that decides what is installed, and touches the
+  two status files there only while acting as the bot's user.
 - **Secrets stay on the server.** Config, settings and logs are readable by the bot's user only.
   Webhook addresses, the Coflnet session and login tokens are masked in `status`, `config`, the
   dashboard and Discord messages.
 - **The dashboard** has one password (stored as a PBKDF2 hash), an HttpOnly/SameSite cookie,
   refuses cross-site requests, locks the login after repeated wrong passwords, sends a strict
-  Content-Security-Policy, and never lets the browser change the start command, its own exposure
-  or the tunnel. Anyone who knows the password can type into TPM's console, so choose a good one
-  (the generated one is). For another lock in front of it, put
+  Content-Security-Policy, and never lets the browser change the start command, its password or
+  the port and address it listens on. The tunnel can be changed in the browser, through a form
+  that accepts only the four modes, a validated hostname and a token (which is never sent back).
+  Sessions survive a restart as hashes of their random tokens. Anyone who knows the password can
+  type into TPM's console and move the tunnel, so choose a good one (the generated one is). For
+  another lock in front of it, put
   [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/policies/access/) on the hostname.
 - **Discord messages** cannot be abused to ping people or plant links: game text is only shown
   inside code blocks and mentions are restricted to your own ID.
-- **The installer** downloads from this repository over HTTPS and unpacks only regular files of
-  the program. As with any `curl | bash`, you are trusting this repository; clone and read it
-  first if you prefer.
+- **The installer** downloads from this repository over HTTPS, checks a release against its
+  SHA-256 and unpacks only regular files of the program. As with any `curl | bash`, you are
+  trusting this repository; clone and read it first if you prefer.
 
 ## Troubleshooting
 
@@ -296,7 +366,10 @@ the old service. What changed:
 | "needs attention" | `status` says why. Fix it, then `nijasc-tpm resume` |
 | TPM asks to sign in again and again | Sign in with the Microsoft account that **owns** the Minecraft account named in `igns` |
 | Login keeps timing out | Hypixel down, or the account is banned. Look at `nijasc-tpm console` |
-| Coflnet says "not linked" | Follow Coflnet's link in the console once; the session is then remembered |
+| "TPM is too old for Hypixel" | Hypixel raised the Minecraft version SkyBlock needs and TPM cannot connect with it. Only a newer TPM helps; nijasc-tpm installs it by itself when one is released. `nijasc-tpm update` looks right now |
+| Coflnet says "not linked" | Press **Sign in to Coflnet** on the dashboard (or follow Coflnet's link in the console) once; the session is then remembered |
+| No "Update now" button, only a command | The update helper is missing (installs made with 2.0.0). Run `sudo nijasc-tpm self-update` once |
+| An update "did not finish" | `journalctl -u nijasc-tpm-update -n 50` (user install: `nijasc-tpm logs --scheduler` and `~/nijasc-tpm/.nijasc-tpm/update.log`) |
 | Service will not start | `journalctl -u nijasc-tpm -n 50` (user install: `journalctl --user -u nijasc-tpm -n 50`) |
 | User install stops when you log out | `sudo loginctl enable-linger $USER` |
 | `sudo nijasc-tpm: command not found` | Use `sudo /usr/local/bin/nijasc-tpm …` (some systems leave `/usr/local/bin` out of sudo's path) |
@@ -307,13 +380,38 @@ the old service. What changed:
 
 ```bash
 git clone https://github.com/nijasc/TPM-Scheduler.git && cd TPM-Scheduler
+git config core.hooksPath .githooks     # checks commit messages (see below)
 ./nijasc-tpm --home /tmp/bot setup      # run straight from the checkout
 python3 -m unittest discover -s tests   # the test-suite (standard library only)
 ```
 
-The tests run the real supervisor, CLI, guided setup and installer against stand-ins for TPM,
-Discord, GitHub, `cloudflared` and `systemctl` (`tests/fake_*.py`, `tests/support.py`); they need
-no network and no root.
+The tests run the real supervisor, CLI, guided setup, installer and self-update against stand-ins
+for TPM, Discord, GitHub, `cloudflared` and `systemctl` (`tests/fake_*.py`, `tests/support.py`);
+they need no network and no root. The dashboard's script is plain JavaScript with no build step;
+`tests/jscheck.py` checks its structure, since the project has no JavaScript runtime.
+
+### Commits and releases
+
+Commit messages follow [Conventional Commits](https://www.conventionalcommits.org), because
+[release-please](https://github.com/googleapis/release-please) reads them to choose the next
+version and to write `CHANGELOG.md`:
+
+| Message | Effect on the next release |
+| --- | --- |
+| `fix: …` | patch (2.1.0 → 2.1.1) |
+| `feat: …` | minor (2.1.0 → 2.2.0) |
+| `feat!: …`, `fix!: …` or a `BREAKING CHANGE:` footer | major (2.1.0 → 3.0.0) |
+| `docs:`, `test:`, `ci:`, `build:`, `chore:`, `refactor:`, `style:`, `perf:`, `revert:` | none by themselves |
+
+A scope is optional: `feat(dashboard): …`. `tools/check_commit.py` enforces the format, locally
+through the `commit-msg` hook and in CI.
+
+Releasing: every push to `main` makes release-please open or update a pull request named
+*chore(main): release X.Y.Z* with the version bump (`version.txt`, `nijasc_tpm/__init__.py`,
+`.release-please-manifest.json`) and the changelog. Merging it tags `vX.Y.Z`, publishes the GitHub
+release and attaches `nijasc-tpm.tar.gz`, which is what installs and self-updates download. Do not
+edit the version by hand. For the pull requests to be created, enable *Allow GitHub Actions to
+create and approve pull requests* under the repository's Settings > Actions > General.
 
 ```
 install.sh              one-command installer
@@ -322,9 +420,11 @@ nijasc_tpm/supervisor   runs TPM on a pseudo-terminal, decides when to restart
 nijasc_tpm/detectors    what TPM's output means
 nijasc_tpm/messages     the Discord messages      notifier, webhook: delivery
 nijasc_tpm/updater      download and verify TPM   tunnel: cloudflared
-nijasc_tpm/wizard       guided setup              service: systemd
-nijasc_tpm/webapp       dashboard API             httpd: its small HTTP server    web/: the page
+nijasc_tpm/selfupdate   nijasc-tpm's own updates  service: systemd, the update helper
+nijasc_tpm/wizard       guided setup (terminal)   web/: the page, with the browser wizard
+nijasc_tpm/webapp       dashboard API             httpd: its small HTTP server
 nijasc_tpm/cli          the command               control: socket between CLI and supervisor
+tools/check_commit.py   commit message check      .github/workflows: tests and releases
 ```
 
 ## Credits and licence

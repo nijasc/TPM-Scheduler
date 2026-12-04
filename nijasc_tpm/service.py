@@ -22,11 +22,17 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from . import APP_NAME, REPO_URL
-from .paths import Paths, user_home_dir
+from .paths import RUNTIME_DIR_NAME, Paths, user_home_dir
 
 SERVICE = APP_NAME
 UNIT_NAME = SERVICE + ".service"
 SYSTEM_UNIT = Path("/etc/systemd/system") / UNIT_NAME
+# System-wide installs only: lets the dashboard ask root for an update of the
+# program (see selfupdate.py). The path unit watches for a request file.
+UPDATE_PATH_NAME = SERVICE + "-update.path"
+UPDATE_SERVICE_NAME = SERVICE + "-update.service"
+UPDATE_PATH_UNIT = SYSTEM_UNIT.with_name(UPDATE_PATH_NAME)
+UPDATE_SERVICE_UNIT = SYSTEM_UNIT.with_name(UPDATE_SERVICE_NAME)
 LEGACY_SERVICE = "tpm-scheduler"
 LEGACY_UNIT = Path("/etc/systemd/system") / (LEGACY_SERVICE + ".service")
 LEGACY_BINARY = Path("/usr/local/bin/tpm-scheduler")
@@ -222,8 +228,7 @@ def render_unit(kind: str, *, home: Path, command: List[str], user: str = "", gr
     return "\n".join(lines)
 
 
-def write_unit(kind: str, text: str) -> Path:
-    path = unit_path(kind)
+def _write_unit_file(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     with contextlib.suppress(FileNotFoundError):
@@ -233,10 +238,147 @@ def write_unit(kind: str, text: str) -> Path:
         handle.write(text)
         os.fchmod(handle.fileno(), 0o644)
     os.replace(str(tmp), str(path))
+
+
+def _read_unit(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def write_unit(kind: str, text: str) -> Path:
+    path = unit_path(kind)
+    _write_unit_file(path, text)
     code, out = systemctl(kind, "daemon-reload")
     if code != 0:
         raise ServiceError("systemctl daemon-reload failed: %s" % out)
     return path
+
+
+# -- the update helper (system-wide installs) -----------------------------------
+
+
+def render_update_units(*, home: Path, command: List[str]) -> Tuple[str, str]:
+    """The path unit and the service it starts: (path unit, service unit).
+
+    The service runs as root and installs the newest official release. What
+    triggers it is the mere existence of a file in the bot folder, so the bot's
+    user can ask for an update but cannot say what is installed.
+    """
+    home_text = _check_path("The bot folder", str(home))
+    for part in command:
+        if part.startswith("/"):
+            _check_path("The program path", part)
+        elif not re.match(r"^[A-Za-z0-9_.@+,:=-]+$", part):
+            raise ServiceError("unsupported character in command part '%s'" % part)
+    header = "# Written by `nijasc-tpm setup`. Changes here are overwritten by the next setup run."
+    path_unit = "\n".join([
+        header,
+        "[Unit]",
+        "Description=%s: update requested from the dashboard" % APP_NAME,
+        "Documentation=%s" % REPO_URL,
+        "",
+        "[Path]",
+        "PathExists=%s/%s/update-request" % (home_text, RUNTIME_DIR_NAME),
+        "Unit=%s" % UPDATE_SERVICE_NAME,
+        "",
+        "[Install]",
+        "WantedBy=multi-user.target",
+        "",
+    ])
+    service_unit = "\n".join([
+        header,
+        "[Unit]",
+        "Description=%s: install the newest release" % APP_NAME,
+        "Documentation=%s" % REPO_URL,
+        "After=network-online.target",
+        "Wants=network-online.target",
+        "",
+        "[Service]",
+        "Type=oneshot",
+        "Environment=NIJASC_TPM_HOME=%s" % home_text,
+        "ExecStart=%s" % " ".join(command + ["self-update"]),
+        "TimeoutStartSec=900",
+        "",
+    ])
+    return path_unit, service_unit
+
+
+def update_helper_installed() -> bool:
+    with contextlib.suppress(OSError):
+        return UPDATE_PATH_UNIT.is_file() and UPDATE_SERVICE_UNIT.is_file()
+    return False
+
+
+def install_update_helper(*, home: Path, command: List[str]) -> bool:
+    """Write and switch on the update helper. True if a unit file changed."""
+    path_text, service_text = render_update_units(home=home, command=command)
+    changed = False
+    for path, text in ((UPDATE_SERVICE_UNIT, service_text), (UPDATE_PATH_UNIT, path_text)):
+        if _read_unit(path) != text:
+            _write_unit_file(path, text)
+            changed = True
+    if changed:
+        code, out = systemctl(SYSTEM, "daemon-reload")
+        if code != 0:
+            raise ServiceError("systemctl daemon-reload failed: %s" % out)
+    code, out = systemctl(SYSTEM, "enable", "--now", UPDATE_PATH_NAME)
+    if code != 0:
+        raise ServiceError("could not enable the update helper: %s" % out)
+    if changed:
+        # A path unit keeps watching the old location until it is restarted.
+        systemctl(SYSTEM, "try-restart", UPDATE_PATH_NAME)
+    return changed
+
+
+def remove_update_helper() -> None:
+    if not update_helper_installed() and not UPDATE_PATH_UNIT.exists() and not UPDATE_SERVICE_UNIT.exists():
+        return
+    systemctl(SYSTEM, "disable", "--now", UPDATE_PATH_NAME, timeout=60)
+    for path in (UPDATE_PATH_UNIT, UPDATE_SERVICE_UNIT):
+        with contextlib.suppress(OSError):
+            path.unlink()
+    systemctl(SYSTEM, "daemon-reload")
+
+
+def unit_settings(kind: str) -> Optional[Dict[str, str]]:
+    """Who and where an installed service runs, read back from its unit file."""
+    text = _read_unit(unit_path(kind))
+    if not text:
+        return None
+    found = {"home": "", "user": "", "group": ""}
+    for line in text.splitlines():
+        key, _, value = line.partition("=")
+        value = value.strip()
+        if key == "User":
+            found["user"] = value
+        elif key == "Group":
+            found["group"] = value
+        elif key == "Environment" and value.startswith("NIJASC_TPM_HOME="):
+            found["home"] = value[len("NIJASC_TPM_HOME="):]
+    return found if os.path.isabs(found["home"]) else None
+
+
+def refresh_units(kind: str) -> bool:
+    """After an update of the program: bring the installed unit files in line with it.
+
+    A newer version may run the service a little differently or come with new
+    helper units. True if anything was rewritten.
+    """
+    current = unit_settings(kind)
+    if current is None or (kind == SYSTEM and os.geteuid() != 0):
+        return False
+    home = Path(current["home"])
+    wanted = render_unit(kind, home=home, command=launch_command(), user=current["user"],
+                         group=current["group"], systemd=systemd_version())
+    changed = False
+    if wanted != _read_unit(unit_path(kind)):
+        write_unit(kind, wanted)
+        changed = True
+    if kind == SYSTEM:
+        changed = install_update_helper(home=home, command=launch_command()) or changed
+    return changed
 
 
 def enable(kind: str) -> None:
@@ -274,6 +416,8 @@ def is_enabled(kind: str) -> str:
 
 
 def remove(kind: str) -> None:
+    if kind == SYSTEM:
+        remove_update_helper()
     systemctl(kind, "disable", "--now", UNIT_NAME, timeout=120)
     with contextlib.suppress(FileNotFoundError):
         unit_path(kind).unlink()

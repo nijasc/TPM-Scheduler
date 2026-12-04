@@ -5,8 +5,13 @@ Security model in short:
 * sessions are random tokens in an HttpOnly, SameSite=Strict cookie;
 * every state-changing request must be same-origin JSON (no cross-site forms);
 * repeated wrong passwords lock the login for a while;
-* secrets (webhook URLs, Coflnet session, login tokens) never reach the browser;
-* settings that could run commands or lock you out are command-line only.
+* secrets (webhook URLs, Coflnet session, login tokens, the tunnel token) never
+  reach the browser;
+* the start command, the dashboard's port and address and its password are
+  command-line only. The tunnel can be changed here, through its own endpoint
+  that only accepts the four known modes, a validated hostname and a token;
+* an update of nijasc-tpm can be started here, but never chosen: it is always
+  the newest official release (see selfupdate.py).
 """
 
 from __future__ import annotations
@@ -14,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import collections
+import contextlib
 import copy
 import hashlib
 import hmac
@@ -28,8 +34,10 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Deque, Dict, List, Optional, Tuple, Union
 
 from . import REPO_URL, TPM_REPO, __version__, json5, settings as settings_mod, tpmconfig
-from .fsutil import mask_webhook
+from . import tunnel as tunnel_mod
+from .fsutil import atomic_write, mask_webhook
 from .httpd import BadRequest, EventStream, Request, Response
+from .supervisor import Refused
 from .tunnel import load_secrets
 from .webhook import validate_webhook_url
 
@@ -150,7 +158,9 @@ class WebApp:
     def __init__(self, supervisor: Any):
         self.sup = supervisor
         self.paths = supervisor.paths
-        self._sessions: Dict[str, Tuple[float, str]] = {}
+        # Kept on disk too (only hashes of the random tokens), so that a restart of
+        # the scheduler - an update, for one - does not sign everybody out.
+        self._sessions: Dict[str, Tuple[float, str]] = self._load_sessions()
         self._failures: Deque[Tuple[float, str]] = collections.deque(maxlen=400)
         self._verify_lock = asyncio.Lock()
         self._static_cache: Dict[str, Tuple[float, bytes]] = {}
@@ -162,6 +172,27 @@ class WebApp:
     def _password_hash(self) -> str:
         value = load_secrets(self.paths).get("password")
         return value if isinstance(value, str) else ""
+
+    def _load_sessions(self) -> Dict[str, Tuple[float, str]]:
+        try:
+            data = json.loads(self.paths.web_sessions.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        found: Dict[str, Tuple[float, str]] = {}
+        if isinstance(data, dict):
+            now = time.time()
+            for key, entry in list(data.items())[:200]:
+                if (isinstance(key, str) and re.fullmatch(r"[0-9a-f]{64}", key) and isinstance(entry, list)
+                        and len(entry) == 2 and isinstance(entry[0], (int, float))
+                        and not isinstance(entry[0], bool) and isinstance(entry[1], str)
+                        and now < entry[0] <= now + SESSION_LIFETIME):
+                    found[key] = (float(entry[0]), entry[1])
+        return found
+
+    def _save_sessions(self) -> None:
+        data = {key: [expires, tag] for key, (expires, tag) in self._sessions.items()}
+        with contextlib.suppress(OSError):
+            atomic_write(self.paths.web_sessions, json.dumps(data), 0o600)
 
     @staticmethod
     def _tag(stored: str) -> str:
@@ -261,6 +292,7 @@ class WebApp:
             token = request.cookie(COOKIE)
             if token:
                 self._sessions.pop(hashlib.sha256(token.encode("utf-8", "replace")).hexdigest(), None)
+                self._save_sessions()
             return Response.json({"ok": True}, headers=no_store + [
                 ("Set-Cookie", "%s=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" % COOKIE)])
 
@@ -282,8 +314,18 @@ class WebApp:
                 return Response.json(self._account_view(), headers=no_store)
             if path == "/api/check-name":
                 return Response.json(await self._check_name(request), headers=no_store)
+            if path == "/api/tunnel":
+                return Response.json(self._tunnel_view(), headers=no_store)
+            if path == "/api/update":
+                return Response.json(self.sup.update_details(), headers=no_store)
         elif request.method == "POST":
             body = self._body(request)
+            if path == "/api/tunnel":
+                return Response.json(await self._save_tunnel(body), headers=no_store)
+            if path == "/api/update":
+                return Response.json(await self._update(body), headers=no_store)
+            if path == "/api/cofl":
+                return Response.json(self._cofl(body), headers=no_store)
             if path == "/api/action":
                 return Response.json(self._action(body), headers=no_store)
             if path == "/api/send":
@@ -334,6 +376,7 @@ class WebApp:
         token = secrets_mod.token_urlsafe(32)
         self._sessions[hashlib.sha256(token.encode("utf-8")).hexdigest()] = (
             now + SESSION_LIFETIME, self._tag(stored))
+        self._save_sessions()
         secure = "; Secure" if request.headers.get("x-forwarded-proto", "").lower() == "https" else ""
         cookie = "%s=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=%d%s" % (
             COOKIE, token, SESSION_LIFETIME, secure)
@@ -621,5 +664,100 @@ class WebApp:
         if body.get("restart"):
             self.sup.request_restart("reload")
         view = self._tpm_config_view()
+        view["ok"] = True
+        return view
+
+    # -- Coflnet ----------------------------------------------------------
+
+    def _cofl(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        if body.get("action") != "login":
+            raise BadRequest(400, "Unknown action.")
+        if not self.sup.request_cofl_login():
+            raise BadRequest(400, "TPM is not running right now, so Coflnet cannot be asked for a link.")
+        return {"ok": True}
+
+    # -- updates of nijasc-tpm itself --------------------------------------
+
+    async def _update(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        action = body.get("action")
+        if action == "check":
+            await self.sup.check_self_update(force=True)
+            problem = self.sup.update["check_error"]
+            if problem:
+                raise BadRequest(502, "Could not look for a new version: %s" % problem)
+        elif action == "install":
+            try:
+                self.sup.start_self_update()
+            except Refused as exc:
+                raise BadRequest(409, str(exc)) from None
+        else:
+            raise BadRequest(400, "Unknown action.")
+        view = self.sup.update_details()
+        view["ok"] = True
+        return view
+
+    # -- the tunnel -------------------------------------------------------
+
+    def _tunnel_view(self) -> Dict[str, Any]:
+        current, _ = settings_mod.load(self.paths.settings)
+        hostname = str(current["tunnel_hostname"])
+        return {
+            "mode": current["tunnel"],
+            "hostname": hostname,
+            "token_set": tunnel_mod.valid_token(str(load_secrets(self.paths).get("tunnel_token") or "")),
+            "domain_ready": tunnel_mod.domain_ready(self.paths, hostname),
+            "port": int(current["web_port"]),
+            "status": self.sup.tunnel_status(),
+        }
+
+    async def _save_tunnel(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        sup = self.sup
+        if body.get("cancel") is True:
+            await sup.cancel_tunnel_setup()
+            view = self._tunnel_view()
+            view["ok"] = True
+            return view
+        mode = body.get("mode")
+        if mode not in ("off", "quick", "token", "domain"):
+            raise BadRequest(400, "Choose how the dashboard should be reachable.")
+        if sup.tunnel_setup_running():
+            raise BadRequest(409, "A tunnel is being set up right now. Cancel that first.")
+        hostname = body.get("hostname")
+        try:
+            host = settings_mod.normalize("tunnel_hostname", hostname) if isinstance(hostname, str) else ""
+        except settings_mod.SettingError:
+            raise BadRequest(400, "The address must be a name like tpm.example.com.") from None
+
+        if mode == "domain":
+            if not host:
+                raise BadRequest(400, "Type the address the dashboard should get, e.g. tpm.example.com.")
+            if tunnel_mod.domain_ready(self.paths, host):
+                settings_mod.update(self.paths.settings, {"tunnel": "domain"})
+            else:
+                try:
+                    sup.start_tunnel_setup(host, overwrite_dns=body.get("overwrite_dns") is True)
+                except Refused as exc:
+                    raise BadRequest(409, str(exc)) from None
+                view = self._tunnel_view()      # nothing changes until Cloudflare has agreed
+                view["ok"] = True
+                return view
+        elif mode == "token":
+            token = body.get("token")
+            if isinstance(token, str) and token.strip():
+                value = token.strip().split()[-1]   # the whole "cloudflared service install ey…" line works too
+                if not tunnel_mod.valid_token(value):
+                    raise BadRequest(400, "That does not look like a tunnel token. Copy it from the Cloudflare "
+                                          "dashboard: Zero Trust > Networks > Tunnels > your tunnel.")
+                tunnel_mod.update_secrets(self.paths, tunnel_token=value)
+            elif not tunnel_mod.valid_token(str(load_secrets(self.paths).get("tunnel_token") or "")):
+                raise BadRequest(400, "Paste the token of the tunnel you created in the Cloudflare dashboard.")
+            settings_mod.update(self.paths.settings, {"tunnel": "token", "tunnel_hostname": host})
+        else:
+            settings_mod.update(self.paths.settings, {"tunnel": mode})
+        await sup.cancel_tunnel_setup()             # forget a finished or failed earlier attempt
+        # A moment later, so that this answer still gets out through the tunnel
+        # that is about to be replaced.
+        asyncio.get_running_loop().call_later(0.3, sup.reload_config)
+        view = self._tunnel_view()
         view["ok"] = True
         return view

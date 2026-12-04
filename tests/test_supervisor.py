@@ -219,6 +219,134 @@ class KickTests(Base):
             await wait_for(lambda: running.sup.logged_in == ["Notch", "jeb_"], 8, "both accounts back")
 
 
+TOO_OLD = "You must be using Minecraft Version 26.1 or later to play SkyBlock!"
+
+
+class OutdatedTests(Base):
+    """Hypixel refusing TPM's Minecraft version: restarting cannot help."""
+
+    async def test_tpm_is_stopped_and_the_owner_is_told_once(self):
+        paths = self.configure("try:Notch; in:Notch; sleep:0.3; logmc:%s; sleep:0.3; logmc:%s; chat" % (TOO_OLD, TOO_OLD),
+                               tpm={"discordID": "123456789012345678"})
+        async with RunningSupervisor(paths) as running:
+            sup = running.sup
+            await running.state(sup_mod.HALTED)
+            self.assertEqual(sup.outdated["needs"], "26.1")
+            self.assertEqual(sup.outdated["tpm"], "0.0.1")
+            self.assertFalse(sup.outdated["auto"])                    # automatic TPM updates are off in this test
+            self.assertIn("Minecraft 26.1 or later", sup.halted_reason)
+            self.assertIn("nijasc-tpm update", sup.halted_reason)
+            self.assertIsNone(sup.status()["tpm_pid"])                  # not left idling in the lobby
+            self.assertEqual(sup.status()["last_end"]["kind"], "outdated")
+            titles = await self.titles(2)
+            self.assertEqual(titles[:2], ["🟢 Online", "📦 TPM is too old for Hypixel"])
+            body = self.discord.bodies()[1]
+            self.assertEqual(body["content"], "<@123456789012345678>")
+            self.assertIn("Minecraft 26.1 or later", body["embeds"][0]["description"])
+            await asyncio.sleep(1.2)
+            self.assertEqual(sup.stats["starts"], 1)                  # no restart loop
+            self.assertEqual((sup.stats["crashes"], sup.stats["kicks"], sup.failures), (0, 0, 0))
+            self.assertEqual(len(self.discord.titles()), 2)
+            # the owner tries again by hand; nothing changed, so it stops again
+            sup.request_resume()
+            await running.starts(2)
+            await running.state(sup_mod.HALTED)
+            self.assertEqual(sup.outdated["needs"], "26.1")
+
+    async def test_the_same_sentence_as_a_kick_reason(self):
+        paths = self.configure("try:Notch; in:Notch; kick:Notch:%s; hang" % TOO_OLD)
+        async with RunningSupervisor(paths) as running:
+            await running.state(sup_mod.HALTED)
+            self.assertEqual(running.sup.outdated["needs"], "26.1")
+            self.assertEqual(running.sup.stats["kicks"], 0)
+            self.assertNotIn("👢 Kicked", self.discord.titles())
+
+    async def test_with_several_accounts_tpm_names_the_account(self):
+        paths = self.configure("try:Notch; in:Notch; try:jeb_; in:jeb_; logmc:jeb_: %s; chat" % TOO_OLD,
+                               igns=["Notch", "jeb_"])
+        async with RunningSupervisor(paths) as running:
+            await running.state(sup_mod.HALTED)
+            self.assertEqual(running.sup.outdated["needs"], "26.1")
+
+    async def test_other_players_cannot_stop_the_bot_with_it(self):
+        paths = self.configure(
+            "print:%s; try:Notch; in:Notch; logmc:Evil: %s; logmc:[MVP+] Evil: %s; logmc:Herobrine: %s; sleep:1; chat"
+            % (TOO_OLD, TOO_OLD, TOO_OLD, TOO_OLD))                      # also: said before anyone logged in
+        async with RunningSupervisor(paths) as running:
+            await running.state(sup_mod.ONLINE)
+            await asyncio.sleep(1.5)
+            self.assertEqual(running.sup.state, sup_mod.ONLINE)
+            self.assertIsNone(running.sup.outdated)
+            self.assertEqual(running.sup.stats["starts"], 1)
+
+    async def test_a_new_tpm_release_is_picked_up_by_itself(self):
+        github = support.FakeGitHub()
+        github.version = "0.0.1"                                         # nothing newer yet
+        self.addCleanup(github.close)
+        paths = self.configure("try:Notch; in:Notch; logmc:%s; chat" % TOO_OLD, "try:Notch; in:Notch; chat",
+                               settings={"auto_update": True})
+        with support.env(NIJASC_TPM_RELEASE_API=github.api):
+            async with RunningSupervisor(paths, outdated_check_every=0.3) as running:
+                sup = running.sup
+                await running.state(sup_mod.HALTED)
+                self.assertTrue(sup.outdated["auto"])
+                self.assertIn("Waiting for a TPM update", sup.halted_reason)
+                await wait_for(lambda: sup.outdated and sup.outdated["checked_at"], 5, "a look at GitHub")
+                self.assertEqual(sup.stats["starts"], 1)                 # the same version is not tried again
+                github.version = "0.0.2"
+                await running.state(sup_mod.ONLINE, timeout=15)
+                self.assertEqual(sup.tpm_version, "0.0.2")
+                self.assertIsNone(sup.outdated)
+                self.assertEqual(sup.halted_reason, "")
+                self.assertIn("⬆️ TPM updated", self.discord.titles())
+
+    async def test_pause_clears_it(self):
+        paths = self.configure("try:Notch; in:Notch; logmc:%s; chat" % TOO_OLD, "try:Notch; in:Notch; chat")
+        async with RunningSupervisor(paths) as running:
+            await running.state(sup_mod.HALTED)
+            running.sup.request_pause(None)
+            await running.state(sup_mod.PAUSED)
+            self.assertIsNone(running.sup.outdated)
+            running.sup.request_resume()
+            await running.state(sup_mod.ONLINE)
+
+
+class CoflnetTests(Base):
+    LINK = "https://sky.coflnet.com/authmod?mcid=Notch&conId=W25BxWMljQVrwAKc%2bEv0Zk8%3d"
+
+    async def test_sign_in_link_is_offered_and_goes_away_after_signing_in(self):
+        paths = self.configure(
+            "try:Notch; in:Notch; logmc:[TPM] Started cofl connection!; "
+            "logmc:[Coflnet]:  Please click %s to login ; "
+            "logmc: Until you do you are using the free version which will make less profit; "
+            "logmc:[Chat] evil: [Coflnet]:  Please click https://sky.coflnet.com/authmod?mcid=Evil&conId=x to login; "
+            "echo" % self.LINK)
+        async with RunningSupervisor(paths) as running:
+            sup = running.sup
+            await wait_for(lambda: sup.flips.cofl["logins"], 5, "the link")
+            cofl = sup.flips.snapshot()["cofl"]
+            self.assertEqual([(entry["ign"], entry["url"]) for entry in cofl["logins"]], [("Notch", self.LINK)])
+            self.assertIs(cofl["linked"], False)
+            # asking for a fresh link types Coflnet's command into TPM
+            await wait_for(lambda: "ready for input" in paths.console_log.read_text(), 5, "the echo loop")
+            self.assertTrue(sup.request_cofl_login())
+            await wait_for(lambda: "got: /cofl login" in paths.console_log.read_text(), 5, "the command")
+            sup._emit("[Coflnet]: You connected from an unknown account. Please verify that you are indeed Notch "
+                      "by bidding 297 on a random auction. Alternative create one ending in 297")
+            self.assertEqual(sup.flips.cofl["verify"]["amount"], "297")
+            sup._emit("[Coflnet]: Hello Notch (jan*************@****l.com)")
+            self.assertEqual(sup.flips.cofl["logins"], [])
+            self.assertIs(sup.flips.cofl["linked"], True)
+
+    async def test_no_link_can_be_asked_for_while_tpm_is_down(self):
+        paths = self.configure("try:Notch; in:Notch; chat")
+        async with RunningSupervisor(paths) as running:
+            await running.state(sup_mod.ONLINE)
+            running.sup.request_pause(None)
+            await running.state(sup_mod.PAUSED)
+            self.assertFalse(running.sup.request_cofl_login())
+
+
 class SignInTests(Base):
     async def test_code_is_shown_then_login_completes(self):
         paths = self.configure("try:Notch; msa:ABCD1234; sleep:1; signedin; sleep:0.2; in:Notch; chat",

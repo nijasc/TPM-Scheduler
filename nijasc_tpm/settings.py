@@ -40,6 +40,8 @@ SPECS: "OrderedDict[str, Spec]" = OrderedDict(
             "Planned restart of TPM. 'off' disables planned restarts.", minimum=60)),
         ("auto_update", Spec(True, "bool",
             "Download new TPM releases automatically before each start.")),
+        ("check_for_updates", Spec(True, "bool",
+            "Look for new versions of nijasc-tpm itself and offer them on the dashboard.")),
         ("notifications", Spec(True, "bool",
             "Send Discord messages about restarts, crashes, kicks and sign-ins.")),
         ("webhook_url", Spec("", "webhook",

@@ -229,6 +229,24 @@ def halted(ctx: Context, *, why: str, detail: str = "") -> Message:
     return Message(_embed(ctx, "⛔ Stopped — needs you", text, RED, fields), ping=True)
 
 
+def outdated(ctx: Context, *, needs: str, tpm_version: str, auto: bool, check_every: float) -> Message:
+    wanted = "Minecraft %s or later" % re.sub(r"[^0-9.]", "", needs)[:16] if needs else "a newer Minecraft version"
+    which = "TPM %s" % re.sub(r"[^0-9A-Za-z. ]", "", tpm_version)[:24] if tpm_version else "This TPM"
+    text = (
+        "Hypixel now requires **%s** to play SkyBlock. %s connects with an older version, "
+        "so it is sent back to the lobby every time.\n\n"
+        "TPM is **stopped**: restarting it cannot fix this, only a TPM that supports the new version can.\n"
+        % (wanted, which)
+    )
+    if auto:
+        text += ("nijasc-tpm looks for a new TPM release every %s and starts it by itself.\n"
+                 % format_duration(check_every))
+    else:
+        text += "Automatic TPM updates are off here, so update TPM yourself when a new one is out.\n"
+    text += "-# `nijasc-tpm resume` tries again right away."
+    return Message(_embed(ctx, "📦 TPM is too old for Hypixel", text, RED), ping=True)
+
+
 def login_required(ctx: Context, *, code: str, expires_at: float) -> Message:
     safe_code = re.sub(r"[^A-Z0-9]", "", code)[:12]
     text = (
@@ -299,7 +317,7 @@ def cofl_not_linked(ctx: Context) -> Message:
     text = (
         "Coflnet says this account is **not linked**, so TPM is using the free flip finder "
         "(fewer, slower flips, settings not saved).\n"
-        "Link it by following Coflnet's message in `nijasc-tpm console`."
+        "Link it on the dashboard (Overview > Coflnet), or follow Coflnet's link in `nijasc-tpm console`."
     )
     return Message(_embed(ctx, "🟡 Coflnet account not linked", text, YELLOW))
 

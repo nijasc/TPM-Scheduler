@@ -23,12 +23,13 @@ import logging
 import os
 import platform
 import re
+import secrets as secrets_mod
 import signal
 import time
 from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
-from . import updater
+from . import settings as settings_mod, updater
 from .fsutil import atomic_write
 from .paths import Paths
 from .settings import Settings
@@ -393,3 +394,190 @@ def credentials_files(paths: Paths) -> List[str]:
 
 def is_uuid(text: str) -> bool:
     return bool(_UUID.match(text))
+
+
+# -- setting up a tunnel on your own domain from the dashboard -------------------
+
+
+class SetupFailed(Exception):
+    pass
+
+
+def _last_lines(text: str, count: int = 4) -> str:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return " | ".join(lines[-count:])[:500]
+
+
+def domain_ready(paths: Paths, hostname: str) -> bool:
+    """True if a tunnel for exactly this hostname was already created here."""
+    tunnel_id = str(load_secrets(paths).get("tunnel_id") or "")
+    saved, _ = settings_mod.load(paths.settings)
+    return bool(hostname) and saved["tunnel_hostname"] == hostname and is_uuid(tunnel_id) \
+        and (cloudflared_dir(paths) / (tunnel_id + ".json")).is_file()
+
+
+class DomainSetup:
+    """Creates a tunnel on the user's own domain and reports how far it got.
+
+    The same steps as ``nijasc-tpm web tunnel domain`` (webcli.setup_domain),
+    but without a terminal: the one thing a person has to do - open Cloudflare's
+    link and pick the domain - is offered as ``login_url``.
+    """
+
+    def __init__(self, paths: Paths, hostname: str, *, overwrite_dns: bool = False,
+                 login_timeout: float = 900.0):
+        self.paths = paths
+        self.hostname = hostname
+        self.overwrite_dns = overwrite_dns
+        self.login_timeout = login_timeout
+        self.step = "download"          # download, login, create, dns, done
+        self.login_url = ""
+        self.error = ""
+        self.dns_exists = False
+        self.finished = False
+        self.ok = False
+        self.deadline: Optional[float] = None
+        self._proc: Optional[asyncio.subprocess.Process] = None
+
+    def status(self) -> Dict[str, Any]:
+        return {"hostname": self.hostname, "step": self.step, "login_url": self.login_url,
+                "login_until": self.deadline, "error": self.error, "dns_exists": self.dns_exists,
+                "finished": self.finished, "ok": self.ok}
+
+    async def run(self) -> bool:
+        try:
+            await self._run()
+            self.ok = True
+            self.step = "done"
+        except SetupFailed as exc:
+            self.error = str(exc)
+            log.warning("setting up the tunnel for %s failed: %s", self.hostname, exc)
+        except asyncio.CancelledError:
+            self.error = "cancelled"
+            raise
+        except Exception as exc:  # never leave the dashboard waiting for ever
+            self.error = "unexpected problem: %s" % exc
+            log.exception("setting up the tunnel failed")
+        finally:
+            self.login_url = ""
+            self.deadline = None
+            self.finished = True
+            await self._kill()
+        return self.ok
+
+    async def _run(self) -> None:
+        loop = asyncio.get_running_loop()
+        try:
+            binary = str(await loop.run_in_executor(None, ensure_cloudflared, self.paths, None, True))
+        except updater.UpdateError as exc:
+            raise SetupFailed("Could not download cloudflared: %s" % exc) from None
+        folder = cloudflared_dir(self.paths)
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+        cert = folder / "cert.pem"
+        if not cert.exists():
+            self.step = "login"
+            self.deadline = time.time() + self.login_timeout
+            code, out = await self._exec([binary, "tunnel", "login"], self.login_timeout, watch_login=True)
+            self.login_url = ""
+            self.deadline = None
+            if code == 124:
+                raise SetupFailed("Nobody authorised the domain in time. Start again when you are ready.")
+            if code != 0 or not cert.exists():
+                raise SetupFailed("Cloudflare did not authorise the domain: %s" % _last_lines(out))
+            with contextlib.suppress(OSError):
+                os.chmod(str(cert), 0o600)
+
+        self.step = "create"
+        old_id = str(load_secrets(self.paths).get("tunnel_id") or "")
+        before = set(credentials_files(self.paths))
+        name = "nijasc-tpm-" + secrets_mod.token_hex(3)
+        code, out = await self._exec([binary, "tunnel", "create", name], 120)
+        created = sorted(set(credentials_files(self.paths)) - before)
+        if code != 0 or not created:
+            raise SetupFailed("Could not create the tunnel: %s" % _last_lines(out))
+        tunnel_id = created[0]
+        with contextlib.suppress(OSError):
+            os.chmod(str(folder / (tunnel_id + ".json")), 0o600)
+
+        self.step = "dns"
+        route = [binary, "tunnel", "route", "dns"]
+        if self.overwrite_dns:
+            route.append("--overwrite-dns")
+        code, out = await self._exec(route + [tunnel_id, self.hostname], 120)
+        if code != 0:
+            await self._exec([binary, "tunnel", "delete", "-f", tunnel_id], 60)
+            with contextlib.suppress(OSError):
+                (folder / (tunnel_id + ".json")).unlink()
+            if "already exists" in out.lower() and not self.overwrite_dns:
+                self.dns_exists = True
+                raise SetupFailed("%s already has a DNS record. Allow replacing it to point the name at "
+                                  "this dashboard." % self.hostname)
+            raise SetupFailed("Could not create the DNS record for %s: %s. Is the domain on the "
+                              "Cloudflare account you authorised?" % (self.hostname, _last_lines(out)))
+
+        if old_id and old_id != tunnel_id and is_uuid(old_id):
+            await self._exec([binary, "tunnel", "delete", "-f", old_id], 60)
+            with contextlib.suppress(OSError):
+                (folder / (old_id + ".json")).unlink()
+        update_secrets(self.paths, tunnel_id=tunnel_id, tunnel_name=name, tunnel_token=None)
+        settings_mod.update(self.paths.settings, {
+            "tunnel": "domain", "tunnel_hostname": self.hostname, "web_enabled": True})
+        # The account-wide certificate was only needed to create the tunnel; running it
+        # needs just the tunnel's own credentials file. Do not leave the big key around.
+        with contextlib.suppress(OSError):
+            cert.unlink()
+
+    async def _exec(self, args: List[str], timeout: float, *, watch_login: bool = False) -> Tuple[int, str]:
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *args, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT, env=child_env(self.paths), cwd=str(self.paths.home),
+                start_new_session=True)
+        except OSError as exc:
+            raise SetupFailed("Could not start cloudflared: %s" % (exc.strerror or exc)) from None
+        self._proc = proc
+        lines: List[str] = []
+
+        async def pump() -> None:
+            assert proc.stdout is not None
+            while True:
+                try:
+                    raw = await proc.stdout.readline()
+                except (ValueError, asyncio.LimitOverrunError):
+                    continue
+                if not raw:
+                    return
+                text = raw.decode("utf-8", "replace").strip()
+                if not text:
+                    continue
+                lines.append(text)
+                del lines[:-40]
+                if watch_login and not self.login_url:
+                    self.login_url = find_login_url("\n".join(lines[-6:]))
+
+        code = 124
+        try:
+            await asyncio.wait_for(asyncio.gather(pump(), proc.wait()), timeout)
+            code = proc.returncode if proc.returncode is not None else 1
+        except asyncio.TimeoutError:
+            pass
+        finally:
+            await self._kill()
+        return code, "\n".join(lines)
+
+    async def _kill(self) -> None:
+        proc, self._proc = self._proc, None
+        if proc is None or proc.returncode is not None:
+            return
+        for signum, grace in ((signal.SIGTERM, 5.0), (signal.SIGKILL, 5.0)):
+            try:
+                os.killpg(proc.pid, signum)
+            except (ProcessLookupError, PermissionError):
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    proc.send_signal(signum)
+            try:
+                await asyncio.wait_for(asyncio.shield(proc.wait()), grace)
+                return
+            except asyncio.TimeoutError:
+                continue

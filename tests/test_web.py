@@ -14,7 +14,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import support  # noqa: E402
 from support import RunningSupervisor, wait_for  # noqa: E402
 
-from nijasc_tpm import settings as settings_mod, supervisor as sup_mod, tpmconfig, tunnel, webapp  # noqa: E402
+import jscheck  # noqa: E402
+
+from nijasc_tpm import __version__, selfupdate, settings as settings_mod, supervisor as sup_mod  # noqa: E402
+from nijasc_tpm import tpmconfig, tunnel, webapp  # noqa: E402
 
 PASSWORD = "correct-horse-battery"
 HOOK = "https://discord.com/api/webhooks/123456789012345678/SECRETtokenSECRETtoken"
@@ -25,6 +28,10 @@ class WebBase(unittest.IsolatedAsyncioTestCase):
     scenario = "try:Notch; in:Notch; logmc:You purchased Hyperion for 900,000,000 coins!; echo"
     igns = None
     extra_settings = {}
+    tunables = {}
+
+    def before_start(self):
+        """For tests that need something in the bot folder before the scheduler starts."""
 
     async def asyncSetUp(self):
         self.home = support.make_home("web")
@@ -37,7 +44,8 @@ class WebBase(unittest.IsolatedAsyncioTestCase):
         self.paths = support.configure(self.home, igns=self.igns, settings=values, tpm={
             "webhook": HOOK, "session": "sess-1234-5678-secret", "delay": 250, "skip": {"always": False}})
         tunnel.update_secrets(self.paths, password=webapp.hash_password(PASSWORD, rounds=2000))
-        self.running = RunningSupervisor(self.paths)
+        self.before_start()
+        self.running = RunningSupervisor(self.paths, **self.tunables)
         await self.running.__aenter__()
         self.sup = self.running.sup
         await wait_for(lambda: self.sup._web_server is not None, 5, "the dashboard")
@@ -582,3 +590,420 @@ class TunnelTests(WebBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StaticFileTests(unittest.TestCase):
+    """The page itself. There is no JavaScript engine here, so this is a sanity check."""
+
+    def test_script_is_well_formed(self):
+        text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
+        jscheck.check(text)
+        for broken in ["function a() { return [1, 2); }", "const a = 'x;\n", "if (a) { b(); ", "/* never closed"]:
+            with self.assertRaises(jscheck.JsError, msg=broken):
+                jscheck.check(broken)
+
+    def test_page_never_builds_html_from_data(self):
+        text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
+        for forbidden in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
+            self.assertNotIn(forbidden, text, forbidden)
+
+    def test_every_link_target_is_checked_or_fixed(self):
+        # Addresses that come from the server (Coflnet's sign-in link, Cloudflare's
+        # authorisation link, the tunnel and release pages) are only used after a prefix check.
+        text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
+        for needle in ("entry.url.indexOf(COFL_LOGIN) === 0", "setup.login_url.indexOf(CLOUDFLARE_LOGIN) === 0",
+                       "/^https:\\/\\/github\\.com\\//.test(page", "/^https:\\/\\//.test(tunnel.url)"):
+            self.assertIn(needle, text, needle)
+
+
+class SessionPersistenceTests(WebBase):
+    async def test_restarting_the_dashboard_keeps_people_signed_in(self):
+        await self.login()
+        self.assertEqual((await self.call("GET", "/api/state"))[0], 200)
+        self.assertEqual(os.stat(self.paths.web_sessions).st_mode & 0o777, 0o600)
+        stored = self.paths.web_sessions.read_text()
+        self.assertNotIn(self.cookie.split("=", 1)[1], stored)                 # only a hash of the token is kept
+        for enabled in (False, True):                                          # the same as a restart of the scheduler
+            settings_mod.update(self.paths.settings, {"web_enabled": enabled})
+            self.sup.reload_config()
+            await wait_for(lambda: (self.sup._web_server is not None) == enabled, 5, "the dashboard switch")
+        self.assertEqual((await self.call("GET", "/api/state"))[0], 200)
+        self.assertEqual((await self.call("POST", "/api/logout", {}))[0], 200)
+        self.assertEqual(json.loads(self.paths.web_sessions.read_text()), {})
+        self.assertEqual((await self.call("GET", "/api/state"))[0], 401)
+
+    async def test_a_new_password_or_a_planted_file_signs_nobody_in(self):
+        await self.login()
+        tunnel.update_secrets(self.paths, password=webapp.hash_password("another-password", rounds=2000))
+        for enabled in (False, True):
+            settings_mod.update(self.paths.settings, {"web_enabled": enabled})
+            self.sup.reload_config()
+            await wait_for(lambda: (self.sup._web_server is not None) == enabled, 5, "the dashboard switch")
+        self.assertEqual((await self.call("GET", "/api/state"))[0], 401)
+        for junk in ["nonsense", "[]", json.dumps({"x": [9e18, "tag"]}), json.dumps({"a" * 64: [time.time() - 5, "t"]}),
+                     json.dumps({"a" * 64: [time.time() + 10 ** 9, "t"]}), json.dumps({"a" * 64: "forever"})]:
+            self.paths.web_sessions.write_text(junk)
+            self.assertEqual(webapp.WebApp(self.sup)._sessions, {}, junk)
+
+
+class CoflApiTests(WebBase):
+    LINK = "https://sky.coflnet.com/authmod?mcid=Notch&conId=abc%3d"
+    scenario = ("try:Notch; in:Notch; logmc:[TPM] Started cofl connection!; "
+                "logmc:[Coflnet]:  Please click https://sky.coflnet.com/authmod?mcid=Notch&conId=abc%3d to login ; echo")
+
+    async def test_link_is_shown_and_a_new_one_can_be_asked_for(self):
+        await self.running.state(sup_mod.ONLINE)
+        await self.login()
+        await wait_for(lambda: self.sup.flips.cofl["logins"], 5, "the link")
+        status, data, _ = await self.call("GET", "/api/state")
+        cofl = data["stats"]["cofl"]
+        self.assertEqual([(entry["ign"], entry["url"]) for entry in cofl["logins"]], [("Notch", self.LINK)])
+        self.assertIs(cofl["linked"], False)
+        await wait_for(lambda: "ready for input" in self.paths.console_log.read_text(), 5, "the echo loop")
+        self.assertEqual((await self.call("POST", "/api/cofl", {"action": "login"}))[0], 200)
+        await wait_for(lambda: "got: /cofl login" in self.paths.console_log.read_text(), 5, "the command")
+        for bad in [{"action": "logout"}, {}, {"action": "/cofl login; rm"}]:
+            self.assertEqual((await self.call("POST", "/api/cofl", bad))[0], 400, bad)
+        self.sup.request_pause(None)
+        await self.running.state(sup_mod.PAUSED)
+        status, data, _ = await self.call("POST", "/api/cofl", {"action": "login"})
+        self.assertEqual(status, 400)
+        self.assertIn("not running", data["error"])
+
+    async def test_needs_a_login(self):
+        self.assertEqual((await self.call("POST", "/api/cofl", {"action": "login"}))[0], 401)
+
+
+class TunnelApiTests(WebBase):
+    """Changing the tunnel from the dashboard."""
+
+    async def asyncSetUp(self):
+        self._env = support.env(NIJASC_TPM_CLOUDFLARED_BIN=FAKE_CLOUDFLARED)
+        self._env.__enter__()
+        await super().asyncSetUp()
+        await self.login()
+
+    async def asyncTearDown(self):
+        await super().asyncTearDown()
+        self._env.__exit__(None, None, None)
+
+    def calls(self):
+        try:
+            return [json.loads(line) for line in (self.home / "fake-cloudflared.log").read_text().splitlines()]
+        except OSError:
+            return []
+
+    def saved(self):
+        return settings_mod.load(self.paths.settings)[0]
+
+    async def tunnel_state(self, wanted, what="the tunnel"):
+        await wait_for(lambda: self.sup.tunnel_status()["state"] == wanted, 10, what)
+
+    async def setup_done(self):
+        await wait_for(lambda: (self.sup.tunnel_status()["setup"] or {}).get("finished"), 15, "the tunnel setup")
+        return self.sup.tunnel_status()["setup"]
+
+    async def test_quick_link_and_off(self):
+        status, data, _ = await self.call("GET", "/api/tunnel")
+        self.assertEqual((status, data["mode"], data["token_set"], data["domain_ready"]), (200, "off", False, False))
+        self.assertEqual(data["port"], self.port)
+        status, data, _ = await self.call("POST", "/api/tunnel", {"mode": "quick"})
+        self.assertEqual((status, data["mode"]), (200, "quick"))
+        await self.tunnel_state("running")
+        status, data, _ = await self.call("GET", "/api/state")
+        self.assertEqual(data["tunnel"]["url"], "https://quiet-river-fake-1234.trycloudflare.com")
+        self.assertIsNone(data["tunnel"]["setup"])
+        status, data, _ = await self.call("POST", "/api/tunnel", {"mode": "off"})
+        self.assertEqual((status, data["mode"]), (200, "off"))
+        await self.tunnel_state("off", "the tunnel to stop")
+        self.assertTrue(self.saved()["web_enabled"])                        # never switches the dashboard itself off
+
+    async def test_token(self):
+        status, data, _ = await self.call("POST", "/api/tunnel", {"mode": "token"})
+        self.assertEqual(status, 400)                                       # no token yet
+        self.assertIn("token", data["error"])
+        self.assertEqual(self.saved()["tunnel"], "off")
+        self.assertEqual((await self.call("POST", "/api/tunnel", {"mode": "token", "token": "short"}))[0], 400)
+        token = "tok" + "A" * 150
+        status, data, _ = await self.call("POST", "/api/tunnel", {
+            "mode": "token", "token": "sudo cloudflared service install " + token, "hostname": "https://TPM.Example.com/"})
+        self.assertEqual((status, data["mode"], data["hostname"], data["token_set"]), (200, "token", "tpm.example.com", True))
+        self.assertNotIn(token, json.dumps(data))                           # the token never comes back
+        self.assertEqual(tunnel.load_secrets(self.paths)["tunnel_token"], token)
+        await self.tunnel_state("running")
+        self.assertEqual(self.sup.tunnel_status()["url"], "https://tpm.example.com")
+        call = [entry for entry in self.calls() if entry["argv"][-1:] == ["run"]][-1]
+        self.assertTrue(call["token_in_env"])
+        self.assertFalse(call["token_in_argv"])
+        self.assertNotIn(token, json.dumps((await self.call("GET", "/api/tunnel"))[1]))
+        self.assertNotIn(token, json.dumps((await self.call("GET", "/api/state"))[1]))
+        # the saved token is kept when the field is left empty
+        status, data, _ = await self.call("POST", "/api/tunnel", {"mode": "token", "hostname": "other.example.com"})
+        self.assertEqual((status, data["hostname"]), (200, "other.example.com"))
+        self.assertEqual(tunnel.load_secrets(self.paths)["tunnel_token"], token)
+
+    async def test_bad_requests_change_nothing(self):
+        for body in [{"mode": "evil"}, {}, {"mode": None}, {"mode": "domain"}, {"mode": "domain", "hostname": "not a host"},
+                     {"mode": "domain", "hostname": "--overwrite-dns"}, {"mode": "token", "token": "x" * 150, "hostname": "a b"},
+                     {"mode": "domain", "hostname": "x.example.com; rm -rf /"}]:
+            status, data, _ = await self.call("POST", "/api/tunnel", body)
+            self.assertEqual(status, 400, body)
+        self.assertEqual((self.saved()["tunnel"], self.saved()["tunnel_hostname"]), ("off", ""))
+        self.assertIsNone(self.sup.tunnel_status()["setup"])
+        self.assertEqual(self.calls(), [])
+        self.cookie = ""
+        self.assertEqual((await self.call("POST", "/api/tunnel", {"mode": "quick"}))[0], 401)
+        self.assertEqual((await self.call("GET", "/api/tunnel"))[0], 401)
+        # the general settings form still cannot touch the tunnel
+        await self.login()
+        self.assertEqual((await self.call("POST", "/api/settings", {"changes": {"tunnel": "quick"}}))[0], 400)
+
+    async def test_own_domain_with_one_click(self):
+        status, data, _ = await self.call("POST", "/api/tunnel", {"mode": "domain", "hostname": "tpm.example.com"})
+        self.assertEqual(status, 200)
+        self.assertEqual(data["mode"], "off")                               # nothing changes before Cloudflare agreed
+        await wait_for(lambda: (self.sup.tunnel_status()["setup"] or {}).get("login_url"), 10, "Cloudflare's link")
+        status, data, _ = await self.call("GET", "/api/state")
+        setup = data["tunnel"]["setup"]
+        self.assertEqual((setup["step"], setup["hostname"], setup["finished"]), ("login", "tpm.example.com", False))
+        self.assertTrue(setup["login_url"].startswith("https://dash.cloudflare.com/argotunnel?"))
+        # a second one cannot be started meanwhile
+        self.assertEqual((await self.call("POST", "/api/tunnel", {"mode": "quick"}))[0], 409)
+        (self.home / "approve-login").write_text("")                        # the owner picked the domain
+        setup = await self.setup_done()
+        self.assertEqual((setup["ok"], setup["step"], setup["error"], setup["login_url"]), (True, "done", "", ""))
+        saved = self.saved()
+        self.assertEqual((saved["tunnel"], saved["tunnel_hostname"]), ("domain", "tpm.example.com"))
+        tunnel_id = tunnel.load_secrets(self.paths)["tunnel_id"]
+        folder = tunnel.cloudflared_dir(self.paths)
+        self.assertEqual(os.stat(folder / (tunnel_id + ".json")).st_mode & 0o777, 0o600)
+        self.assertFalse((folder / "cert.pem").exists())                    # the account-wide key is not kept
+        await self.tunnel_state("running")
+        self.assertEqual(self.sup.tunnel_status()["url"], "https://tpm.example.com")
+        route = [entry["argv"] for entry in self.calls() if entry["argv"][1:3] == ["route", "dns"]]
+        self.assertEqual(route, [["tunnel", "route", "dns", tunnel_id, "tpm.example.com"]])
+        status, data, _ = await self.call("GET", "/api/tunnel")
+        self.assertEqual((data["mode"], data["domain_ready"]), ("domain", True))
+        # dismissing the result, then choosing the same name again needs no second authorisation
+        self.assertEqual((await self.call("POST", "/api/tunnel", {"cancel": True}))[0], 200)
+        self.assertIsNone(self.sup.tunnel_status()["setup"])
+        await self.call("POST", "/api/tunnel", {"mode": "off"})
+        await self.tunnel_state("off")
+        logins = len([entry for entry in self.calls() if entry["argv"][1:2] == ["login"]])
+        status, data, _ = await self.call("POST", "/api/tunnel", {"mode": "domain", "hostname": "tpm.example.com"})
+        self.assertEqual((status, data["mode"]), (200, "domain"))
+        await self.tunnel_state("running")
+        self.assertEqual(len([entry for entry in self.calls() if entry["argv"][1:2] == ["login"]]), logins)
+
+    async def test_existing_dns_record_is_only_replaced_on_request(self):
+        (self.home / "approve-login").write_text("")
+        (self.home / "dns-exists").write_text("")
+        await self.call("POST", "/api/tunnel", {"mode": "domain", "hostname": "tpm.example.com"})
+        setup = await self.setup_done()
+        self.assertEqual((setup["ok"], setup["dns_exists"]), (False, True))
+        self.assertIn("already has a DNS record", setup["error"])
+        self.assertEqual(self.saved()["tunnel"], "off")
+        self.assertEqual(tunnel.credentials_files(self.paths), [])          # the half-made tunnel was removed again
+        status, data, _ = await self.call("POST", "/api/tunnel", {
+            "mode": "domain", "hostname": "tpm.example.com", "overwrite_dns": True})
+        self.assertEqual(status, 200)
+        setup = await self.setup_done()
+        self.assertTrue(setup["ok"], setup)
+        self.assertIn("--overwrite-dns", [entry["argv"] for entry in self.calls() if entry["argv"][1:3] == ["route", "dns"]][-1])
+        self.assertEqual(self.saved()["tunnel"], "domain")
+
+    async def test_refused_or_cancelled_authorisation(self):
+        (self.home / "deny-login").write_text("")
+        await self.call("POST", "/api/tunnel", {"mode": "domain", "hostname": "tpm.example.com"})
+        setup = await self.setup_done()
+        self.assertFalse(setup["ok"])
+        self.assertIn("did not authorise", setup["error"])
+        (self.home / "deny-login").unlink()
+        await self.call("POST", "/api/tunnel", {"mode": "domain", "hostname": "tpm.example.com"})
+        await wait_for(lambda: (self.sup.tunnel_status()["setup"] or {}).get("login_url"), 10, "Cloudflare's link")
+        job = self.sup._tunnel_setup
+        pid = job._proc.pid
+        self.assertEqual((await self.call("POST", "/api/tunnel", {"cancel": True}))[0], 200)
+        self.assertIsNone(self.sup.tunnel_status()["setup"])
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)                                                 # cloudflared was not left waiting
+        self.assertEqual(self.saved()["tunnel"], "off")
+
+    async def test_setup_is_stopped_with_the_scheduler(self):
+        await self.call("POST", "/api/tunnel", {"mode": "domain", "hostname": "tpm.example.com"})
+        await wait_for(lambda: (self.sup.tunnel_status()["setup"] or {}).get("login_url"), 10, "Cloudflare's link")
+        pid = self.sup._tunnel_setup._proc.pid
+        await self.running.__aexit__(None, None, None)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
+        self.running = RunningSupervisor(self.paths)                        # so that tearDown has something to stop
+        await self.running.__aenter__()
+
+
+class UpdateApiTests(WebBase):
+    """nijasc-tpm's own updates on the dashboard."""
+    mode = selfupdate.HELPER
+    tunables = {"self_check_delay": 0.05, "helper_timeout": 30.0}
+    extra_settings = {"check_for_updates": True}
+
+    async def asyncSetUp(self):
+        self.releases = support.FakeReleases()
+        self.releases.add(__version__, "### Features\n\n* what you have now")
+        self._env = support.env(NIJASC_TPM_SELF_API=self.releases.api, NIJASC_TPM_SELF_MODE=self.mode)
+        self._env.__enter__()
+        await super().asyncSetUp()
+        await self.login()
+
+    async def asyncTearDown(self):
+        await super().asyncTearDown()
+        self._env.__exit__(None, None, None)
+        self.releases.close()
+
+    async def publish(self, version="99.1.0", notes=support.NOTES):
+        self.releases.add(version, notes, archive=b"\x1f\x8b not really an archive")
+        status, data, _ = await self.call("POST", "/api/update", {"action": "check"})
+        self.assertEqual(status, 200, data)
+        return data
+
+    async def test_nothing_new(self):
+        await wait_for(lambda: self.sup.update["checked_at"], 5, "the first look at GitHub")
+        status, data, _ = await self.call("GET", "/api/state")
+        update = data["status"]["update"]
+        self.assertEqual((update["current"], update["available"], update["latest"], update["state"], update["mode"]),
+                         (__version__, False, "", "idle", self.mode))
+        status, data, _ = await self.call("POST", "/api/update", {"action": "install"})
+        self.assertEqual(status, 409)
+        self.assertFalse(self.paths.update_request.exists())
+        for bad in [{"action": "downgrade"}, {}, {"action": "install", "version": "1.0.0"}]:
+            self.assertIn((await self.call("POST", "/api/update", bad))[0], (400, 409), bad)
+
+    async def test_new_version_is_offered_with_its_changes(self):
+        self.releases.add("99.0.0", "### Bug Fixes\n\n* an older fix", archive=b"\x1f\x8b")
+        data = await self.publish()
+        self.assertEqual((data["status"]["available"], data["status"]["latest"]), (True, "99.1.0"))
+        self.assertEqual([entry["version"] for entry in data["pending"]], ["99.1.0", "99.0.0"])   # everything since yours
+        self.assertEqual(data["pending"][0]["sections"][0],
+                         {"title": "Features", "items": ["dashboard: tunnel settings in the browser", "one-click update (#12)"]})
+        self.assertEqual(data["page"], "https://github.com/nijasc/TPM-Scheduler/releases/tag/v99.1.0")
+        dumped = json.dumps(data)
+        for markup in ("](", "**", "abc1234"):                                # plain text only, no Markdown or links
+            self.assertNotIn(markup, dumped)
+        status, state, _ = await self.call("GET", "/api/state")
+        self.assertTrue(state["status"]["update"]["available"])
+        self.assertNotIn("sections", json.dumps(state))                        # the notes are fetched on request only
+
+    async def test_one_click_asks_the_root_helper_and_follows_it(self):
+        await self.publish()
+        status, data, _ = await self.call("POST", "/api/update", {"action": "install"})
+        self.assertEqual((status, data["status"]["state"]), (200, "running"))
+        self.assertTrue(self.paths.update_request.exists())
+        self.assertEqual(os.stat(self.paths.update_request).st_mode & 0o777, 0o600)
+        self.assertNotIn("99.1.0", self.paths.update_request.read_text())      # the request says nothing about what to install
+        self.assertEqual((await self.call("POST", "/api/update", {"action": "install"}))[0], 409)
+        # what the root helper does: take the request, install, leave the result
+        self.assertTrue(selfupdate.take_request(self.paths))
+        self.sup.restart_grace = 0.8
+        selfupdate.write_result(self.paths, ok=True, old=__version__, new="99.1.0")
+        await wait_for(lambda: self.sup.update["state"] == "restarting", 5, "the result to be noticed")
+        # Normally the scheduler is restarted now. If that never happens, the page must not wait for ever.
+        await wait_for(lambda: self.sup.update["state"] == "failed", 5, "noticing the missing restart")
+        self.assertIn("restart --service", self.sup.update["error"])
+
+    async def test_failed_update_is_explained_and_can_be_retried(self):
+        await self.publish()
+        await self.call("POST", "/api/update", {"action": "install"})
+        selfupdate.take_request(self.paths)
+        selfupdate.write_result(self.paths, ok=False, old=__version__, new="99.1.0", error="the installer failed (code 1)")
+        await wait_for(lambda: self.sup.update["state"] == "failed", 5, "the failure")
+        status, data, _ = await self.call("GET", "/api/state")
+        self.assertIn("installer failed", data["status"]["update"]["error"])
+        self.assertTrue(data["status"]["update"]["available"])
+        self.assertEqual((await self.call("POST", "/api/update", {"action": "install"}))[0], 200)
+
+    async def test_helper_that_never_reacts(self):
+        await self.publish()
+        self.sup.helper_timeout = 0.6
+        await self.call("POST", "/api/update", {"action": "install"})
+        await wait_for(lambda: self.sup.update["state"] == "failed", 8, "giving up")
+        self.assertIn("sudo nijasc-tpm self-update", self.sup.update["error"])
+        self.assertFalse(self.paths.update_request.exists())                   # no stale request is left behind
+
+    async def test_github_trouble_is_reported_not_fatal(self):
+        self.releases.status = 503
+        status, data, _ = await self.call("POST", "/api/update", {"action": "check"})
+        self.assertEqual(status, 502)
+        self.assertIn("HTTP 503", data["error"])
+        self.releases.status = 200
+        self.assertEqual((await self.call("POST", "/api/update", {"action": "check"}))[0], 200)
+        self.assertEqual((await self.call("GET", "/api/state"))[1]["status"]["update"]["check_error"], "")
+
+    async def test_needs_a_login(self):
+        self.cookie = ""
+        self.assertEqual((await self.call("POST", "/api/update", {"action": "install"}))[0], 401)
+        self.assertEqual((await self.call("GET", "/api/update"))[0], 401)
+
+
+class UpdateWithoutHelperTests(UpdateApiTests):
+    mode = selfupdate.MANUAL
+
+    async def test_one_click_asks_the_root_helper_and_follows_it(self):
+        await self.publish()
+        status, data, _ = await self.call("POST", "/api/update", {"action": "install"})
+        self.assertEqual(status, 409)
+        self.assertIn("sudo nijasc-tpm self-update", data["error"])
+        self.assertFalse(self.paths.update_request.exists())
+        self.assertEqual((await self.call("GET", "/api/update"))[1]["how_to"], "Run on the server: sudo nijasc-tpm self-update")
+
+    test_failed_update_is_explained_and_can_be_retried = None
+    test_helper_that_never_reacts = None
+
+
+class UpdateDirectTests(UpdateApiTests):
+    """An install without root: the scheduler starts the updater itself."""
+    mode = selfupdate.DIRECT
+
+    async def test_one_click_asks_the_root_helper_and_follows_it(self):
+        started = []
+        original, selfupdate.spawn = selfupdate.spawn, started.append
+        self.addCleanup(setattr, selfupdate, "spawn", original)
+        await self.publish()
+        status, data, _ = await self.call("POST", "/api/update", {"action": "install"})
+        self.assertEqual((status, data["status"]["state"]), (200, "running"))
+        self.assertEqual([paths.home for paths in started], [self.paths.home])
+        self.assertFalse(self.paths.update_request.exists())
+        selfupdate.write_result(self.paths, ok=True, old=__version__, new="99.1.0")
+        await wait_for(lambda: self.sup.update["state"] == "restarting", 5, "the result to be noticed")
+
+    test_failed_update_is_explained_and_can_be_retried = None
+    test_helper_that_never_reacts = None
+
+
+class AfterUpdateTests(WebBase):
+    """The first start of a new version says so, with what changed."""
+    tunables = {"self_check_delay": 0.05}
+    extra_settings = {"check_for_updates": True}
+
+    def before_start(self):
+        self.releases = support.FakeReleases()
+        self.releases.add("0.9.0", "### Features\n\n* ancient")
+        self.releases.add("1.0.0", "### Features\n\n* the version before")
+        self.releases.add(__version__, "### Features\n\n* brand new")
+        self._env = support.env(NIJASC_TPM_SELF_API=self.releases.api, NIJASC_TPM_SELF_MODE=selfupdate.HELPER)
+        self._env.__enter__()
+        selfupdate.write_result(self.paths, ok=True, old="0.9.0", new=__version__)
+
+    async def asyncTearDown(self):
+        await super().asyncTearDown()
+        self._env.__exit__(None, None, None)
+        self.releases.close()
+
+    async def test_notice_and_changes(self):
+        await self.login()
+        await wait_for(lambda: self.sup.update["checked_at"], 5, "the look at GitHub")
+        status, data, _ = await self.call("GET", "/api/state")
+        updated = data["status"]["update"]["updated"]
+        self.assertEqual((updated["from"], updated["to"]), ("0.9.0", __version__))
+        self.assertFalse(data["status"]["update"]["available"])
+        status, data, _ = await self.call("GET", "/api/update")
+        self.assertEqual([entry["version"] for entry in data["recent"]], [__version__, "1.0.0"])
+        self.assertEqual(data["pending"], [])

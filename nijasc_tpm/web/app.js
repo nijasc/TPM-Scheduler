@@ -34,6 +34,14 @@
     }
   }
 
+  /* Replace everything inside an element. The DOM's own replaceChildren() prints the
+     word "null" for a missing child; this skips null, undefined and false instead. */
+  function fill(el, ...children) {
+    el.textContent = '';
+    append(el, children);
+    return el;
+  }
+
   const ICONS = {
     refresh: [['path', { d: 'M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8' }], ['path', { d: 'M21 3v5h-5' }]],
     pause: [['rect', { x: 14, y: 4, width: 4, height: 16, rx: 1 }], ['rect', { x: 6, y: 4, width: 4, height: 16, rx: 1 }]],
@@ -101,7 +109,7 @@
 
   function alertBox(kind, title, body, actions) {
     return h('div', { class: 'alert ' + kind, role: kind === 'bad' ? 'alert' : 'status' },
-      icon(kind === 'info' ? 'info' : 'alert'),
+      icon(kind === 'info' ? 'info' : kind === 'ok' ? 'check' : 'alert'),
       h('div', { class: 'alert-title' }, title),
       actions ? h('div', { class: 'alert-actions' }, actions) : null,
       body ? h('div', { class: 'alert-body' }, body) : null);
@@ -160,6 +168,7 @@
   const S = {
     version: '', data: null, offset: 0, tab: 'overview', es: null, connected: false,
     lines: [], history: [], historyIndex: -1, chartAsTable: false, menu: null, forms: {},
+    wizard: null, wizardModel: null,   // first-time set-up: the step shown (null = not running) and what was typed
   };
   const now = () => Date.now() / 1000 + S.offset;
   const app = document.getElementById('app');
@@ -207,7 +216,7 @@
     }
   }
 
-  function confirmDialog({ title, text, confirm, destructive, body }) {
+  function confirmDialog({ title, text, confirm, destructive, body, single }) {
     return new Promise((resolve) => {
       const close = (value) => { overlay.remove(); document.removeEventListener('keydown', onKey); resolve(value); };
       const onKey = (event) => { if (event.key === 'Escape') close(false); };
@@ -215,7 +224,7 @@
       const overlay = h('div', { class: 'overlay', onclick: (event) => { if (event.target === overlay) close(false); } },
         h('div', { class: 'dialog', role: 'dialog', 'aria-modal': 'true' },
           h('h2', { text: title }), text ? h('p', { text }) : null, body || null,
-          h('div', { class: 'actions' }, button('Cancel', { variant: 'outline', onclick: () => close(false) }), ok)));
+          h('div', { class: 'actions' }, single ? null : button('Cancel', { variant: 'outline', onclick: () => close(false) }), ok)));
       document.body.appendChild(overlay);
       document.addEventListener('keydown', onKey);
       ok.focus();
@@ -259,7 +268,7 @@
         input.select();
       }
     } }, h('div', { class: 'field' }, input), error, submit);
-    app.replaceChildren(h('div', { class: 'center-page' }, h('div', { class: 'card center-card' },
+    fill(app, h('div', { class: 'center-page' }, h('div', { class: 'card center-card' },
       h('div', { class: 'card-header' }, h('div', { class: 'titles' },
         h('div', { class: 'brand' }, h('span', { class: 'brand-mark', text: 'nt' }), 'nijasc-tpm'),
         h('p', { class: 'card-description', text: 'Sign in to manage your TPM bot.' }))),
@@ -302,6 +311,8 @@
   }
 
   function applyState(data) {
+    // A different version answers: nijasc-tpm was updated. Load the new page.
+    if (S.version && data.version && data.version !== S.version) { location.reload(); return; }
     const first = !S.data;
     const wasSetup = S.data && S.data.setup_needed;
     S.data = data;
@@ -316,7 +327,7 @@
     try {
       session = await api('/api/session');
     } catch (_) {
-      app.replaceChildren(h('div', { class: 'center-page' }, h('div', { class: 'card center-card' }, h('div', { class: 'card-content' },
+      fill(app, h('div', { class: 'center-page' }, h('div', { class: 'card center-card' }, h('div', { class: 'card-content' },
         h('p', { class: 'strong', text: 'The dashboard is not answering.' }),
         h('p', { class: 'muted', text: 'Retrying in a few seconds…' })))));
       setTimeout(boot, 4000);
@@ -351,23 +362,39 @@
       button('', { variant: 'ghost icon-only', icon: 'logout', label: 'Sign out', title: 'Sign out', onclick: async () => { await run(api('/api/logout', {})); showLogin(); } })));
     const main = h('main', { class: 'main', id: 'main' });
     const footer = h('div', { class: 'main muted small' }, 'nijasc-tpm ' + S.version);
-    app.replaceChildren(h('div', { class: 'shell' }, top, main, footer));
-    if (S.data.setup_needed) { renderSetup(main); return; }
+    fill(app, h('div', { class: 'shell' }, top, main, footer));
+    if (S.data.setup_needed || wizardActive()) { renderSetup(main); return; }
     const fromHash = location.hash.replace('#', '');
     if (TABS.some(([id]) => id === fromHash)) S.tab = fromHash;
     const tabs = h('div', { class: 'tabs-list', role: 'tablist' }, TABS.map(([id, label, iconName]) =>
       h('button', { class: 'tab', role: 'tab', 'aria-selected': String(S.tab === id), onclick: () => { S.tab = id; history.replaceState(null, '', '#' + id); renderShell(); } }, icon(iconName), label)));
     const view = h('div', { id: 'view', class: 'stack' });
-    main.append(h('div', { class: 'stack' }, tabs, view));
+    const banner = h('div', { id: 'update-banner' });
+    main.append(h('div', { class: 'stack' }, banner, tabs, view));
+    renderUpdateBanner(banner);
     S.forms = {};
     ({ overview: mountOverview, console: mountConsole, accounts: mountAccounts, config: mountConfig, settings: mountSettings })[S.tab](view);
   }
 
+  function openTab(id) {
+    S.tab = id;
+    history.replaceState(null, '', '#' + id);
+    renderShell();
+  }
+
+  /* Called for every state update: refresh only the parts that show live data. */
   function updateView() {
     const view = document.getElementById('view');
     if (view && S.tab === 'overview') mountOverview(view);
-    const setup = document.getElementById('setup-progress');
-    if (setup) renderSetupProgress(setup);
+    const banner = document.getElementById('update-banner');
+    if (banner) renderUpdateBanner(banner);
+    const wizard = document.getElementById('wizard-live');
+    if (wizard) renderWizardLive(wizard);
+    const tunnel = document.getElementById('tunnel-live');
+    if (tunnel) renderTunnelLive(tunnel);
+    for (const box of document.querySelectorAll('[data-cofl-link]')) renderCoflLink(box);
+    const about = document.getElementById('about-update');
+    if (about) renderAbout(about);
   }
 
   setInterval(() => {
@@ -403,10 +430,10 @@
 
   function mountOverview(view) {
     const d = S.data, st = d.status, stats = d.stats;
-    if (view.dataset.kind !== 'overview') { view.replaceChildren(); view.dataset.kind = 'overview'; }
+    if (view.dataset.kind !== 'overview') { fill(view); view.dataset.kind = 'overview'; }
 
     // alerts
-    keyed(view, 'alerts', [st.state, st.login, st.halted_reason, st.paused_until, st.problems, st.web && st.web.error, stats.cofl.linked, st.resume_at, d.download], () => {
+    keyed(view, 'alerts', [st.state, st.login, st.halted_reason, st.outdated, st.paused_until, st.problems, st.web && st.web.error, stats.cofl.linked, stats.cofl.logins, st.resume_at, d.download], () => {
       const box = h('div', { class: 'stack' });
       if (st.login) {
         box.append(alertBox('warn', 'Microsoft sign-in needed',
@@ -415,7 +442,9 @@
             h('div', null, 'Sign in with the Microsoft account that owns the Minecraft account. The code is valid for ', h('span', { dataset: { until: st.login.expires_at }, text: fmt.dur(st.login.expires_at - now()) }), '.')),
           h('a', { class: 'btn sm', href: 'https://www.microsoft.com/link', target: '_blank', rel: 'noopener noreferrer' }, icon('external'), 'Open')));
       }
-      if (st.state === 'needs attention') {
+      if (st.state === 'needs attention' && st.outdated) {
+        box.append(outdatedAlert(st));
+      } else if (st.state === 'needs attention') {
         box.append(alertBox('bad', 'TPM is stopped and needs you', st.halted_reason || st.detail || '', button('Try again', { variant: 'sm', icon: 'play', onclick: () => act('resume', null, 'Starting TPM') })));
       }
       if (st.paused) {
@@ -432,8 +461,10 @@
         const bar = h('i'); bar.style.width = percent + '%';
         box.append(alertBox('info', 'Downloading TPM (' + percent + '%)', h('div', { class: 'progress' }, bar)));
       }
-      if (stats.cofl.linked === false) {
-        box.append(alertBox('warn', 'Coflnet account is not linked', 'TPM is using the free flip finder. Follow Coflnet\'s message in the Console tab to link the account.'));
+      if (stats.cofl.linked === false || coflLinks(stats.cofl).length) {
+        box.append(alertBox('warn', 'Coflnet account is not linked',
+          'TPM is using Coflnet\'s free flip finder. Sign in on Coflnet\'s page with the account that has your plan; the bot is linked to it right away.',
+          coflButtons(stats.cofl, true)));
       }
       for (const problem of st.problems || []) box.append(alertBox('warn', 'Configuration problem', problem));
       box.hidden = !box.childElementCount;
@@ -517,7 +548,7 @@
         const sold = h('div', { class: 'bar s2' }); sold.style.height = (day.sold / max * 100) + '%';
         const slot = h('button', { type: 'button', class: 'chart-slot', 'aria-label': fmt.date(day.day) + ': ' + day.bought + ' bought, ' + day.sold + ' sold' }, bought, sold);
         const show = () => {
-          tip.replaceChildren(h('div', { class: 'tip-title', text: fmt.date(day.day) }),
+          fill(tip, h('div', { class: 'tip-title', text: fmt.date(day.day) }),
             h('div', { class: 'tip-row' }, h('span', { class: 'key s1' }), h('b', { text: fmt.int(day.bought) }), 'bought · ' + fmt.coins(day.spent)),
             h('div', { class: 'tip-row' }, h('span', { class: 'key s2' }), h('b', { text: fmt.int(day.sold) }), 'sold · ' + fmt.coins(day.earned)));
           tip.hidden = false;
@@ -549,29 +580,169 @@
         h('td', { class: 'num muted nowrap', text: fmt.time(entry.t) })))))));
   }
 
+  // ------------------------------------------------------------------ Coflnet
+
+  const COFL_LOGIN = 'https://sky.coflnet.com/authmod?';
+
+  /* Sign-in links Coflnet handed out. Only its own page is ever turned into a link. */
+  function coflLinks(cofl) {
+    return (cofl.logins || []).filter((entry) => entry && typeof entry.url === 'string' && entry.url.indexOf(COFL_LOGIN) === 0);
+  }
+
+  function requestCoflLink() {
+    return run(api('/api/cofl', { action: 'login' }), 'Asked Coflnet for a sign-in link. It shows up here in a moment.');
+  }
+
+  function coflButtons(cofl, small) {
+    const links = coflLinks(cofl);
+    const size = small ? ' sm' : '';
+    const buttons = links.map((entry) => h('a', { class: 'btn' + size, href: entry.url, target: '_blank', rel: 'noopener noreferrer' },
+      icon('external'), links.length > 1 && entry.ign ? 'Sign in for ' + entry.ign : 'Sign in to Coflnet'));
+    buttons.push(button(links.length ? 'New link' : 'Get a sign-in link', { variant: (links.length ? 'ghost' : 'outline') + size, onclick: requestCoflLink }));
+    return buttons;
+  }
+
+  function coflAccountText(cofl) {
+    if (cofl.linked === true) return 'Linked';
+    if (cofl.linked === false || coflLinks(cofl).length) return 'Not linked';
+    return 'Not checked yet';
+  }
+
+  function coflVerifyNote(cofl) {
+    if (!cofl.verify) return null;
+    return h('p', { class: 'help', text: 'Coflnet wants proof that ' + (cofl.verify.ign || 'the account') + ' is yours: a bid of ' + cofl.verify.amount
+      + ' coins on any auction. TPM does that by itself once it is in SkyBlock.' });
+  }
+
+  /* A small live block: is Coflnet linked, and the buttons to link it. */
+  function renderCoflLink(box) {
+    const cofl = S.data.stats.cofl;
+    keyed(box, 'cofl-link', [cofl.linked, cofl.logins, cofl.verify, cofl.tier], () => {
+      if (cofl.linked === true) {
+        return h('div', { class: 'stack' }, h('div', { class: 'row' }, badge('Linked', 'ok', true), cofl.tier ? h('span', { class: 'muted', text: cofl.tier }) : null), coflVerifyNote(cofl));
+      }
+      return h('div', { class: 'stack' }, h('div', { class: 'row' }, coflButtons(cofl, true)), coflVerifyNote(cofl));
+    });
+  }
+
   function coflCard(cofl) {
     const tierKind = /premium/i.test(cofl.tier) ? 'ok' : (cofl.tier ? '' : 'outline');
-    return card('Coflnet', 'The flip finder TPM gets its flips from.', h('dl', { class: 'kv' },
+    const linked = coflAccountText(cofl);
+    const footer = [h('a', { class: 'btn outline sm', href: 'https://sky.coflnet.com/flipper', target: '_blank', rel: 'noopener noreferrer' }, icon('external'), 'Flip settings'),
+      button('Manage', { variant: 'ghost sm', onclick: () => openTab('accounts') })];
+    return card('Coflnet', 'The flip finder TPM gets its flips from.', h('div', { class: 'stack' }, h('dl', { class: 'kv' },
       h('dt', { text: 'Connection' }), h('dd', null, badge(cofl.connected ? 'Connected' : 'Not connected', cofl.connected ? 'ok' : '', true)),
       h('dt', { text: 'Plan' }), h('dd', null, badge(cofl.tier || 'Unknown yet', tierKind)),
       cofl.until ? h('dt', { text: 'Valid until' }) : null, cofl.until ? h('dd', { text: cofl.until }) : null,
-      h('dt', { text: 'Account' }), h('dd', { text: cofl.linked === false ? 'Not linked' : 'Linked or not checked yet' })), {
-      footer: [h('a', { class: 'btn outline sm', href: 'https://sky.coflnet.com/flipper', target: '_blank', rel: 'noopener noreferrer' }, icon('external'), 'Flip settings'),
-        button('Manage', { variant: 'ghost sm', onclick: () => { S.tab = 'accounts'; history.replaceState(null, '', '#accounts'); renderShell(); } })] });
+      h('dt', { text: 'Account' }), h('dd', null, badge(linked, linked === 'Linked' ? 'ok' : linked === 'Not linked' ? 'warn' : 'outline'))),
+      coflVerifyNote(cofl)), { footer });
   }
 
-  function accessCard(tunnel, web) {
+  function tunnelRows(tunnel) {
     const rows = [];
     const stateBadge = { running: ['Connected', 'ok'], starting: ['Connecting', 'info'], error: ['Problem', 'bad'], off: ['Off', ''] }[tunnel.state] || [tunnel.state, ''];
     const modeName = { off: 'No tunnel', quick: 'Quick link', domain: 'Your domain', token: 'Cloudflare token' }[tunnel.mode] || tunnel.mode;
     rows.push(h('dt', { text: 'Cloudflare Tunnel' }), h('dd', null, badge(modeName + (tunnel.mode === 'off' ? '' : ' · ' + stateBadge[0]), tunnel.mode === 'off' ? 'outline' : stateBadge[1], tunnel.mode !== 'off')));
     if (tunnel.url && /^https:\/\//.test(tunnel.url)) rows.push(h('dt', { text: 'Public address' }), h('dd', null, h('a', { href: tunnel.url, target: '_blank', rel: 'noopener noreferrer', text: tunnel.url.replace('https://', '') })));
+    return rows;
+  }
+
+  function accessCard(tunnel, web) {
+    const rows = tunnelRows(tunnel);
     rows.push(h('dt', { text: 'On the server' }), h('dd', { class: 'mono', text: 'http://' + web.bind + ':' + web.port }));
     const body = h('div', { class: 'stack' }, h('dl', { class: 'kv' }, rows),
       tunnel.error ? h('p', { class: 'error-text', text: tunnel.error }) : null,
-      tunnel.mode === 'quick' ? h('p', { class: 'help', text: 'A quick link changes whenever the tunnel restarts. Use your own domain for a fixed address: nijasc-tpm web tunnel' }) : null,
+      tunnel.mode === 'quick' ? h('p', { class: 'help', text: 'A quick link changes whenever the tunnel restarts. Use your own domain for a fixed address.' }) : null,
       web.bind !== '127.0.0.1' ? h('p', { class: 'error-text', text: 'The dashboard is reachable from the network without encryption.' }) : null);
-    return card('Dashboard access', 'How this page is reachable.', body);
+    return card('Dashboard access', 'How this page is reachable.', body, { footer: button('Change', { variant: 'outline sm', icon: 'globe', onclick: () => openTab('settings') }) });
+  }
+
+  function outdatedAlert(st) {
+    const info = st.outdated;
+    const body = h('div', { class: 'stack' }, h('div', { text: st.halted_reason || '' }),
+      info.checked_at ? h('div', null, 'Last looked for a new TPM ', h('span', { dataset: { since: info.checked_at }, text: fmt.dur(now() - info.checked_at) }), ' ago.') : null);
+    return alertBox('bad', 'TPM is too old for Hypixel', body, [
+      st.custom_command ? null : button('Look for a TPM update', { variant: 'outline sm', icon: 'download', onclick: () => act('update', null, 'Looking for a newer TPM') }),
+      button('Try again', { variant: 'sm', icon: 'play', onclick: () => act('resume', null, 'Starting TPM') })]);
+  }
+
+  // ------------------------------------------------- updates of nijasc-tpm
+
+  function seenUpdate() { try { return localStorage.getItem('nt-seen-update') || ''; } catch (_) { return ''; } }
+
+  function changelogBody(releases) {
+    if (!releases || !releases.length) return h('p', { class: 'muted', text: 'There are no release notes to show.' });
+    return h('div', { class: 'changelog' }, releases.map((release) => h('div', { class: 'changelog-release' },
+      h('div', { class: 'row' }, h('span', { class: 'strong', text: 'Version ' + release.version }), release.date ? h('span', { class: 'muted small', text: release.date }) : null),
+      release.sections.length
+        ? release.sections.map((section) => h('div', null, h('div', { class: 'changelog-title', text: section.title }), h('ul', null, section.items.map((item) => h('li', { text: item })))))
+        : h('p', { class: 'muted small', text: 'No notes.' }))));
+  }
+
+  function releasesLink(page) {
+    if (!/^https:\/\/github\.com\//.test(page || '')) return null;
+    return h('a', { class: 'btn link', href: page, target: '_blank', rel: 'noopener noreferrer' }, 'All releases on GitHub');
+  }
+
+  async function showChangelog(which) {
+    const data = await run(api('/api/update'));
+    if (!data) return;
+    const recent = which === 'recent';
+    await confirmDialog({ title: recent ? 'What changed in this update' : 'New in nijasc-tpm ' + (data.status.latest || ''), confirm: 'Close', single: true,
+      body: h('div', { class: 'stack' }, changelogBody(recent ? data.recent : data.pending), releasesLink(data.page)) });
+  }
+
+  async function installUpdate() {
+    const data = await run(api('/api/update'));
+    if (!data) return;
+    const ok = await confirmDialog({ title: 'Update nijasc-tpm to ' + data.status.latest + '?',
+      text: 'The scheduler and TPM restart, so the bot is offline for about a minute. This page reconnects by itself.',
+      confirm: 'Update now', body: changelogBody(data.pending) });
+    if (ok) await run(api('/api/update', { action: 'install' }), 'The update has started.');
+  }
+
+  function updateHowTo(up) {
+    if (up.mode === 'checkout') return 'This copy runs from a source folder. Update it there, for example with git pull.';
+    return h('span', null, 'Install it on the server with ', h('code', { text: 'sudo nijasc-tpm self-update' }), '.');
+  }
+
+  function renderUpdateBanner(box) {
+    const up = S.data.status.update || {};
+    const oneClick = up.mode === 'direct' || up.mode === 'helper';
+    const shown = keyed(box, 'update', [up, seenUpdate()], () => {
+      const wrap = h('div', { class: 'stack' });
+      if (up.state === 'running' || up.state === 'restarting') {
+        wrap.append(alertBox('info', 'Updating nijasc-tpm to ' + up.latest + '…', 'The scheduler and TPM restart when the new version is in place. This page reconnects by itself.'));
+      } else if (up.available) {
+        const failed = up.state === 'failed';
+        const body = h('div', { class: 'stack' },
+          h('div', null, 'You have ' + up.current + '. ', oneClick ? 'Updating takes about a minute.' : updateHowTo(up)),
+          failed ? h('div', { class: 'error-text', text: 'The last attempt did not work: ' + (up.error || 'unknown problem') }) : null);
+        wrap.append(alertBox(failed ? 'bad' : 'info', 'nijasc-tpm ' + up.latest + ' is available', body, [
+          button('What\'s new', { variant: 'outline sm', onclick: () => showChangelog('pending') }),
+          oneClick ? button(failed ? 'Try again' : 'Update now', { variant: 'sm', icon: 'download', onclick: installUpdate }) : null]));
+      } else if (up.updated && up.updated.to !== seenUpdate()) {
+        wrap.append(alertBox('ok', 'nijasc-tpm was updated to ' + up.updated.to, 'It was ' + up.updated.from + ' before.', [
+          button('What changed', { variant: 'outline sm', onclick: () => showChangelog('recent') }),
+          button('Dismiss', { variant: 'ghost sm', onclick: () => { try { localStorage.setItem('nt-seen-update', up.updated.to); } catch (_) { /* private mode */ } renderUpdateBanner(box); } })]));
+      }
+      wrap.hidden = !wrap.childElementCount;
+      return wrap;
+    });
+    box.hidden = shown.hidden;
+  }
+
+  function renderAbout(box) {
+    const up = S.data.status.update || {};
+    keyed(box, 'about', up, () => {
+      const state = up.available ? badge(up.latest + ' is available', 'info') : (up.checked_at ? badge('Up to date', 'ok') : badge('Not checked yet', 'outline'));
+      return h('dl', { class: 'kv' },
+        h('dt', { text: 'Installed version' }), h('dd', { class: 'mono', text: up.current || S.version }),
+        h('dt', { text: 'Newest version' }), h('dd', null, state),
+        up.checked_at ? h('dt', { text: 'Last checked' }) : null,
+        up.checked_at ? h('dd', null, h('span', { dataset: { since: up.checked_at }, text: fmt.dur(now() - up.checked_at) }), ' ago') : null,
+        up.check_error ? h('dt', { text: 'Problem' }) : null, up.check_error ? h('dd', { class: 'error-text', text: up.check_error }) : null);
+    });
   }
 
   function linksCard(links) {
@@ -620,7 +791,7 @@
   function peekRender() {
     const peek = document.getElementById('peek');
     if (!peek) return;
-    peek.replaceChildren(...S.lines.slice(-40).map(ansiLine));
+    fill(peek, ...S.lines.slice(-40).map(ansiLine));
     if (!S.lines.length) peek.append(h('div', { class: 'sys', text: 'Nothing printed yet.' }));
     peek.scrollTop = peek.scrollHeight;
   }
@@ -629,7 +800,7 @@
     peekRender();
     const out = document.getElementById('console');
     if (!out) return;
-    out.replaceChildren(...S.lines.map(ansiLine));
+    fill(out, ...S.lines.map(ansiLine));
     if (!S.lines.length) out.append(h('div', { class: 'sys', text: 'Waiting for TPM to print something…' }));
     out.scrollTop = out.scrollHeight;
   }
@@ -673,7 +844,7 @@
       const needle = filter.value.toLowerCase();
       for (const node of out.children) node.hidden = Boolean(needle) && !node.textContent.toLowerCase().includes(needle);
     } });
-    view.replaceChildren(card('TPM console', 'Live output of TPM. What you type here goes straight to TPM, as if you sat at its terminal.',
+    fill(view, card('TPM console', 'Live output of TPM. What you type here goes straight to TPM, as if you sat at its terminal.',
       h('div', null, out, form), {
         action: filter,
         footer: [h('span', { class: 'muted small', text: 'Quick commands:' }), quick('/stats', '/stats', 'Flip statistics'), quick('/ping', '/ping', 'Ping and delay'),
@@ -689,6 +860,10 @@
     const el = h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-checked': String(Boolean(value)) });
     el.addEventListener('click', () => { const next = el.getAttribute('aria-checked') !== 'true'; el.setAttribute('aria-checked', String(next)); onchange(next); });
     return el;
+  }
+
+  function field(label, help, control) {
+    return h('div', { class: 'field' }, h('label', { class: 'label', text: label }), control, help ? h('p', { class: 'help', text: help }) : null);
   }
 
   function formRow(label, help, control) {
@@ -726,7 +901,7 @@
     const error = h('p', { class: 'error-text' });
     const input = h('input', { class: 'input', placeholder: 'Minecraft name', autocomplete: 'off', spellcheck: false, maxLength: 16, 'aria-label': 'Minecraft name' });
     const draw = () => {
-      chips.replaceChildren(...model.igns.map((entry, index) => h('span', { class: 'chip' },
+      fill(chips, ...model.igns.map((entry, index) => h('span', { class: 'chip' },
         entry.token ? 'Token login' : entry.name,
         h('button', { type: 'button', title: 'Remove', 'aria-label': 'Remove ' + (entry.name || 'token login'), onclick: () => { model.igns.splice(index, 1); draw(); onchange(); } }, icon('x')))));
       if (!model.igns.length) chips.append(h('span', { class: 'muted small', text: 'No account yet.' }));
@@ -740,7 +915,7 @@
       const result = force ? { found: null } : await checkName(name);
       addButton.disabled = false;
       if (result.found === false) {
-        error.replaceChildren('There is no Minecraft account called "' + name + '". ', h('button', { type: 'button', class: 'btn link', text: 'Add it anyway', onclick: () => add(true) }));
+        fill(error, 'There is no Minecraft account called "' + name + '". ', h('button', { type: 'button', class: 'btn link', text: 'Add it anyway', onclick: () => add(true) }));
         return;
       }
       model.igns.push({ name: result.name || name, token: false });
@@ -760,15 +935,15 @@
     const box = h('div', { class: 'row' });
     const draw = () => {
       if (state.value === '') {
-        box.replaceChildren(badge('Will be removed when you save', 'warn'), button('Undo', { variant: 'ghost sm', onclick: () => { state.value = null; state.editing = false; draw(); } }));
+        fill(box, badge('Will be removed when you save', 'warn'), button('Undo', { variant: 'ghost sm', onclick: () => { state.value = null; state.editing = false; draw(); } }));
       } else if (state.set && !state.editing) {
-        box.replaceChildren(h('code', { text: state.shown || 'saved' }),
+        fill(box, h('code', { text: state.shown || 'saved' }),
           button('Change', { variant: 'outline sm', onclick: () => { state.editing = true; draw(); } }),
           button('Remove', { variant: 'ghost sm', onclick: () => { state.value = ''; draw(); } }));
       } else {
         const input = h('input', { class: 'input', type: 'url', placeholder, value: state.value || '', spellcheck: false, 'aria-label': label });
         input.addEventListener('input', () => { state.value = input.value.trim() || null; });
-        box.replaceChildren(h('div', { class: 'grow' }, input),
+        fill(box, h('div', { class: 'grow' }, input),
           state.set ? button('Cancel', { variant: 'ghost sm', onclick: () => { state.value = null; state.editing = false; draw(); } }) : null);
       }
     };
@@ -778,7 +953,7 @@
 
   async function mountAccounts(view) {
     view.dataset.kind = 'accounts';
-    view.replaceChildren(h('div', { class: 'empty', text: 'Loading…' }));
+    fill(view, h('div', { class: 'empty', text: 'Loading…' }));
     const data = await run(api('/api/account'));
     if (!data) return;
     const model = {
@@ -798,11 +973,11 @@
       if (model.sessionMode === 'edit') {
         const input = h('input', { class: 'input mono', type: 'password', autocomplete: 'off', placeholder: 'Paste the session ID from your other TPM config', 'aria-label': 'Coflnet session ID' });
         input.addEventListener('input', () => { model.session = input.value.trim() || null; });
-        sessionInfo.replaceChildren(h('div', { class: 'grow' }, input), button('Cancel', { variant: 'ghost sm', onclick: () => { model.session = null; model.sessionMode = 'keep'; drawSession(); } }));
+        fill(sessionInfo, h('div', { class: 'grow' }, input), button('Cancel', { variant: 'ghost sm', onclick: () => { model.session = null; model.sessionMode = 'keep'; drawSession(); } }));
       } else if (model.sessionMode === 'reset') {
-        sessionInfo.replaceChildren(badge('Will be reset when you save', 'warn'), button('Undo', { variant: 'ghost sm', onclick: () => { model.session = null; model.sessionMode = 'keep'; drawSession(); } }));
+        fill(sessionInfo, badge('Will be reset when you save', 'warn'), button('Undo', { variant: 'ghost sm', onclick: () => { model.session = null; model.sessionMode = 'keep'; drawSession(); } }));
       } else {
-        sessionInfo.replaceChildren(badge(data.cofl.session_set ? 'A session is saved' : 'No session yet (TPM creates one)', data.cofl.session_set ? 'ok' : 'outline'),
+        fill(sessionInfo, badge(data.cofl.session_set ? 'A session is saved' : 'No session yet (TPM creates one)', data.cofl.session_set ? 'ok' : 'outline'),
           button('Use another session', { variant: 'outline sm', onclick: () => { model.sessionMode = 'edit'; drawSession(); } }),
           data.cofl.session_set ? button('Reset', { variant: 'ghost sm', onclick: async () => {
             if (await confirmDialog({ title: 'Reset the Coflnet session?', text: 'TPM creates a fresh session on its next start. The Coflnet account must then be linked again, and until it is, TPM uses the free flip finder.', confirm: 'Reset session', destructive: true })) { model.session = ''; model.sessionMode = 'reset'; drawSession(); }
@@ -811,6 +986,8 @@
     };
     drawSession();
 
+    const coflLinkBox = h('div', { dataset: { coflLink: '1' } });
+    renderCoflLink(coflLinkBox);
     const coflCommand = h('input', { class: 'input mono', placeholder: 'e.g. help', spellcheck: false, 'aria-label': 'Coflnet command' });
     const coflForm = h('form', { class: 'row', onsubmit: async (event) => { event.preventDefault(); const text = coflCommand.value.trim().replace(/^\/?cofl\s+/i, ''); if (text && await sendLine('/cofl ' + text)) { coflCommand.value = ''; toast('Sent. The answer appears in the Console tab.'); } } },
       h('code', { text: '/cofl' }), h('div', { class: 'grow' }, coflCommand), button('Send', { type: 'submit', variant: 'secondary', icon: 'send' }));
@@ -825,7 +1002,7 @@
       if (result) mountAccounts(view);
     };
 
-    view.replaceChildren(
+    fill(view,
       data.problems.length ? h('div', { class: 'stack' }, data.problems.map((problem) => alertBox('warn', 'Check this', problem))) : null,
       card('Minecraft accounts', 'The accounts TPM logs into. Capital letters matter. Each new account asks for a Microsoft sign-in once; the code appears on the Overview tab.',
         accountEditor(model, () => {})),
@@ -835,6 +1012,7 @@
         formRow('All-flips webhook', 'Optional: TPM posts every flip it sees here. Handy for testing filters.', secretField(model.flips, 'All-flips webhook', 'https://discord.com/api/webhooks/…')))),
       card('Coflnet account', 'TPM talks to Coflnet with a session ID, which works like a password for your Coflnet account. It is never shown here.', h('div', null,
         formRow('Plan', cofl.until ? 'Valid until ' + cofl.until : 'Reported by Coflnet when TPM connects.', badge(cofl.tier || 'Unknown yet', /premium/i.test(cofl.tier) ? 'ok' : 'outline')),
+        formRow('Link the bot to your Coflnet account', 'Opens Coflnet\'s own sign-in page. Sign in there with the account that has your plan; nothing is typed in here.', coflLinkBox),
         formRow('Session', 'Reuse the session of another TPM install to keep the same Coflnet account, or reset it to link again.', sessionInfo),
         formRow('Run a Coflnet command', 'Sent through TPM, like typing /cofl … in game. Filters and flip settings are easiest to change on Coflnet\'s website.', coflForm)), {
         footer: [h('a', { class: 'btn outline sm', href: 'https://sky.coflnet.com/flipper', target: '_blank', rel: 'noopener noreferrer' }, icon('external'), 'Flip settings on Coflnet'),
@@ -872,7 +1050,7 @@
 
   async function mountConfig(view) {
     view.dataset.kind = 'config';
-    view.replaceChildren(h('div', { class: 'empty', text: 'Loading…' }));
+    fill(view, h('div', { class: 'empty', text: 'Loading…' }));
     const data = await run(api('/api/tpm-config'));
     if (!data) return;
     const values = JSON.parse(JSON.stringify(data.values || {}));
@@ -914,7 +1092,7 @@
         if (rest.length) cards.push(card('Other', 'Settings this page has no description for.', h('div', null, rest.map((key) => row(key, values)))));
         if (cards.length === data.problems.length + (data.exists ? 0 : 1)) cards.push(h('div', { class: 'empty', text: 'Nothing to configure yet.' }));
       }
-      view.replaceChildren(...cards, h('div', { class: 'sticky-actions' },
+      fill(view, ...cards, h('div', { class: 'sticky-actions' },
         button('Save and restart TPM', { icon: 'check', onclick: () => save(true) }), button('Save only', { variant: 'outline', onclick: () => save(false) }),
         h('span', { class: 'spacer' }),
         button(raw ? 'Back to the form' : 'Edit as text', { variant: 'ghost', icon: 'file', onclick: () => {
@@ -934,13 +1112,123 @@
     startup_timeout: 'Give up on a login after', stall_timeout: 'Restart when silent for',
     kick_restart_delay: 'Reconnect after a kick in', other_location_delay: 'Stay offline when I log in elsewhere',
     max_backoff: 'Longest wait between retries', stop_timeout: 'Time TPM gets to stop', tpm_log_retention_days: 'Keep TPM\'s dated logs (days)',
+    check_for_updates: 'Look for nijasc-tpm updates',
   };
+
+  // ------------------------------------------------------------------- tunnel
+
+  const TUNNEL_MODES = [
+    ['quick', 'Quick link', 'A random https://….trycloudflare.com address. Works right away, but changes whenever the tunnel restarts.'],
+    ['domain', 'My own domain', 'A fixed address such as tpm.example.com, on a domain that is in your Cloudflare account.'],
+    ['token', 'Cloudflare tunnel token', 'For a tunnel you created yourself in the Cloudflare dashboard.'],
+    ['off', 'No tunnel', 'Only reachable on the server itself, or through an SSH tunnel.'],
+  ];
+  const CLOUDFLARE_LOGIN = 'https://dash.cloudflare.com/argotunnel?';
+
+  function tunnelCancel(view) {
+    return async () => { if (await run(api('/api/tunnel', { cancel: true }))) mountSettings(view); };
+  }
+
+  /* The live part of the tunnel card: its state, and the progress of setting up a domain. */
+  function renderTunnelLive(box) {
+    const tunnel = S.data.tunnel;
+    const view = document.getElementById('view');
+    keyed(box, 'tunnel-live', tunnel, () => {
+      const wrap = h('div', { class: 'stack' }, h('dl', { class: 'kv' }, tunnelRows(tunnel)),
+        tunnel.error ? h('p', { class: 'error-text', text: tunnel.error }) : null);
+      const setup = tunnel.setup;
+      if (!setup) return wrap;
+      if (!setup.finished) {
+        const steps = { download: 'Getting cloudflared…', login: 'Waiting for you to authorise the domain…', create: 'Creating the tunnel…', dns: 'Creating the DNS record for ' + setup.hostname + '…' };
+        const link = typeof setup.login_url === 'string' && setup.login_url.indexOf(CLOUDFLARE_LOGIN) === 0 ? setup.login_url : '';
+        const body = h('div', { class: 'stack' }, h('div', { text: steps[setup.step] || 'Working…' }),
+          setup.step === 'login' ? h('div', { text: link
+            ? 'Open the link, log in to Cloudflare and choose the domain that ' + setup.hostname + ' belongs to. Everything else happens by itself.'
+            : 'Asking Cloudflare for the link…' }) : null);
+        wrap.append(alertBox('info', 'Setting up ' + setup.hostname, body, [
+          link ? h('a', { class: 'btn sm', href: link, target: '_blank', rel: 'noopener noreferrer' }, icon('external'), 'Open Cloudflare') : null,
+          button('Cancel', { variant: 'ghost sm', onclick: tunnelCancel(view) })]));
+      } else if (setup.ok) {
+        wrap.append(alertBox('ok', 'The dashboard is now reachable at ' + setup.hostname, 'It can take a minute until the new address answers.',
+          button('OK', { variant: 'outline sm', onclick: tunnelCancel(view) })));
+      } else {
+        wrap.append(alertBox('bad', 'Setting up ' + setup.hostname + ' did not work', setup.error || 'Unknown problem.',
+          button('Dismiss', { variant: 'outline sm', onclick: tunnelCancel(view) })));
+      }
+      return wrap;
+    });
+  }
+
+  function tunnelCard(info, view) {
+    const model = { mode: info.mode, hostname: info.hostname || '', token: '', overwrite: false };
+    const error = h('p', { class: 'error-text', role: 'alert' });
+    const host = h('input', { class: 'input', placeholder: 'tpm.example.com', value: model.hostname, spellcheck: false, autocomplete: 'off', 'aria-label': 'Address of the dashboard' });
+    host.addEventListener('input', () => { model.hostname = host.value.trim(); });
+    const token = h('input', { class: 'input mono', type: 'password', autocomplete: 'off', spellcheck: false, 'aria-label': 'Tunnel token',
+      placeholder: info.token_set ? 'A token is saved. Leave this empty to keep it.' : 'Paste the tunnel token' });
+    token.addEventListener('input', () => { model.token = token.value.trim(); });
+    const overwrite = h('input', { type: 'checkbox' });
+    overwrite.addEventListener('change', () => { model.overwrite = overwrite.checked; });
+    const extra = h('div', { class: 'stack' });
+    const drawExtra = () => {
+      if (model.mode === 'domain') {
+        fill(extra,
+          field('Address for the dashboard', 'A name under a domain that is on your Cloudflare account. The DNS record is created for you.', host),
+          h('label', { class: 'check' }, overwrite, h('span', { text: 'Replace the DNS record if this name already has one' })),
+          h('p', { class: 'help', text: 'After you press Apply, a Cloudflare link appears above. Open it, log in and pick the domain; the tunnel is then created for you.' }));
+      } else if (model.mode === 'token') {
+        fill(extra,
+          h('p', { class: 'help', text: 'In the Cloudflare dashboard (Zero Trust > Networks > Tunnels) create a tunnel and give it a public hostname that points to the service http://127.0.0.1:' + info.port + '. Then paste its token, or the whole install command, here.' }),
+          field('Tunnel token', 'Kept on the server and never shown again.', token),
+          field('Public hostname you gave it', 'Optional. Only used to show you the right link.', host));
+      } else {
+        fill(extra);
+      }
+    };
+    const choices = h('div', { class: 'choice' }, TUNNEL_MODES.map(([value, title, text]) => h('label', null,
+      h('input', { type: 'radio', name: 'tunnel-mode', value, checked: value === model.mode, onchange: () => { model.mode = value; drawExtra(); } }),
+      h('div', null, h('div', { class: 'strong', text: title }), h('div', { class: 'help', text })))));
+    drawExtra();
+    const apply = button('Apply', { icon: 'check', onclick: async () => {
+      error.textContent = '';
+      const changed = model.mode !== info.mode || model.hostname !== (info.hostname || '') || Boolean(model.token);
+      const throughTunnel = location.protocol === 'https:' || (S.data.tunnel.url || '').indexOf(location.origin) === 0;
+      if (changed && throughTunnel) {
+        const ok = await confirmDialog({ title: 'Change how this page is reached?', destructive: model.mode === 'off', confirm: 'Change it',
+          text: 'You are looking at the dashboard through its current public address. ' + (model.mode === 'off'
+            ? 'Without a tunnel it can only be opened on the server itself, so this page stops working.'
+            : 'That address stops working when the tunnel changes. The new one is posted to your Discord alerts and shown by "nijasc-tpm web" on the server.') });
+        if (!ok) return;
+      }
+      const body = { mode: model.mode };
+      if (model.mode === 'domain' || model.mode === 'token') body.hostname = model.hostname;
+      if (model.mode === 'domain') body.overwrite_dns = model.overwrite;
+      if (model.mode === 'token' && model.token) body.token = model.token;
+      apply.disabled = true;
+      try {
+        await api('/api/tunnel', body);
+        toast(model.mode === 'domain' && !info.domain_ready ? 'Started. Follow the Cloudflare link above.' : 'Saved. The tunnel is changing now.');
+        mountSettings(view);
+      } catch (failure) {
+        error.textContent = failure.message;
+        apply.disabled = false;
+      }
+    } });
+    const live = h('div', { id: 'tunnel-live' });
+    renderTunnelLive(live);
+    return card('Reaching the dashboard', 'The dashboard only listens on the server itself. A Cloudflare Tunnel makes it reachable from outside over HTTPS without opening a port.',
+      h('div', { class: 'stack' }, live, choices, extra, error), { footer: apply });
+  }
 
   async function mountSettings(view) {
     view.dataset.kind = 'settings';
-    view.replaceChildren(h('div', { class: 'empty', text: 'Loading…' }));
+    fill(view, h('div', { class: 'empty', text: 'Loading…' }));
     const data = await run(api('/api/settings'));
     if (!data) return;
+    const tunnelInfo = await run(api('/api/tunnel'));
+    if (!tunnelInfo || S.tab !== 'settings') return;
+    const about = h('div', { id: 'about-update' });
+    renderAbout(about);
     const changes = {};
     const rows = data.fields.map((field) => {
       let control;
@@ -954,13 +1242,9 @@
       const help = field.help + (field.kind === 'duration' ? ' Examples: 30s, 5m, 1h, off.' : '');
       return formRow(SETTING_LABELS[field.key] || words(field.key), help, control);
     });
-    view.replaceChildren(
+    fill(view,
       data.problems.length ? h('div', { class: 'stack' }, data.problems.map((problem) => alertBox('warn', 'Check this', problem))) : null,
       card('Scheduler settings', 'How nijasc-tpm looks after TPM. Changes apply the next time TPM starts.', h('div', null, rows)),
-      card('Only on the command line', 'For safety these cannot be changed from the browser.', h('dl', { class: 'kv' },
-        h('dt', { text: 'Dashboard password' }), h('dd', null, h('code', { text: 'nijasc-tpm web password' })),
-        h('dt', { text: 'Tunnel and own domain' }), h('dd', null, h('code', { text: 'nijasc-tpm web tunnel' })),
-        h('dt', { text: 'Turn the dashboard off' }), h('dd', null, h('code', { text: 'nijasc-tpm web disable' })))),
       h('div', { class: 'sticky-actions' },
         button('Save and restart TPM', { icon: 'check', onclick: async () => {
           if (!Object.keys(changes).length) { toast('Nothing was changed.'); return; }
@@ -969,61 +1253,254 @@
         button('Save only', { variant: 'outline', onclick: async () => {
           if (!Object.keys(changes).length) { toast('Nothing was changed.'); return; }
           if (await run(api('/api/settings', { changes }), 'Saved.')) mountSettings(view);
-        } })));
+        } })),
+      tunnelCard(tunnelInfo, view),
+      card('About nijasc-tpm', 'This program. New versions are offered at the top of the page.', about, {
+        footer: [button('Look for updates now', { variant: 'outline sm', icon: 'refresh', onclick: async () => {
+          const result = await run(api('/api/update', { action: 'check' }));
+          if (result) toast(result.status.available ? 'nijasc-tpm ' + result.status.latest + ' is available.' : 'You have the newest version.');
+        } }), button('Release notes', { variant: 'ghost sm', onclick: () => showChangelog((S.data.status.update || {}).available ? 'pending' : 'recent') })] }),
+      card('Only on the command line', 'For safety these cannot be changed from the browser.', h('dl', { class: 'kv' },
+        h('dt', { text: 'Dashboard password' }), h('dd', null, h('code', { text: 'nijasc-tpm web password' })),
+        h('dt', { text: 'Port and listen address' }), h('dd', null, h('code', { text: 'nijasc-tpm web enable --port 8717' })),
+        h('dt', { text: 'Turn the dashboard off' }), h('dd', null, h('code', { text: 'nijasc-tpm web disable' })),
+        h('dt', { text: 'TPM\'s start command' }), h('dd', null, h('code', { text: 'nijasc-tpm config set command …' })))));
   }
 
   // ------------------------------------------------------------- first set-up
+  //
+  // A wizard for a fresh install: account, Discord, schedule, then the bot is
+  // started and the page follows the Microsoft sign-in and the Coflnet link.
+  // Steps 0-2 collect input; from step 3 on the bot exists and the page shows
+  // live state, so that part survives a reload (the step is kept per tab).
 
-  function renderSetupProgress(box) {
-    if (!S.setupSent) { box.replaceChildren(); return; }
+  const WIZARD_STEPS = ['Account', 'Discord', 'Schedule', 'Start', 'Coflnet', 'Done'];
+  const WIZARD_START = 3;
+
+  function storedWizard() {
+    try {
+      const step = Number(sessionStorage.getItem('nt-wizard'));
+      return Number.isInteger(step) && step >= WIZARD_START && step < WIZARD_STEPS.length ? step : null;
+    } catch (_) { return null; }
+  }
+
+  function saveWizard() {
+    try {
+      if (S.wizard !== null && S.wizard >= WIZARD_START) sessionStorage.setItem('nt-wizard', String(S.wizard));
+      else sessionStorage.removeItem('nt-wizard');
+    } catch (_) { /* private mode */ }
+  }
+
+  function wizardActive() {
+    if (S.wizard === null) S.wizard = storedWizard();
+    return S.wizard !== null && S.wizard >= WIZARD_START;
+  }
+
+  function wizardGo(step) {
+    S.wizard = step;
+    saveWizard();
+    // A state update may have swapped the wizard for the dashboard in the meantime.
+    if (document.getElementById('wizard-body')) drawWizard(); else renderShell();
+  }
+
+  function wizardFinish() {
+    S.wizard = null;
+    S.wizardModel = null;
+    saveWizard();
+    S.tab = 'overview';
+    history.replaceState(null, '', '#overview');
+    renderShell();
+  }
+
+  function wizardNav(back, next) {
+    return h('div', { class: 'wizard-nav' }, back || h('span'), h('div', { class: 'row' }, next));
+  }
+
+  function wizardHeading(title, text) {
+    return h('div', null, h('h2', { class: 'wizard-title', text: title }), text ? h('p', { class: 'help', text }) : null);
+  }
+
+  function wizardAccount(body) {
+    const model = S.wizardModel;
+    const error = h('p', { class: 'error-text', role: 'alert' });
+    body.append(
+      wizardHeading('Which Minecraft account should the bot play on?', 'Type the name exactly as it is in game and press Add. You sign in with Microsoft in a later step; no password is typed in here.'),
+      accountEditor(model, () => { error.textContent = ''; }), error,
+      wizardNav(null, button('Next', { onclick: () => {
+        if (!model.igns.length) { error.textContent = 'Add at least one Minecraft account first.'; return; }
+        wizardGo(1);
+      } })));
+  }
+
+  function wizardDiscord(body) {
+    const model = S.wizardModel;
+    const discord = h('input', { class: 'input', placeholder: 'e.g. 123456789012345678', inputMode: 'numeric', value: model.discord });
+    discord.addEventListener('input', () => { model.discord = discord.value.trim(); });
+    const webhook = h('input', { class: 'input', type: 'url', placeholder: 'https://discord.com/api/webhooks/…', spellcheck: false, value: model.webhook });
+    webhook.addEventListener('input', () => { model.webhook = webhook.value.trim(); });
+    const alertsUrl = h('input', { class: 'input', type: 'url', placeholder: 'https://discord.com/api/webhooks/…', spellcheck: false, value: model.alertsUrl, hidden: model.alerts !== 'other' });
+    alertsUrl.addEventListener('input', () => { model.alertsUrl = alertsUrl.value.trim(); });
+    const radio = (value, title, text) => h('label', null,
+      h('input', { type: 'radio', name: 'alerts', value, checked: value === model.alerts, onchange: () => { model.alerts = value; alertsUrl.hidden = value !== 'other'; } }),
+      h('div', null, h('div', { class: 'strong', text: title }), h('div', { class: 'help', text })));
+    body.append(
+      wizardHeading('Discord (optional)', 'TPM posts what it buys and sells to Discord, and nijasc-tpm tells you about crashes, kicks and sign-in codes. Everything here can be left empty and added later.'),
+      field('Your Discord user ID', 'Lets TPM and the alerts mention you. In TPM\'s Discord server: /get_discord_id', discord),
+      field('Webhook for TPM', 'In Discord: channel settings > Integrations > Webhooks > New webhook > Copy URL.', webhook),
+      h('div', { class: 'field' }, h('div', { class: 'label', text: 'Alerts about crashes, kicks, sign-in codes and restarts' }),
+        h('div', { class: 'choice' }, radio('same', 'Same channel as TPM', 'Uses the webhook above.'), radio('other', 'A different webhook', 'Keeps alerts apart from flips.'), radio('none', 'No alerts', 'You can turn them on later.')),
+        alertsUrl),
+      wizardNav(button('Back', { variant: 'ghost', onclick: () => wizardGo(0) }), button('Next', { onclick: () => wizardGo(2) })));
+  }
+
+  function wizardSchedule(body) {
+    const model = S.wizardModel;
+    const error = h('p', { class: 'error-text', role: 'alert' });
+    const every = h('input', { class: 'input narrow', value: model.every });
+    every.addEventListener('input', () => { model.every = every.value.trim(); });
+    const start = button('Save and start the bot', { icon: 'play', onclick: async () => {
+      error.textContent = '';
+      start.disabled = true;
+      try {
+        const changes = { restart_every: model.every || '1h' };
+        if (model.alerts === 'none') changes.notifications = false;
+        else { changes.notifications = true; changes.webhook_url = model.alerts === 'other' ? model.alertsUrl : ''; }
+        await api('/api/settings', { changes });
+        await api('/api/account', { igns: model.igns.map((entry) => entry.name), discord_id: model.discord, webhook: model.webhook, flips_webhook: null, cofl_session: null, start: true });
+        wizardGo(WIZARD_START);
+      } catch (failure) {
+        error.textContent = failure.message;
+        start.disabled = false;
+      }
+    } });
+    body.append(
+      wizardHeading('Planned restarts', 'Restarting TPM now and then keeps it fresh. Crashes, kicks and freezes are handled separately, the moment they happen.'),
+      field('Restart TPM every', 'Examples: 1h, 6h, off.', every),
+      h('p', { class: 'help', text: 'Next, TPM is downloaded and started for ' + model.igns.map((entry) => entry.name).join(', ') + '.' }),
+      error,
+      wizardNav(button('Back', { variant: 'ghost', onclick: () => wizardGo(1) }), start));
+  }
+
+  function signInBox(login) {
+    return alertBox('warn', 'Sign in with Microsoft',
+      h('div', null, h('div', null, 'Open ', h('a', { href: 'https://www.microsoft.com/link', target: '_blank', rel: 'noopener noreferrer', text: 'microsoft.com/link' }), ' and enter this code:'),
+        h('div', { class: 'signin-code mono', text: login.code }),
+        h('div', null, 'Use the Microsoft account that owns the Minecraft account. The code is valid for ', h('span', { dataset: { until: login.expires_at }, text: fmt.dur(login.expires_at - now()) }), '.')),
+      h('a', { class: 'btn sm', href: 'https://www.microsoft.com/link', target: '_blank', rel: 'noopener noreferrer' }, icon('external'), 'Open'));
+  }
+
+  function wizardStart(body) {
+    const live = h('div', { id: 'wizard-live' });
+    body.append(
+      wizardHeading('Starting the bot', 'TPM is downloaded, started and logs in to Hypixel. The first time, Microsoft asks you to sign in.'),
+      live,
+      card('Latest output', null, h('div', { class: 'console mini', id: 'peek' })));
+    renderWizardLive(live);
+    peekRender();
+  }
+
+  function wizardCoflnet(body) {
+    const live = h('div', { id: 'wizard-live' });
+    body.append(
+      wizardHeading('Link Coflnet', 'TPM gets its flips from Coflnet. Linked to your Coflnet account, the bot uses your plan and your flip settings; without it, the free flip finder.'),
+      live);
+    renderWizardLive(live);
+  }
+
+  function wizardDone(body) {
+    const cofl = S.data.stats.cofl;
     const st = S.data.status;
-    const label = STATE_BADGES[st.state] || [st.state, '', true];
-    box.replaceChildren(h('div', { class: 'row' }, badge(label[0], label[1], label[2]), h('span', { class: 'muted', text: st.detail || '' })));
+    body.append(
+      wizardHeading('All set', 'The bot keeps running on the server. This page is where you watch and control it.'),
+      h('dl', { class: 'kv' },
+        h('dt', { text: 'Bot' }), h('dd', { text: (STATE_BADGES[st.state] || [st.state])[0] }),
+        h('dt', { text: 'Coflnet' }), h('dd', { text: coflAccountText(cofl) + (cofl.tier ? ' · ' + cofl.tier : '') })),
+      h('ul', { class: 'plain-list' },
+        h('li', { text: 'Overview: what the bot is doing, its flips, and buttons to pause or restart it.' }),
+        h('li', { text: 'Console: everything TPM prints, and a box to type commands.' }),
+        h('li', { text: 'Accounts and TPM config: more accounts, Coflnet, and how TPM flips.' }),
+        h('li', { text: 'Settings: restarts, alerts and how this page is reached from outside.' })),
+      wizardNav(button('Back', { variant: 'ghost', onclick: () => wizardGo(4) }), button('Open the dashboard', { icon: 'check', onclick: wizardFinish })));
+  }
+
+  /* The parts of steps "Start" and "Coflnet" that follow the bot's state. */
+  function renderWizardLive(box) {
+    const d = S.data, st = d.status, cofl = d.stats.cofl;
+    const online = st.state === 'online';
+    if (S.wizard === WIZARD_START) {
+      keyed(box, 'live', [st.state, st.detail, st.login, st.halted_reason, st.outdated, st.logged_in, st.paused, d.download], () => {
+        const wrap = h('div', { class: 'stack' });
+        const label = STATE_BADGES[st.state] || [st.state, '', true];
+        wrap.append(h('div', { class: 'row' }, badge(label[0], label[1], label[2]), h('span', { class: 'muted', text: online ? st.logged_in.join(', ') : (st.detail || '') })));
+        if (st.login) {
+          wrap.append(signInBox(st.login));
+        } else if (st.state === 'downloading TPM') {
+          const bar = h('i');
+          bar.style.width = (d.download || 0) + '%';
+          wrap.append(h('div', { class: 'progress' }, bar));
+        } else if (st.state === 'needs attention' && st.outdated) {
+          wrap.append(outdatedAlert(st));
+        } else if (st.state === 'needs attention') {
+          wrap.append(alertBox('bad', 'TPM stopped and needs you', st.halted_reason || '', button('Try again', { variant: 'sm', icon: 'play', onclick: () => act('resume', null, 'Starting TPM') })));
+        } else if (st.paused) {
+          wrap.append(alertBox('info', 'The bot is paused', 'It stays offline until you resume it.', button('Resume', { variant: 'sm', icon: 'play', onclick: () => act('resume', null, 'Resuming') })));
+        } else if (online) {
+          wrap.append(alertBox('ok', st.logged_in.join(', ') + ' is online', 'The bot is logged in to Hypixel.'));
+        } else {
+          wrap.append(h('p', { class: 'help', text: 'This usually takes less than a minute.' }));
+        }
+        wrap.append(wizardNav(button('Skip the rest', { variant: 'ghost', onclick: wizardFinish }),
+          button('Next', { variant: online ? '' : 'outline', onclick: () => wizardGo(4) })));
+        return wrap;
+      });
+    } else if (S.wizard === 4) {
+      keyed(box, 'live', [cofl, st.state, st.outdated, Boolean(st.tpm_pid)], () => {
+        const wrap = h('div', { class: 'stack' });
+        const links = coflLinks(cofl);
+        if (cofl.linked === true) {
+          wrap.append(alertBox('ok', 'Coflnet is linked', cofl.tier ? 'Plan: ' + cofl.tier + (cofl.until ? ', valid until ' + cofl.until : '') : 'The bot uses your Coflnet account.'));
+        } else if (links.length) {
+          wrap.append(alertBox('warn', 'Sign in on Coflnet',
+            'The button opens Coflnet\'s own page. Sign in there (Google works) with the account that has your plan. This page notices when it is done.',
+            coflButtons(cofl, true)));
+        } else if (!st.tpm_pid) {
+          wrap.append(alertBox('info', 'TPM is not running right now', 'Coflnet hands out the sign-in link through TPM. You can also do this later on the Overview and Accounts tabs.'));
+        } else {
+          wrap.append(alertBox('info', cofl.connected ? 'Waiting for Coflnet' : 'Connecting to Coflnet…',
+            'Coflnet sends a sign-in link when the bot is not linked yet. If nothing shows up, ask for one.',
+            button('Get a sign-in link', { variant: 'outline sm', onclick: requestCoflLink })));
+        }
+        const note = coflVerifyNote(cofl);
+        if (note) wrap.append(note);
+        wrap.append(wizardNav(button('Back', { variant: 'ghost', onclick: () => wizardGo(WIZARD_START) }),
+          button(cofl.linked === true ? 'Next' : 'Skip for now', { variant: cofl.linked === true ? '' : 'outline', onclick: () => wizardGo(5) })));
+        return wrap;
+      });
+    }
+  }
+
+  function drawWizard() {
+    const steps = document.getElementById('wizard-steps');
+    const body = document.getElementById('wizard-body');
+    if (!steps || !body) return;
+    fill(steps, ...WIZARD_STEPS.map((label, index) => h('li', { class: index < S.wizard ? 'done' : (index === S.wizard ? 'current' : ''), 'aria-current': index === S.wizard ? 'step' : null },
+      h('span', { class: 'step-number' }, index < S.wizard ? icon('check') : String(index + 1)), h('span', { class: 'step-label', text: label }))));
+    fill(body);
+    [wizardAccount, wizardDiscord, wizardSchedule, wizardStart, wizardCoflnet, wizardDone][S.wizard](body);
   }
 
   function renderSetup(main) {
-    const model = { igns: [], discord: '', webhook: '', alerts: 'same', alertsUrl: '', every: '1h' };
-    const error = h('p', { class: 'error-text', role: 'alert' });
-    const field = (label, help, control) => h('div', { class: 'field' }, h('label', { class: 'label', text: label }), control, help ? h('p', { class: 'help', text: help }) : null);
-    const discord = h('input', { class: 'input', placeholder: 'e.g. 123456789012345678', inputMode: 'numeric' });
-    const webhook = h('input', { class: 'input', type: 'url', placeholder: 'https://discord.com/api/webhooks/…', spellcheck: false });
-    const alertsUrl = h('input', { class: 'input', type: 'url', placeholder: 'https://discord.com/api/webhooks/…', spellcheck: false, hidden: true });
-    const every = h('input', { class: 'input narrow', value: '1h' });
-    const radio = (value, title, text) => h('label', null, h('input', { type: 'radio', name: 'alerts', value, checked: value === 'same', onchange: () => { model.alerts = value; alertsUrl.hidden = value !== 'other'; } }),
-      h('div', null, h('div', { class: 'strong', text: title }), h('div', { class: 'help', text })));
-    const step = (number, title, ...body) => h('div', null, h('div', { class: 'step-title' }, h('span', { class: 'step-number', text: String(number) }), title), h('div', { class: 'step-body' }, body));
-    const submit = button('Save and start TPM', { icon: 'play', onclick: async () => {
-      error.textContent = '';
-      if (!model.igns.length) { error.textContent = 'Add at least one Minecraft account first.'; return; }
-      submit.disabled = true;
-      try {
-        const changes = { restart_every: every.value.trim() || '1h' };
-        if (model.alerts === 'none') changes.notifications = false;
-        else { changes.notifications = true; changes.webhook_url = model.alerts === 'other' ? alertsUrl.value.trim() : ''; }
-        await api('/api/settings', { changes });
-        await api('/api/account', { igns: model.igns.map((entry) => entry.name), discord_id: discord.value.trim(), webhook: webhook.value.trim(), flips_webhook: null, cofl_session: null, start: true });
-        S.setupSent = true;
-        toast('Saved. TPM is starting.');
-      } catch (failure) {
-        error.textContent = failure.message;
-        submit.disabled = false;
-      }
-    } });
+    // Before an account exists only the input steps make sense.
+    if (S.wizard === null || (S.data.setup_needed && S.wizard >= WIZARD_START)) S.wizard = 0;
+    if (!S.wizardModel) S.wizardModel = { igns: [], discord: '', webhook: '', alerts: 'same', alertsUrl: '', every: '1h' };
+    saveWizard();
     main.append(h('div', { class: 'card center-card wide', id: 'setup' },
       h('div', { class: 'card-header' }, h('div', { class: 'titles' }, h('h1', { class: 'page-title', text: 'Set up your bot' }),
-        h('p', { class: 'card-description', text: 'Three short steps. Afterwards TPM starts and this page turns into the dashboard.' }))),
-      h('div', { class: 'card-content' }, h('div', { class: 'steps' },
-        step(1, 'Minecraft account', h('p', { class: 'help', text: 'The account the bot plays on. Capital letters matter.' }), accountEditor(model, () => {})),
-        step(2, 'Discord (optional)',
-          field('Your Discord user ID', 'Lets TPM and the alerts mention you. In TPM\'s Discord server: /get_discord_id', discord),
-          field('Webhook for TPM', 'Where TPM posts what it buys and sells. In Discord: channel settings > Integrations > Webhooks.', webhook),
-          h('div', { class: 'field' }, h('div', { class: 'label', text: 'Alerts about crashes, kicks, sign-in codes and restarts' }),
-            h('div', { class: 'choice' }, radio('same', 'Same channel as TPM', 'Uses the webhook above.'), radio('other', 'A different webhook', 'Keeps alerts apart from flips.'), radio('none', 'No alerts', 'You can turn them on later.')),
-            alertsUrl)),
-        step(3, 'Planned restarts', field('Restart TPM every', 'Keeps TPM fresh. Crashes, kicks and freezes are handled separately, right away. Examples: 1h, 6h, off.', every)),
-        error, h('div', { class: 'row' }, submit, h('div', { id: 'setup-progress' }))))));
+        h('p', { class: 'card-description', text: 'A few short steps: your account, Discord, then the bot starts and you link Coflnet.' }))),
+      h('div', { class: 'card-content' }, h('div', { class: 'stack' }, h('ol', { class: 'stepper', id: 'wizard-steps' }), h('div', { class: 'stack', id: 'wizard-body' })))));
     main.style.display = 'grid';
     main.style.placeItems = 'start center';
+    drawWizard();
   }
 
   boot();

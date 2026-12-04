@@ -37,6 +37,8 @@ from .ui import UI, DownloadBar, NoInput, duration_clock
 from .webhook import USER_AGENT, DiscordWebhook, WebhookError, validate_webhook_url
 
 LOGIN_WAIT = 25 * 60
+COFL_WAIT = 12.0            # how long to wait for Coflnet to say whether the bot is linked
+COFL_LINK_WAIT = 10 * 60    # how long to wait for the owner to sign in on Coflnet's page
 
 
 class SetupError(Exception):
@@ -206,6 +208,8 @@ class Wizard:
         online: Optional[bool] = None
         if started and o.wait:
             online = self._watch_login()
+            if online and not o.yes:
+                self._link_coflnet()
         elif started:
             ui.info("Not waiting for the login (--no-wait). Check with: nijasc-tpm status")
         else:
@@ -886,6 +890,14 @@ class Wizard:
             path = service.write_unit(self.backend, unit)
             service.enable(self.backend)
             ui.ok("Installed %s (starts at boot)" % path)
+            if self.backend == service.SYSTEM:
+                # Lets the dashboard's "Update" button work although the bot's user
+                # cannot write to the program folder.
+                try:
+                    service.install_update_helper(home=paths.home, command=service.launch_command())
+                except service.ServiceError as exc:
+                    ui.warn("The update helper could not be installed: %s" % exc)
+                    ui.note("Updates then need: sudo nijasc-tpm self-update")
             if self.backend == service.USER:
                 if service.enable_linger(self.user):
                     ui.ok("The service keeps running after you log out")
@@ -1002,6 +1014,69 @@ class Wizard:
         ui.clear_status()
         ui.warn("TPM has not logged in yet. It keeps trying in the background.")
         return None
+
+    def _cofl(self) -> Dict[str, Any]:
+        try:
+            status = control.status(self.paths)
+        except control.ControlError:
+            return {}
+        cofl = (status or {}).get("cofl")
+        return cofl if isinstance(cofl, dict) else {}
+
+    def _link_coflnet(self) -> None:
+        """After the first login: show Coflnet's sign-in link if the bot is not linked yet."""
+        from . import detectors
+
+        ui = self.ui
+        frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏" if ui.unicode else "|/-\\"
+        tick = 0
+
+        def links(cofl: Dict[str, Any]) -> List[str]:
+            found = []
+            for entry in cofl.get("logins") or []:
+                url = entry.get("url") if isinstance(entry, dict) else None
+                if isinstance(url, str) and url.startswith(detectors.COFL_LOGIN_PREFIX):
+                    found.append(url)
+            return found
+
+        def wait(seconds: float, text: str, done: Any) -> Dict[str, Any]:
+            nonlocal tick
+            deadline = time.monotonic() + seconds
+            cofl = self._cofl()
+            while time.monotonic() < deadline and not done(cofl):
+                tick += 1
+                ui.status_line("  %s %s…" % (ui.style(frames[tick % len(frames)], "cyan"), text))
+                time.sleep(0.4)
+                cofl = self._cofl()
+            ui.clear_status()
+            return cofl
+
+        try:
+            cofl = wait(1.5 if _test_mode() else COFL_WAIT, "Asking Coflnet about this account",
+                        lambda c: c.get("linked") is True or links(c))
+            if cofl.get("linked") is True:
+                ui.ok("Coflnet is linked%s" % (" (%s)" % cofl["tier"] if cofl.get("tier") else ""))
+                return
+            found = links(cofl)
+            if not found:
+                ui.note("Coflnet has not said yet whether this bot is linked to your account.")
+                ui.note("`nijasc-tpm status` and the dashboard show a sign-in link if it is not.")
+                return
+            ui.blank()
+            ui.box("Link Coflnet (optional)", [
+                "TPM gets its flips from Coflnet. Open this link and sign in with the",
+                "Coflnet account that has your plan; the bot is then linked to it:", "", found[-1], "",
+                "Without it TPM uses the free flip finder. Ctrl-C skips this for now."])
+            ui.blank()
+            cofl = wait(3.0 if _test_mode() else COFL_LINK_WAIT, "Waiting for you to sign in on Coflnet",
+                        lambda c: c.get("linked") is True)
+            if cofl.get("linked") is True:
+                ui.ok("Coflnet is linked%s" % (" (%s)" % cofl["tier"] if cofl.get("tier") else ""))
+            else:
+                ui.info("Not linked yet. The link stays on the dashboard and in `nijasc-tpm status`.")
+        except KeyboardInterrupt:
+            ui.clear_status()
+            ui.info("Skipped. The link stays on the dashboard and in `nijasc-tpm status`.")
 
     def _console_tail(self, count: int) -> List[str]:
         try:

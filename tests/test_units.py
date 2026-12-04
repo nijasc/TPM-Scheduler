@@ -10,8 +10,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import support  # noqa: E402,F401  (sets up sys.path and test-mode variables)
 
-from nijasc_tpm import (detectors, durations, fsutil, json5, messages, service, settings,  # noqa: E402
-                        stats, tpmconfig, tunnel, webapp, webhook)
+from nijasc_tpm import (detectors, durations, fsutil, json5, messages, selfupdate, service,  # noqa: E402
+                        settings, stats, tpmconfig, tunnel, updater, webapp, webhook)
 from nijasc_tpm.notifier import Target, build_payload  # noqa: E402
 
 # A config written the way TPM writes its own: comments, trailing commas, nested
@@ -266,6 +266,44 @@ class DetectorTests(unittest.TestCase):
                             "There was an error: fake", "What's your minecraft name"]:
                 self.assertIsNone(detectors.detect(prefix + payload), prefix + payload)
 
+    TOO_OLD = "You must be using Minecraft Version 26.1 or later to play SkyBlock!"
+    COFL_LINK = "https://sky.coflnet.com/authmod?mcid=Notch&conId=W25BxWMljQVrwAKc%2bEv0Zk8%3d"
+
+    def test_hypixel_wanting_a_newer_minecraft(self):
+        event = detectors.detect(self.TOO_OLD)
+        self.assertEqual((event.kind, event.ign, event.text), (detectors.TOO_OLD, "", "26.1"))
+        event = detectors.detect("Notch: " + self.TOO_OLD)                 # several accounts: TPM names the account
+        self.assertEqual((event.kind, event.ign, event.text), (detectors.TOO_OLD, "Notch", "26.1"))
+        self.assertEqual(detectors.detect("You must be using Minecraft Version 1.21.11 or later to play SkyBlock!").text, "1.21.11")
+        kick = detectors.detect("[TPM] Notch kicked because You must be using ,Minecraft Version 26.1, or later to play SkyBlock! :(")
+        self.assertEqual((kick.kind, kick.kick), (detectors.KICKED, detectors.KICK_TOO_OLD))
+        self.assertEqual(detectors.required_version(kick.text), "26.1")
+        self.assertEqual(detectors.required_version("You are banned"), "")
+        for chat in ["[MVP+] Evil: ", "[Chat] evil: ", "From Evil: ", "Party > Evil: ", "Guild > x [G]: "]:
+            self.assertIsNone(detectors.detect(chat + self.TOO_OLD), chat)
+        for other in ["You must be using Minecraft", "You must be using Minecraft Version new or later",
+                      " " + self.TOO_OLD.replace("You", "you")]:
+            self.assertIsNone(detectors.detect(other), other)
+
+    def test_coflnet_sign_in_lines(self):
+        link = detectors.detect("[Coflnet]:  Please click %s to login" % self.COFL_LINK)
+        self.assertEqual((link.kind, link.url, link.ign), (detectors.COFL_LOGIN_LINK, self.COFL_LINK, "Notch"))
+        hello = detectors.detect("[Coflnet]: Hello Notch (jan*************@****l.com)")
+        self.assertEqual((hello.kind, hello.ign), (detectors.COFL_SIGNED_IN, "Notch"))
+        verify = detectors.detect("[Coflnet]: You connected from an unknown account. Please verify that you are "
+                                  "indeed Notch by bidding 297 on a random auction. Alternative create one ending in 297")
+        self.assertEqual((verify.kind, verify.ign, verify.code), (detectors.COFL_VERIFY, "Notch", "297"))
+        # Only Coflnet's own page is ever offered as a link, and only from Coflnet's own line.
+        for bad in ["[Coflnet]:  Please click https://sky.coflnet.com.evil.io/authmod?mcid=Notch to login",
+                    "[Coflnet]:  Please click https://evil.io/authmod?mcid=Notch&conId=1 to login",
+                    "[Coflnet]:  Please click http://sky.coflnet.com/authmod?mcid=Notch to login",
+                    "[Coflnet]:  Please click https://sky.coflnet.com/authmod?x=<script> to login",
+                    "[Chat] evil: [Coflnet]:  Please click %s to login" % self.COFL_LINK,
+                    "Evil: [Coflnet]:  Please click %s to login" % self.COFL_LINK,
+                    "[MVP+] Evil: [Coflnet]: Hello Notch (x)"]:
+            event = detectors.detect(bad)
+            self.assertFalse(event is not None and event.kind in (detectors.COFL_LOGIN_LINK, detectors.COFL_SIGNED_IN), bad)
+
     def test_sign_in_link_never_comes_from_the_output(self):
         evil = self.MSA.replace("https://www.microsoft.com/link", "https://www.microsoft.com.evil.io/link")
         self.assertIsNone(detectors.detect(evil))
@@ -295,6 +333,8 @@ class MessageTests(unittest.TestCase):
             messages.other_location(ctx, ign="Notch", wait=600),
             messages.ban_suspected(ctx, ign="Notch", reason=huge, retry_in=60),
             messages.halted(ctx, why="Something", detail=huge),
+            messages.outdated(ctx, needs="26.1", tpm_version="0.9.0", auto=True, check_every=1800),
+            messages.outdated(ctx, needs=huge, tpm_version=huge, auto=False, check_every=1800),
             messages.login_required(ctx, code="ABCD1234", expires_at=1.8e9), messages.login_done(ctx),
             messages.startup_timeout(ctx, waited=300, retry_in=10, attempt=3, tail=huge, repeated=True),
             messages.stalled(ctx, silent_for=1200), messages.updated(ctx, old="0.9.0", new="0.9.1"),
@@ -432,6 +472,34 @@ class StatsTests(unittest.TestCase):
         book.feed("[Coflnet]: You use the FREE version of the flip finder")
         self.assertEqual(book.cofl["tier"], "Free")
 
+    def test_coflnet_sign_in_state(self):
+        book = stats.Stats()
+        book.set_cofl_login("Notch", "https://sky.coflnet.com/authmod?mcid=Notch&conId=1")
+        book.set_cofl_login("Notch", "https://sky.coflnet.com/authmod?mcid=Notch&conId=2")   # a newer link replaces it
+        book.set_cofl_login("jeb_", "https://sky.coflnet.com/authmod?mcid=jeb_&conId=3")
+        snapshot = book.snapshot()["cofl"]
+        self.assertEqual([(entry["ign"], entry["url"][-1]) for entry in snapshot["logins"]], [("Notch", "2"), ("jeb_", "3")])
+        self.assertIs(snapshot["linked"], False)
+        book.set_cofl_signed_in("Notch")
+        self.assertEqual([entry["ign"] for entry in book.cofl["logins"]], ["jeb_"])
+        self.assertIs(book.cofl["linked"], False)                          # jeb_ still has to sign in
+        book.set_cofl_signed_in("jeb_")
+        self.assertIs(book.cofl["linked"], True)
+        book.set_cofl_verify("Notch", "297")
+        self.assertEqual(book.snapshot()["cofl"]["verify"]["amount"], "297")
+        book.feed("[Chat] troll: you are now verified")                    # not Coflnet's own line
+        self.assertIsNotNone(book.cofl["verify"])
+        book.feed("[Coflnet]: You are not verified yet. Please follow the instructions above")
+        self.assertIsNotNone(book.cofl["verify"])
+        book.feed("[Coflnet]: You successfully verified your account")
+        self.assertIsNone(book.cofl["verify"])
+        book.set_cofl_login("Notch", "https://sky.coflnet.com/authmod?mcid=Notch&conId=4")
+        book.feed("[TPM] Cofl connection stopped. Auto reconnecting")      # the link dies with the connection
+        self.assertEqual(book.cofl["logins"], [])
+        book.set_cofl_verify("Notch", "1")
+        book.reset_run()
+        self.assertEqual((book.cofl["logins"], book.cofl["verify"], book.cofl["linked"]), ([], None, None))
+
     def test_corrupt_file_is_ignored(self):
         (self.home / "stats.json").write_text('{"days": {"../x": 1, "2026-01-01": {"bought": "many"}}, "recent": [3]}')
         book = stats.Stats(self.home / "stats.json")
@@ -479,6 +547,184 @@ class ServiceUnitTests(unittest.TestCase):
                 service.render_unit(service.SYSTEM, home=Path("/var/lib/x"), command=self.COMMAND, user=user, group="g")
         with self.assertRaises(service.ServiceError):
             service.render_unit(service.USER, home=Path("/x"), command=["/usr/bin/python3", "-I", "/opt/a;b"])
+
+
+class UpdateHelperUnitTests(unittest.TestCase):
+    COMMAND = ["/usr/bin/python3.11", "-I", "/opt/nijasc-tpm/app/nijasc-tpm"]
+
+    def test_units(self):
+        path_unit, service_unit = service.render_update_units(home=Path("/var/lib/nijasc-tpm"), command=self.COMMAND)
+        self.assertIn("PathExists=/var/lib/nijasc-tpm/.nijasc-tpm/update-request", path_unit.splitlines())
+        self.assertIn("Unit=nijasc-tpm-update.service", path_unit.splitlines())
+        self.assertIn("WantedBy=multi-user.target", path_unit.splitlines())
+        lines = service_unit.splitlines()
+        self.assertIn("Type=oneshot", lines)
+        self.assertIn("ExecStart=/usr/bin/python3.11 -I /opt/nijasc-tpm/app/nijasc-tpm self-update", lines)
+        self.assertIn("Environment=NIJASC_TPM_HOME=/var/lib/nijasc-tpm", lines)
+        # Root runs it, and nothing the bot's user controls may reach the command line.
+        self.assertNotIn("User=", service_unit)
+        self.assertEqual([line for line in lines if line.startswith("ExecStart=")][0].count(" "), 3)
+
+    def test_injection_is_refused(self):
+        for home in ["/var/lib/x\nExecStartPre=/bin/evil", "/var/lib/a b", "/var/lib/%h", "relative"]:
+            with self.assertRaises(service.ServiceError, msg=home):
+                service.render_update_units(home=Path(home), command=self.COMMAND)
+        with self.assertRaises(service.ServiceError):
+            service.render_update_units(home=Path("/x"), command=["/usr/bin/python3", "-I", "/opt/a;b"])
+
+
+class SelfUpdateUnitTests(unittest.TestCase):
+    PREFIX = "https://github.com/nijasc/TPM-Scheduler/releases/download/"
+
+    def release(self, version, **changes):
+        item = {"tag_name": "v" + version, "body": "### Features\n\n* thing %s" % version, "draft": False,
+                "prerelease": False, "published_at": "2026-12-05T10:00:00Z",
+                "html_url": "https://github.com/nijasc/TPM-Scheduler/releases/tag/v" + version,
+                "assets": [{"name": "nijasc-tpm.tar.gz", "size": 1000, "digest": "sha256:" + "ab" * 32,
+                            "browser_download_url": self.PREFIX + "v%s/nijasc-tpm.tar.gz" % version}]}
+        item.update(changes)
+        return item
+
+    def parse(self, items):
+        with support.env(NIJASC_TPM_SELF_API=None):
+            return selfupdate._parse(items)
+
+    def test_release_notes_become_plain_text(self):
+        sections = selfupdate.parse_notes(support.NOTES)
+        self.assertEqual([section["title"] for section in sections], ["Features", "Bug Fixes"])
+        self.assertEqual(sections[0]["items"], ["dashboard: tunnel settings in the browser", "one-click update (#12)"])
+        self.assertEqual(sections[1]["items"], ["stop when Hypixel wants a newer Minecraft version"])
+        self.assertEqual(selfupdate.parse_notes("just a sentence\n- and a point"),
+                         [{"title": "Changes", "items": ["just a sentence", "and a point"]}])
+        self.assertEqual(selfupdate.parse_notes(""), [])
+        huge = selfupdate.parse_notes("### T\n" + "* x\n" * 500 + "### Empty\n")
+        self.assertEqual((len(huge), len(huge[0]["items"])), (1, 50))
+
+    def test_only_well_formed_published_releases_count(self):
+        found = self.parse([
+            self.release("2.2.0", draft=True), self.release("2.3.0", prerelease=True),
+            self.release("2.1.0"), self.release("2.0.5"), {"tag_name": "nightly"}, "junk", self.release("../etc"),
+        ])
+        self.assertEqual([release.version for release in found], ["2.1.0", "2.0.5"])
+        self.assertEqual(found[0].asset.sha256, "ab" * 32)
+        self.assertEqual(found[0].date, "2026-12-05")
+        with self.assertRaises(updater.UpdateError):
+            self.parse({"message": "rate limited"})
+
+    def test_a_release_is_installable_only_with_a_checksum_from_our_repository(self):
+        no_digest = self.release("2.1.0")
+        del no_digest["assets"][0]["digest"]
+        elsewhere = self.release("2.2.0")
+        elsewhere["assets"][0]["browser_download_url"] = "https://evil.example/nijasc-tpm.tar.gz"
+        other_name = self.release("2.3.0")
+        other_name["assets"][0]["name"] = "something-else.tar.gz"
+        page = self.release("2.4.0", html_url="https://evil.example/phish")
+        found = self.parse([no_digest, elsewhere, other_name, page])
+        self.assertEqual([(release.version, release.asset is None) for release in found],
+                         [("2.4.0", False), ("2.3.0", True), ("2.2.0", True), ("2.1.0", True)])
+        self.assertEqual(found[0].page, "https://github.com/nijasc/TPM-Scheduler/releases")
+
+    def test_what_is_offered(self):
+        found = self.parse([self.release("2.2.0", assets=[]), self.release("2.1.0"), self.release("2.0.1"),
+                            self.release("2.0.0"), self.release("1.9.0")])
+        info = selfupdate.Info(found, "2.0.0")
+        self.assertTrue(info.available)
+        self.assertEqual(info.latest, "2.1.0")                     # 2.2.0 has nothing verifiable to install
+        self.assertEqual([entry["version"] for entry in info.changelog()], ["2.1.0", "2.0.1"])
+        self.assertEqual(info.changelog()[0]["sections"], [{"title": "Features", "items": ["thing 2.1.0"]}])
+        self.assertEqual([entry["version"] for entry in info.changelog(since="1.9.0", upto="2.0.1")], ["2.0.1", "2.0.0"])
+        current = selfupdate.Info(found, "2.1.0")
+        self.assertFalse(current.available)
+        self.assertEqual((current.latest, current.changelog()), ("", []))
+        self.assertFalse(selfupdate.Info(found, "3.0.0").available)
+        self.assertFalse(selfupdate.Info([], "2.0.0").available)
+
+    def test_version_order(self):
+        self.assertTrue(selfupdate.is_newer("2.10.0", "2.9.9"))
+        self.assertFalse(selfupdate.is_newer("2.0.0", "2.0.0"))
+        self.assertFalse(selfupdate.is_newer("garbage", "2.0.0"))
+
+    def test_result_file_is_validated(self):
+        home = support.make_home("su")
+        self.addCleanup(support.cleanup, home)
+        paths = support.configure(home)
+        self.assertIsNone(selfupdate.read_result(paths))
+        selfupdate.write_result(paths, ok=True, old="2.0.0", new="2.1.0")
+        result = selfupdate.read_result(paths)
+        self.assertEqual((result["ok"], result["from"], result["to"]), (True, "2.0.0", "2.1.0"))
+        self.assertEqual(os.stat(paths.update_result).st_mode & 0o777, 0o600)
+        for junk in ['{"ok": "yes"}', '{"ok": true, "from": "x; rm", "to": "2.1.0", "at": 1}', "[]", "nonsense",
+                     '{"ok": true, "from": "2.0.0", "to": "2.1.0", "at": "now"}']:
+            paths.update_result.write_text(junk)
+            self.assertIsNone(selfupdate.read_result(paths), junk)
+        selfupdate.make_request(paths)
+        self.assertTrue(selfupdate.take_request(paths))
+        self.assertFalse(selfupdate.take_request(paths))
+        self.assertFalse(paths.update_request.exists())
+
+    def test_checks_are_off_in_the_test_suite_unless_a_fake_github_is_given(self):
+        with support.env(NIJASC_TPM_SELF_API=None):
+            with self.assertRaises(updater.UpdateError):
+                selfupdate.fetch(None, force=True)
+
+    def test_this_checkout_is_not_self_updating(self):
+        with support.env(NIJASC_TPM_SELF_MODE=None):
+            self.assertEqual(selfupdate.mode(), selfupdate.CHECKOUT)
+        self.assertIn("git pull", selfupdate.how_to(selfupdate.CHECKOUT))
+
+
+class ReleaseToolingTests(unittest.TestCase):
+    """release-please, the version files it keeps in step, and the commit message check."""
+
+    def test_every_version_file_says_the_same(self):
+        from nijasc_tpm import __version__
+
+        self.assertEqual((support.REPO / "version.txt").read_text().strip(), __version__)
+        self.assertEqual(json.loads((support.REPO / ".release-please-manifest.json").read_text()), {".": __version__})
+        line = [line for line in (support.REPO / "nijasc_tpm" / "__init__.py").read_text().splitlines()
+                if line.startswith("__version__")][0]
+        self.assertIn("x-release-please-version", line)                 # what lets release-please bump it
+        config = json.loads((support.REPO / "release-please-config.json").read_text())
+        package = config["packages"]["."]
+        self.assertEqual((package["release-type"], package["include-component-in-tag"]), ("simple", False))
+        self.assertIn("nijasc_tpm/__init__.py", package["extra-files"])
+        self.assertRegex(config["bootstrap-sha"], r"^[0-9a-f]{40}$")
+        self.assertTrue(selfupdate._VERSION.match(__version__))
+
+    def test_release_archive_is_what_the_installer_unpacks(self):
+        workflow = (support.REPO / ".github" / "workflows" / "release.yml").read_text()
+        installer = (support.REPO / "install.sh").read_text()
+        names = ("nijasc_tpm",) + support.PROGRAM_FILES
+        self.assertIn("KEEP = (%s)" % ", ".join('"%s"' % name for name in names), installer)
+        self.assertIn("            " + " ".join(names) + "\n", workflow)
+        self.assertIn(selfupdate.ASSET, workflow)
+        self.assertIn('ASSET = "%s"' % selfupdate.ASSET, installer)
+
+    def test_commit_messages(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("check_commit", str(support.REPO / "tools" / "check_commit.py"))
+        check = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(check)
+        for good in ["fix: stop restarting when Hypixel wants a newer Minecraft",
+                     "feat(dashboard): tunnel settings in the browser\n\nLonger text.\n\nBREAKING CHANGE: no",
+                     "feat!: drop Python 3.8", "chore(main): release 2.1.0", "docs: explain updates",
+                     "Merge branch 'main' into x", 'Revert "feat: thing"', "fixup! feat: thing",
+                     "# a comment first\nfix: real subject\n# Please enter the commit message",
+                     "fix: subject\n\nbody\n# ------------------------ >8 ------------------------\ndiff --git a b"]:
+            self.assertEqual(check.problems(good), [], good)
+        for bad, why in [("Fixed typo in ascii", "type: subject"), ("Optimized", "type: subject"),
+                         ("Feat: capital type", "lower case"), ("feature: unknown", "unknown type"),
+                         ("fix: ends with a full stop.", "full stop"), ("fix:no space", "type: subject"),
+                         ("fix: " + "x" * 120, "characters"), ("fix: subject\nno blank line", "second line"),
+                         ("", "empty"), ("# only a comment", "empty"), ("fix(): empty scope", "type: subject")]:
+            found = check.problems(bad)
+            self.assertTrue(found and why in " ".join(found), (bad, found))
+
+    def test_hook_runs_the_same_check(self):
+        hook = support.REPO / ".githooks" / "commit-msg"
+        self.assertTrue(os.access(str(hook), os.X_OK))
+        self.assertIn("tools/check_commit.py", hook.read_text())
 
 
 class TunnelUnitTests(unittest.TestCase):
