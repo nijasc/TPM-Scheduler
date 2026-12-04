@@ -174,7 +174,7 @@ const PAGES = [
     ['Network', ['What holds the bot back', 'Ping to Hypixel']],
     ['Console', ['TPM console', 'Quick commands:']],
     ['Settings', ['Scheduler settings', 'Reaching the dashboard', 'About nijasc-tpm']],
-    ['Accounts', ['Minecraft accounts', 'Coflnet account']],
+    ['Accounts', ['Every account is a bot of its own', 'Minecraft account', 'Coflnet account']],
     ['TPM config', ['Save and restart TPM']],
     ['Coflnet', ['Flip settings', 'Premium Plus']],
 ];
@@ -235,11 +235,106 @@ test('nobody signed in: the sign-in form and nothing else', async () => {
     });
 });
 
-test('with two accounts the page still draws', async () => {
+test('with one account nothing on the page speaks of several', async () => {
+    await withDashboard('one', {}, async (dashboard) => {
+        assert.strictEqual(dashboard.document.querySelector('.switcher'), null);
+        assert.ok(!dashboard.text().includes('All accounts'));
+        // and what the page asks is about the one account there is
+        assert.ok(dashboard.requests.every((request) => request.instance === '' || request.instance === 'main'), JSON.stringify(dashboard.requests));
+    });
+});
+
+test('with two accounts the first page is about both: the sums, and each in a row', async () => {
+    await withDashboard('two', {}, async (dashboard) => {
+        const switcher = dashboard.document.querySelector('.switcher');
+        assert.ok(switcher, 'there is no account switch in the top bar');
+        assert.strictEqual(switcher.textContent.trim(), 'All accounts');
+        for (const words of ['Purse', 'On auction', 'Total', 'Accounts', 'Notch', 'Steve', 'Recent flips', 'worth', 'profit today']) dashboard.says(words, 'the page of all accounts');
+        // what the account that waits needs is said with its name, and its code is there
+        dashboard.says('Microsoft sign-in needed for Steve');
+        dashboard.says('ABCD1234');
+        const rows = Array.from(dashboard.document.querySelectorAll('.account-row'));
+        assert.strictEqual(rows.length, 2);
+        // each row shows the account's skin
+        assert.deepStrictEqual(rows.map((row) => row.querySelector('img.head').getAttribute('src')),
+            ['https://mc-heads.net/head/Notch/64', 'https://mc-heads.net/head/Steve/64']);
+        assert.ok(rows[0].textContent.includes('Online'));
+        assert.ok(rows[1].textContent.includes('Sign-in needed'));
+        // the flips of both in one list, each with the head of who made it
+        assert.ok(dashboard.document.querySelector('.table img.head.xs'));
+        // a button in a row is for that account alone
+        rows[0].querySelector('button[aria-label="Pause Notch"]').click();
+        await pause();
+        assert.deepStrictEqual(dashboard.posted().map((request) => [request.path, request.body]), [['/api/action', { action: 'pause', instance: 'main' }]]);
+    });
+});
+
+test('with two accounts every page draws, for both together and for each alone', async () => {
     await withDashboard('two', {}, async (dashboard) => {
         for (const [label] of PAGES) {
             await dashboard.open(label);
+            dashboard.push('state', ANSWERS.two['/api/state']);
+            await pause();
             dashboard.check('the page "' + label + '" with two accounts');
         }
+        // the pages that show a sum asked for everybody; the others for the first account
+        const asked = (pathname) => dashboard.requests.filter((request) => request.path === pathname).map((request) => request.instance);
+        assert.ok(asked('/api/items').includes('all'));
+        assert.ok(asked('/api/worth').includes('all'));
+        assert.deepStrictEqual(Array.from(new Set(asked('/api/network'))), ['main']);
+        assert.deepStrictEqual(Array.from(new Set(asked('/api/tpm-config'))), ['main']);
+
+        // choose the second account in the top bar: everything is then about it
+        await dashboard.open('Overview');
+        await dashboard.press('All accounts');
+        const menu = dashboard.document.querySelector('.menu.accounts');
+        assert.ok(menu, 'the list of accounts did not open');
+        const choices = Array.from(menu.querySelectorAll('button')).map((entry) => entry.textContent.trim());
+        assert.deepStrictEqual(choices.map((entry) => entry.replace(/(Online|Sign-in needed)$/, '')), ['All accounts', 'Notch', 'Steve', 'Add or remove accounts']);
+        Array.from(menu.querySelectorAll('button')).find((entry) => entry.textContent.includes('Steve')).click();
+        await pause(80);
+        assert.strictEqual(dashboard.document.querySelector('.switcher').textContent.trim(), 'Steve');
+        assert.ok(dashboard.streams[dashboard.streams.length - 1].url.endsWith('/api/stream?instance=steve'));
+        dashboard.says('Microsoft sign-in needed');
+        dashboard.says('ABCD1234');
+        assert.strictEqual(dashboard.document.querySelector('.account-row'), null);      // one account: its own page
+        dashboard.requests.length = 0;
+        for (const [label] of PAGES) {
+            await dashboard.open(label);
+            dashboard.push('state', ANSWERS.two['/api/state?instance=steve']);
+            await pause();
+            dashboard.check('the page "' + label + '" of the second account');
+        }
+        // everything that is about an account was asked for this one ('' is what all accounts share: settings, tunnel)
+        const others = dashboard.requests.filter((request) => request.instance !== 'steve' && request.instance !== '');
+        assert.deepStrictEqual(others, [], 'something was asked for another account');
+        assert.ok(dashboard.requests.some((request) => request.path === '/api/tpm-config' && request.instance === 'steve'));
+        await dashboard.open('Console');
+        dashboard.says('TPM console of Steve');
+    });
+});
+
+test('an account is added and removed under Settings', async () => {
+    const posts = { '/api/accounts': { ok: true, instance: 'steve', instances: ANSWERS.two['/api/state'].instances } };
+    await withDashboard('two', { posts: posts }, async (dashboard) => {
+        await dashboard.open('Settings');
+        await dashboard.open('Accounts');
+        const name = dashboard.document.querySelector('input[aria-label="Minecraft name of the new account"]');
+        assert.ok(name, 'there is no field for the new account');
+        name.value = 'Alex';
+        await dashboard.press('Add account');
+        await pause(60);
+        const added = dashboard.posted().find((request) => request.path === '/api/accounts');
+        assert.deepStrictEqual(added.body, { action: 'add', name: 'Alex', like: 'main' });
+        // removing asks first, and says what is deleted
+        dashboard.requests.length = 0;
+        const row = Array.from(dashboard.document.querySelectorAll('.list-item')).find((entry) => entry.textContent.includes('Notch'));
+        await dashboard.press('Remove', row);
+        dashboard.says('Remove Notch?');
+        dashboard.says('its saved Microsoft login');
+        assert.deepStrictEqual(dashboard.posted(), []);
+        await dashboard.press('Remove', dashboard.document.querySelector('.dialog'));
+        await pause(60);
+        assert.deepStrictEqual(dashboard.posted().map((request) => request.body), [{ action: 'remove', instance: 'main' }]);
     });
 });

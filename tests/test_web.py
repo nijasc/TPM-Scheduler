@@ -649,8 +649,10 @@ class StaticFileTests(unittest.TestCase):
         self.assertIn("referrerPolicy: 'no-referrer'", text)
         self.assertIn(("Referrer-Policy", "no-referrer"), webapp.SECURITY_HEADERS)
         # selling asks first and sends the keys of exactly the items that were shown
-        self.assertIn("await itemsAction(account.name, 'sell', items.map((item) => item.key));", text)
-        self.assertLess(text.index("const sure = await confirmDialog({ title: 'Sell '"), text.index("await itemsAction(account.name, 'sell'"))
+        self.assertIn("await itemsAction(account, 'sell', items.map((item) => item.key));", text)
+        self.assertLess(text.index("const sure = await confirmDialog({ title: 'Sell '"), text.index("await itemsAction(account, 'sell'"))
+        # ... to the account the items belong to, also when the page shows several
+        self.assertIn("{ action: action, account: account.name, instance: account.instance, items: items }", text)
         styles = (webapp.WEB_ROOT / "app.css").read_text(encoding="utf-8")
         for name in (".inv-cell", ".item-icon", ".inv-gap", ".item-line", ".section-title"):
             self.assertIn(name + " ", styles, name)
@@ -673,6 +675,14 @@ class StaticFileTests(unittest.TestCase):
         tiles = text[text.index("function moneyTiles(money)"):text.index("async function loadItems()")]
         self.assertEqual(tiles.count("statTile("), 3)
         self.assertNotIn("money.inventory", tiles)
+        # with several accounts and none chosen, the first page is about all of them: their sums and each in a row
+        fleet = text[text.index("function mountFleet(view)"):text.index("function mountOverview(view)")]
+        self.assertEqual(re.findall(r"keyed\(view, '(\w+)'", fleet), ["alerts", "money", "today", "accounts", "latest"])
+        self.assertIn("if (showingAll()) { mountFleet(view); return; }", overview)
+        row = text[text.index("function accountsCard()"):text.index("function mountFleet(view)")]
+        for needle in ("face(entry, 'lg')", "entry.money.total", "entry.profit.today", "entry.today.bought", "chooseAccount(entry.id)",
+                       "act('pause', mine,", "act('restart', mine,"):
+            self.assertIn(needle, row, needle)
         # the inventory is drawn for every account, and loading the items redraws the page it is on
         self.assertIn("accounts.map((account) => inventoryCard(account, Boolean(account.live && running), accounts.length > 1))", text)
         self.assertIn("if (view && S.tab === 'overview') mountOverview(view);\n  }\n\n  function mountItems(view) {", text)
@@ -702,7 +712,7 @@ class StaticFileTests(unittest.TestCase):
     def test_price_cuts_ask_first_and_say_what_they_mean(self):
         text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
         cut = text[text.index("async function cutPrice(account, entry)"):text.index("function auctionsCard(account, can)")]
-        self.assertLess(cut.index("const sure = await confirmDialog("), cut.index("await itemsAction(account.name, 'cut', entry.key)"))
+        self.assertLess(cut.index("const sure = await confirmDialog("), cut.index("await itemsAction(account, 'cut', entry.key)"))
         for needle in ["if (!entry.cut) {", "'Hypixel takes its listing fee once more.'", "'What it cost is not known, so nothing checks whether this price still earns coins.'"]:
             self.assertIn(needle, cut, needle)
         self.assertIn("entry.key ? button('Cut',", text)
@@ -844,7 +854,7 @@ class StaticFileTests(unittest.TestCase):
         styles = (webapp.WEB_ROOT / "app.css").read_text(encoding="utf-8")
         for needle in (".linechart .series-line.s2 {", ".linechart .series-line.s3 {", "--series-3:", "stroke-dasharray"):
             self.assertIn(needle, styles, needle)
-        self.assertIn("S.worth.data = await api('/api/worth');", text)
+        self.assertIn("data = await api(scoped('/api/worth', true));", text)
         # the chart it is drawn with still serves the Network tab the way it did
         chart = text[text.index("function lineChartCard(spec, samples, day)"):text.index("const WORTH_SPANS")]
         for needle in ["spec.format ? spec.format(value) : netValue(value, spec)", "spec.clock || ((stamp) => netClock(stamp, day))",

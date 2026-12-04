@@ -632,6 +632,53 @@ button.inv-cell:focus-visible { outline: 2px solid hsl(var(--ring)); outline-off
 .rarity-b { --rarity: #26b8d6; }
 .rarity-c, .rarity-4 { --rarity: #e5484d; }
 
+/* ------------------------------------------------------------- accounts */
+
+/* whose page this is: a button in the top bar, with the list below it */
+.switch-wrap { position: relative; min-width: 0; }
+.switch-wrap:empty { display: none; }
+.switcher { max-width: 220px; padding: 0 10px; gap: 8px; }
+.switcher .truncate { max-width: 140px; }
+.menu.accounts { min-width: 240px; max-width: min(320px, calc(100vw - 24px)); }
+.menu.accounts .badge { font-weight: 500; }
+.menu .separator { margin: 4px 0; }
+.grow { flex: 1 1 0; min-width: 0; }
+.row > .grow { flex-basis: 140px; }
+.select.narrow { width: auto; max-width: 220px; }
+
+/* an account's skin: the head as the game draws it */
+img.head.xs, .head.none.xs { width: 18px; height: 18px; border-radius: 4px; }
+img.head.lg, .head.none.lg { width: 40px; height: 40px; border-radius: 8px; }
+.head.none {
+  display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 6px;
+  background: hsl(var(--muted)); color: hsl(var(--muted-foreground));
+}
+.head.none.xs svg.icon { width: 12px; height: 12px; }
+img.head { flex: none; }
+.dot.needy { color: hsl(var(--warn)); }
+
+/* one account in the list of all: who, what it has, what it earned, and two buttons */
+.account-row { gap: 16px; flex-wrap: wrap; }
+.account-open {
+  display: flex; align-items: center; gap: 12px; flex: 1 1 220px; min-width: 0; padding: 4px; margin: -4px;
+  border: 0; border-radius: var(--radius); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.account-open:hover { background: hsl(var(--accent)); }
+.account-who { display: grid; gap: 2px; min-width: 0; }
+.account-name { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 600; }
+.account-meta { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account-figure { text-align: right; min-width: 76px; }
+.account-actions { display: flex; gap: 2px; }
+
+@media (max-width: 640px) {
+  .has-switch .brand-name, .has-switch .brand-version { display: none; }
+  .switcher { max-width: 46vw; }
+  .switcher .truncate { max-width: 28vw; }
+  .account-row { gap: 10px; }
+  .account-open { flex-basis: 100%; }
+  .account-figure { text-align: left; min-width: 0; flex: 1; }
+}
+
 /* ------------------------------------------------- navigation and phones */
 
 /* the small row under the top row, for the pages that share one place there */

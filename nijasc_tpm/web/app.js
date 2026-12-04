@@ -176,6 +176,7 @@
 
   const S = {
     version: '', data: null, offset: 0, tab: 'overview', es: null, connected: false,
+    account: storedAccount(), epoch: 0,   // which account is shown ('' = all of them), and a count of how often that changed
     lines: [], history: [], historyIndex: -1, chartAsTable: false, menu: null, forms: {},
     wizard: null, wizardModel: null,   // first-time set-up: the step shown (null = not running) and what was typed
     net: { data: null, at: 0, range: 'recent', table: false, loading: false, error: '' },
@@ -184,6 +185,100 @@
   };
   const now = () => Date.now() / 1000 + S.offset;
   const app = document.getElementById('app');
+
+  // ------------------------------------------------------------- which account
+  //
+  // Every account is a bot of its own. The page is about one of them at a time, chosen in
+  // the top bar, or about all of them together on the pages that can show a sum.
+
+  const ALL_PAGES = ['overview', 'items', 'stats'];
+  const HEADS = 'https://mc-heads.net/head/';
+
+  function storedAccount() { try { return localStorage.getItem('nt-account') || ''; } catch (_) { return ''; } }
+  function instances() { return (S.data && S.data.instances) || []; }
+  function several() { return instances().length > 1; }
+
+  /* The one account the page is about: the chosen one, else the first. */
+  function current() {
+    const list = instances();
+    return list.find((entry) => entry.id === S.account) || list[0] || null;
+  }
+
+  /* True while every account is shown together: none is chosen, and the page can show a sum. */
+  function showingAll() {
+    return several() && ALL_PAGES.indexOf(S.tab) !== -1 && !instances().some((entry) => entry.id === S.account);
+  }
+
+  /* An address of the API with the account it is about. sum: on a page that shows all accounts, ask for all. */
+  function scoped(path, sum) {
+    const entry = current();
+    const id = sum && showingAll() ? 'all' : (entry ? entry.id : S.account);
+    return id ? path + (path.indexOf('?') === -1 ? '?' : '&') + 'instance=' + encodeURIComponent(id) : path;
+  }
+
+  /* What is sent to the server, with the account it is for. */
+  function forAccount(body) {
+    const entry = current();
+    return entry ? Object.assign({ instance: entry.id }, body) : body;
+  }
+
+  /* The account's skin, or a plain figure where there is no name to ask for one. */
+  function face(entry, size) {
+    if (entry && typeof entry.head === 'string' && IGN.test(entry.head)) {
+      return h('img', { class: 'head ' + (size || ''), src: HEADS + entry.head + '/64', alt: '', referrerPolicy: 'no-referrer' });
+    }
+    return h('span', { class: 'head none ' + (size || '') }, icon('user'));
+  }
+
+  async function chooseAccount(id) {
+    if (S.menu) { S.menu.remove(); S.menu = null; }
+    S.account = id;
+    S.epoch += 1;
+    try { localStorage.setItem('nt-account', id); } catch (_) { /* private mode */ }
+    // What was loaded belongs to the account that was shown before.
+    S.items = { data: null, at: 0, loading: false, error: '', selected: {} };
+    S.net.data = null; S.net.at = 0; S.net.loading = false;
+    S.worth.data = null; S.worth.at = 0; S.worth.loading = false;
+    S.lines = [];
+    // Asked for by its id, not through scoped(): an account that was just added is not in
+    // the list this page has yet.
+    const data = await run(api('/api/state' + (id ? '?instance=' + encodeURIComponent(id) : '')));
+    if (!data) return;
+    S.data = data;
+    renderShell();
+    connect();
+  }
+
+  /* The button in the top bar that says whose page this is. Only there with several accounts. */
+  function accountSwitch() {
+    if (!several()) return h('span', { hidden: true });
+    const all = showingAll();
+    const entry = current();
+    const needy = instances().filter((other) => other.state === 'needs attention' || other.state === 'sign-in needed').length;
+    const el = h('button', { type: 'button', class: 'btn outline sm switcher', title: 'Choose the account', 'aria-haspopup': 'menu' },
+      all ? icon('grid') : face(entry, 'xs'), h('span', { class: 'truncate', text: all ? 'All accounts' : entry.label }),
+      needy ? h('span', { class: 'dot needy', title: fmt.plural(needy, 'account') + (needy === 1 ? ' needs you' : ' need you') }) : null, icon('chevron'));
+    el.dataset.menu = '1';
+    el.addEventListener('click', () => accountMenu(el));
+    return el;
+  }
+
+  function accountMenu(anchor) {
+    if (S.menu && S.menu.isConnected) { S.menu.remove(); S.menu = null; return; }
+    const all = showingAll();
+    const entry = current();
+    const choice = (id, here, content) => h('button', { type: 'button', role: 'menuitemradio', 'aria-checked': String(here), onclick: () => chooseAccount(id) },
+      content, here ? icon('check') : null);
+    S.menu = h('div', { class: 'menu accounts', role: 'menu' },
+      ALL_PAGES.indexOf(S.tab) !== -1 ? choice('', all, [icon('grid'), h('span', { class: 'grow', text: 'All accounts' })]) : null,
+      instances().map((other) => {
+        const [label, kind] = STATE_BADGES[other.state] || [other.state, ''];
+        return choice(other.id, !all && entry.id === other.id, [face(other, 'xs'), h('span', { class: 'grow truncate', text: other.label }), badge(label, kind)]);
+      }),
+      h('div', { class: 'separator' }),
+      h('button', { type: 'button', role: 'menuitem', onclick: () => { S.menu.remove(); S.menu = null; openTab('accounts'); } }, icon('plus'), h('span', { class: 'grow', text: 'Add or remove accounts' })));
+    anchor.parentElement.appendChild(S.menu);
+  }
 
   class ApiError extends Error {
     constructor(message, status) { super(message); this.status = status; }
@@ -293,7 +388,7 @@
 
   function connect() {
     if (S.es) S.es.close();
-    const es = new EventSource('/api/stream');
+    const es = new EventSource(scoped('/api/stream'));
     S.es = es;
     es.addEventListener('backlog', (event) => { S.lines = JSON.parse(event.data); consoleReset(); });
     es.addEventListener('lines', (event) => {
@@ -339,10 +434,17 @@
     }
     const first = !S.data;
     const wasSetup = S.data && S.data.setup_needed;
+    const listed = (list) => (list || []).map((entry) => entry.id + '=' + entry.label).join(',');
+    const sameAccounts = S.data && listed(S.data.instances) === listed(data.instances);
     S.data = data;
     S.version = data.version || '';
     S.offset = data.time - Date.now() / 1000;
-    if (first || wasSetup !== data.setup_needed) renderShell();
+    // The chosen account was removed (here or in another window): back to all of them.
+    if (S.account && !instances().some((entry) => entry.id === S.account)) {
+      S.account = '';
+      try { localStorage.removeItem('nt-account'); } catch (_) { /* private mode */ }
+    }
+    if (first || wasSetup !== data.setup_needed || !sameAccounts) renderShell();
     else updateView();
   }
 
@@ -362,7 +464,7 @@
       return;
     }
     S.data = null;
-    const data = await run(api('/api/state'));
+    const data = await run(api(scoped('/api/state')));
     if (!data) return;
     applyState(data);
     connect();
@@ -383,11 +485,12 @@
   function renderShell() {
     if (!S.data) return;
     const dark = document.documentElement.dataset.theme === 'dark';
-    const top = h('header', { class: 'topbar' }, h('div', { class: 'topbar-inner' },
-      h('div', { class: 'brand' }, h('span', { class: 'brand-mark', text: 'nt' }), 'nijasc-tpm',
+    const top = h('header', { class: 'topbar' }, h('div', { class: 'topbar-inner' + (several() ? ' has-switch' : '') },
+      h('div', { class: 'brand' }, h('span', { class: 'brand-mark', text: 'nt' }), h('span', { class: 'brand-name', text: 'nijasc-tpm' }),
         S.version ? h('span', { class: 'brand-version', text: 'v' + S.version, title: 'nijasc-tpm ' + S.version + (S.data.status && S.data.status.tpm_version ? ', TPM ' + S.data.status.tpm_version : '') }) : null,
         h('small', { text: S.data.host || '' })),
       h('div', { class: 'spacer' }),
+      h('div', { class: 'switch-wrap', id: 'switch-wrap' }),
       connectionBadge(),
       button('', { variant: 'ghost icon-only', icon: dark ? 'sun' : 'moon', label: 'Switch theme', title: 'Switch theme', onclick: toggleTheme }),
       button('', { variant: 'ghost icon-only', icon: 'logout', label: 'Sign out', title: 'Sign out', onclick: async () => { await run(api('/api/logout', {})); showLogin(); } })));
@@ -397,6 +500,7 @@
     if (S.data.setup_needed || wizardActive()) { renderSetup(main); return; }
     const fromHash = location.hash.replace('#', '');
     if (TABS.some(([id]) => id === fromHash)) S.tab = fromHash;
+    renderSwitch();
     const page = (id) => TABS.find((entry) => entry[0] === id);
     const group = NAV.find((members) => members.indexOf(S.tab) !== -1) || NAV[0];
     const tabs = h('nav', { class: 'tabs-list', 'aria-label': 'Pages' }, NAV.map((members) => {
@@ -412,6 +516,14 @@
     renderUpdateBanner(banner);
     S.forms = {};
     ({ overview: mountOverview, items: mountItems, stats: mountStats, network: mountNetwork, console: mountConsole, accounts: mountAccounts, config: mountConfig, settings: mountSettings, coflnet: mountCoflnet })[S.tab](view);
+  }
+
+  /* The account switch follows what is chosen and how the accounts are doing. */
+  function renderSwitch() {
+    const wrap = document.getElementById('switch-wrap');
+    if (!wrap) return;
+    const entry = current();
+    keyed(wrap, 'switch', [several(), showingAll(), entry && [entry.id, entry.label, entry.head], instances().map((other) => other.state)], accountSwitch);
   }
 
   function openTab(id) {
@@ -430,6 +542,7 @@
     if (view && S.tab === 'items' && Date.now() - S.items.at > 10000) loadItems();
     const banner = document.getElementById('update-banner');
     if (banner) renderUpdateBanner(banner);
+    renderSwitch();
     const wizard = document.getElementById('wizard-live');
     if (wizard) renderWizardLive(wizard);
     const tunnel = document.getElementById('tunnel-live');
@@ -460,7 +573,12 @@
     'stopping': ['Restarting', '', true], 'stopped': ['Stopped', '', true],
   };
 
-  function act(action, extra, message) { return run(api('/api/action', Object.assign({ action }, extra || {})), message); }
+  /* Restart, pause, resume, update. For the account that is shown; with several accounts and
+     none chosen, for the one named in extra ("instance"), else for all of them. */
+  function act(action, extra, message) {
+    const whose = several() && !showingAll() ? { instance: current().id } : {};
+    return run(api('/api/action', Object.assign({ action }, whose, extra || {})), message);
+  }
 
   function pauseMenu(anchor) {
     if (S.menu && S.menu.isConnected) { S.menu.remove(); S.menu = null; return; }
@@ -470,7 +588,87 @@
     anchor.parentElement.appendChild(S.menu);
   }
 
+  /* What one account needs from you right now, as alerts that say whose they are. */
+  function accountAlerts(entry) {
+    const who = entry.label;
+    const mine = { instance: entry.id };
+    const alerts = [];
+    if (entry.login) {
+      alerts.push(alertBox('warn', 'Microsoft sign-in needed for ' + who,
+        h('div', null, h('div', null, 'Open ', h('a', { href: 'https://www.microsoft.com/link', target: '_blank', rel: 'noopener noreferrer', text: 'microsoft.com/link' }), ' and enter this code:'),
+          h('div', { class: 'signin-code mono', text: entry.login.code }),
+          h('div', null, 'Sign in with the Microsoft account that owns ' + who + '. The code is valid for ', h('span', { dataset: { until: entry.login.expires_at }, text: fmt.dur(entry.login.expires_at - now()) }), '.')),
+        h('a', { class: 'btn sm', href: 'https://www.microsoft.com/link', target: '_blank', rel: 'noopener noreferrer' }, icon('external'), 'Open')));
+    }
+    if (entry.state === 'needs attention') {
+      alerts.push(alertBox('bad', who + ' is stopped and needs you', entry.halted_reason || entry.detail || '',
+        button('Try again', { variant: 'sm', icon: 'play', onclick: () => act('resume', mine, 'Starting TPM for ' + who) })));
+    }
+    const links = coflLinks(entry.cofl);
+    if (entry.cofl.linked === false || links.length) {
+      alerts.push(alertBox('warn', 'Coflnet is not linked for ' + who,
+        'It uses Coflnet\'s free flip finder until you sign in on Coflnet\'s page with the account that has your plan.',
+        links.length ? links.map((link) => h('a', { class: 'btn sm', href: link.url, target: '_blank', rel: 'noopener noreferrer' }, icon('external'), 'Sign in to Coflnet'))
+          : button('Open ' + who, { variant: 'outline sm', onclick: () => chooseAccount(entry.id) })));
+    }
+    for (const problem of entry.problems || []) alerts.push(alertBox('warn', 'Configuration problem of ' + who, problem));
+    return alerts;
+  }
+
+  /* Every account in a row: its skin, what it is doing, what it has and what it earned today. */
+  function accountsCard() {
+    const figure = (value, label, title) => h('div', { class: 'account-figure', title: title },
+      h('div', { class: 'strong tabular', text: value }), h('div', { class: 'muted small', text: label }));
+    const rows = instances().map((entry) => {
+      const [label, kind, dot] = STATE_BADGES[entry.state] || [entry.state, '', true];
+      const mine = { instance: entry.id };
+      const meta = h('span', { class: 'account-meta muted small' });
+      const parts = [];
+      if (entry.state === 'online' && entry.online_since) parts.push(h('span', null, 'online for ', h('span', { dataset: { since: entry.online_since }, text: fmt.dur(now() - entry.online_since) })));
+      else if (entry.detail) parts.push(entry.detail);
+      if (entry.next_restart_at) parts.push(h('span', null, 'restart in ', h('span', { dataset: { until: entry.next_restart_at }, text: fmt.dur(entry.next_restart_at - now()) })));
+      parts.forEach((part, index) => { if (index) meta.append(' \u00b7 '); meta.append(part); });
+      const profit = entry.profit.today;
+      return h('div', { class: 'list-item account-row' },
+        h('button', { type: 'button', class: 'account-open', title: 'Show ' + entry.label + ' alone', onclick: () => chooseAccount(entry.id) },
+          face(entry, 'lg'),
+          h('span', { class: 'account-who' }, h('span', { class: 'account-name' }, h('span', { class: 'truncate', text: entry.label }), badge(label, kind, dot)), meta)),
+        figure(entry.money ? fmt.coins(entry.money.total) : '\u2013', 'worth',
+          entry.money ? fmt.int(entry.money.total) + ' coins: the purse plus everything on the auction house' : 'Shown once the account has joined SkyBlock'),
+        figure(profit.sold ? signedCoins(profit.profit) : '\u2013', 'profit today',
+          profit.sold ? fmt.int(profit.profit) + ' coins from ' + fmt.plural(profit.sold, 'sale') : 'No sale with a known cost today'),
+        figure(fmt.int(entry.today.bought) + ' / ' + fmt.int(entry.today.sold), 'bought / sold', 'Today'),
+        h('div', { class: 'account-actions' },
+          entry.paused
+            ? button('', { variant: 'ghost icon-only sm', icon: 'play', label: 'Resume ' + entry.label, title: 'Resume', onclick: () => act('resume', mine, 'Resuming ' + entry.label) })
+            : button('', { variant: 'ghost icon-only sm', icon: 'pause', label: 'Pause ' + entry.label, title: 'Take it offline until you resume it', onclick: () => act('pause', mine, entry.label + ' is paused') }),
+          button('', { variant: 'ghost icon-only sm', icon: 'refresh', label: 'Restart ' + entry.label, title: 'Restart its TPM', onclick: async () => {
+            if (await confirmDialog({ title: 'Restart ' + entry.label + ' now?', text: 'This account logs off and back on. The others keep flipping.', confirm: 'Restart' })) act('restart', mine, 'Restarting ' + entry.label);
+          } })));
+    });
+    return card('Accounts', null, h('div', { class: 'list' }, rows));
+  }
+
+  /* All accounts together: what they have, what they earned, and each one in a row. */
+  function mountFleet(view) {
+    const d = S.data, totals = d.totals || {}, stats = totals.stats, money = totals.money;
+    if (view.dataset.kind !== 'fleet') { fill(view); view.dataset.kind = 'fleet'; }
+    keyed(view, 'alerts', instances().map((entry) => [entry.id, entry.label, entry.state, entry.detail, entry.login, entry.halted_reason, entry.cofl, entry.problems]), () => {
+      const box = h('div', { class: 'stack' });
+      for (const entry of instances()) box.append(...accountAlerts(entry));
+      box.hidden = !box.childElementCount;
+      return box;
+    });
+    keyed(view, 'money', money ? [money.purse, money.listed, money.listed_count, money.sold, money.expired_count, money.total, money.per_account] : null,
+      () => (money ? moneyTiles(money) : h('div', { hidden: true })));
+    keyed(view, 'today', stats ? [stats.today, stats.profit && stats.profit.today] : null, () => (stats ? todayLine(stats) : h('div', { hidden: true })));
+    keyed(view, 'accounts', instances().map((entry) => [entry.id, entry.label, entry.head, entry.state, entry.detail, entry.paused, entry.online_since, entry.next_restart_at, entry.money, entry.today, entry.profit]),
+      accountsCard);
+    keyed(view, 'latest', stats ? stats.recent : null, () => recentCard(stats ? stats.recent : [], false));
+  }
+
   function mountOverview(view) {
+    if (showingAll()) { mountFleet(view); return; }
     const d = S.data, st = d.status, stats = d.stats;
     if (view.dataset.kind !== 'overview') { fill(view); view.dataset.kind = 'overview'; }
 
@@ -581,7 +779,10 @@
 
   /* Everything that is a number over time: counts, worth, profit, and every recent flip. */
   function mountStats(view) {
-    const d = S.data, st = d.status, stats = d.stats;
+    const d = S.data, all = showingAll() && d.totals;
+    // With every account shown: the sums. What went wrong how often is counted per account too.
+    const stats = all ? d.totals.stats : d.stats;
+    const st = all ? Object.assign({}, d.status, { stats: d.totals.counts, money: d.totals.money }) : d.status;
     if (view.dataset.kind !== 'stats') { fill(view); view.dataset.kind = 'stats'; }
     keyed(view, 'tiles', [stats.today, stats.total, stats.buy_speed, st.stats, st.started_at], () => {
       const tile = statTile;
@@ -690,6 +891,8 @@
         h('tbody', null, shown.map((entry) => h('tr', null,
           h('td', { class: 'truncate' }, h('span', { class: 'item-line' },
             h('span', { class: 'flip-kind ' + entry.kind, title: entry.kind === 'bought' ? 'Bought' : 'Sold', text: entry.kind === 'bought' ? 'B' : 'S' }),
+            typeof entry.account === 'string' && IGN.test(entry.account)
+              ? h('img', { class: 'head xs', src: HEADS + entry.account + '/64', alt: entry.account, title: entry.account, referrerPolicy: 'no-referrer' }) : null,
             pictures ? itemIcon(entry.tag) : null, itemName(entry.item, entry.tag, entry.auction))),
           h('td', { class: 'num nowrap', text: fmt.coins(entry.price), title: fmt.int(entry.price) + ' coins' }),
           targets ? h('td', { class: 'num muted nowrap', text: typeof entry.target === 'number' ? fmt.coins(entry.target) : '',
@@ -789,12 +992,16 @@
   async function loadItems() {
     if (S.items.loading) return;
     S.items.loading = true;
+    const epoch = S.epoch;
+    let data = null, error = '';
     try {
-      S.items.data = await api('/api/items');
-      S.items.error = '';
+      data = await api(scoped('/api/items', true));
     } catch (failure) {
-      S.items.error = failure.message;
+      error = failure.message;
     }
+    if (epoch !== S.epoch) return;          // another account was chosen meanwhile: not its data
+    if (data) S.items.data = data;
+    S.items.error = error;
     S.items.at = Date.now();
     S.items.loading = false;
     const view = document.getElementById('view');
@@ -812,7 +1019,7 @@
 
   async function itemsAction(account, action, items) {
     try {
-      const result = await api('/api/items', { action: action, account: account, items: items });
+      const result = await api('/api/items', { action: action, account: account.name, instance: account.instance, items: items });
       toast((result.message || 'Asked the bot') + '. The result shows up here in a moment.');
     } catch (failure) {
       if (!(failure instanceof ApiError && failure.status === 401)) toast(failure.message, 'bad');
@@ -840,7 +1047,7 @@
     keyed(view, 'money', data.totals, () => moneyTiles(Object.assign({ per_account: data.accounts.map((account) => ({ name: account.name, purse: account.purse })) }, data.totals)));
     for (const account of data.accounts) {
       const node = keyed(view, 'account-' + account.name, [account.live, data.running, account.purse, account.slots, account.note, account.cuts,
-        account.inventory && account.inventory.items, account.auctions && account.auctions.items], () => accountSection(account, data.running));
+        account.inventory && account.inventory.items, account.auctions && account.auctions.items, account.running], () => accountSection(account, accountRuns(account, data)));
       const asOf = node.querySelector('[data-asof]');
       if (asOf) asOf.dataset.since = account.at;
     }
@@ -855,6 +1062,11 @@
     }
     if (S.tab === 'items') renderItems(view);
     else if (S.tab === 'overview') mountOverview(view);
+  }
+
+  /* Is the TPM of this account running? Each account says so itself once there are several. */
+  function accountRuns(account, data) {
+    return typeof account.running === 'boolean' ? account.running : Boolean(data && data.running);
   }
 
   function accountSection(account, running) {
@@ -945,7 +1157,7 @@
     if (!sure) return;
     (S.items.selected[account.name] || new Set()).clear();
     redrawAccount(account.name);
-    await itemsAction(account.name, 'sell', items.map((item) => item.key));
+    await itemsAction(account, 'sell', items.map((item) => item.key));
   }
 
   async function relistExpired(account) {
@@ -953,7 +1165,7 @@
     const sure = await confirmDialog({ title: count ? 'List ' + fmt.plural(count, 'expired auction') + ' again?' : 'Look for expired auctions and list them again?',
       text: 'The bot collects each expired auction and lists the item again, one after the other while it is idle. The new price follows "relistMode" in the TPM config (as delivered: 97% of the old price).',
       confirm: 'Relist' });
-    if (sure) await itemsAction(account.name, 'relist');
+    if (sure) await itemsAction(account, 'relist');
   }
 
   /* One auction, cheaper: ask first, with the new price and what it means. */
@@ -969,14 +1181,14 @@
     if (typeof entry.paid === 'number') lines.push('It cost ' + fmt.int(entry.paid) + ' coins.');
     else lines.push('What it cost is not known, so nothing checks whether this price still earns coins.');
     const sure = await confirmDialog({ title: 'Cut the price of ' + entry.name + ' to ' + fmt.coins(entry.cut) + '?', text: lines.join(' '), confirm: 'Cut price' });
-    if (sure) await itemsAction(account.name, 'cut', entry.key);
+    if (sure) await itemsAction(account, 'cut', entry.key);
   }
 
   function auctionsCard(account, can) {
     const auctions = account.auctions;
     const totals = account.totals;
     const action = h('div', { class: 'row' },
-      button('Refresh', { variant: 'outline sm', icon: 'refresh', disabled: !can, title: 'The bot opens its auctions and writes down what is there', onclick: () => itemsAction(account.name, 'refresh') }),
+      button('Refresh', { variant: 'outline sm', icon: 'refresh', disabled: !can, title: 'The bot opens its auctions and writes down what is there', onclick: () => itemsAction(account, 'refresh') }),
       button('Relist expired' + (totals.expired_count ? ' (' + totals.expired_count + ')' : ''), { variant: 'sm', icon: 'tag', disabled: !can || Boolean(auctions && !totals.expired_count), onclick: () => relistExpired(account) }));
     const parts = [];
     if (account.slots) parts.push(account.slots.used + ' of ' + account.slots.max + ' auction slots in use');
@@ -1068,7 +1280,7 @@
   }
 
   async function showCoflSettings() {
-    const data = await run(api('/api/items'));
+    const data = await run(api(scoped('/api/items')));
     if (!data) return;
     const account = data.accounts.find((entry) => entry.cofl);
     if (!account) { toast('Coflnet has not sent its settings yet.', 'bad'); return; }
@@ -1090,7 +1302,7 @@
   }
 
   function requestCoflLink() {
-    return run(api('/api/cofl', { action: 'login' }), 'Asked Coflnet for a sign-in link. It shows up here in a moment.');
+    return run(api('/api/cofl', forAccount({ action: 'login' })), 'Asked Coflnet for a sign-in link. It shows up here in a moment.');
   }
 
   function coflButtons(cofl, small) {
@@ -1338,12 +1550,16 @@
   async function loadNetwork() {
     if (S.net.loading) return;
     S.net.loading = true;
+    const epoch = S.epoch;
+    let data = null, error = '';
     try {
-      S.net.data = await api('/api/network');
-      S.net.error = '';
+      data = await api(scoped('/api/network'));
     } catch (failure) {
-      S.net.error = failure.message;
+      error = failure.message;
     }
+    if (epoch !== S.epoch) return;          // another account was chosen meanwhile: not its data
+    if (data) S.net.data = data;
+    S.net.error = error;
     S.net.at = Date.now();
     S.net.loading = false;
     const view = document.getElementById('view');
@@ -1533,11 +1749,15 @@
   async function loadWorth() {
     if (S.worth.loading) return;
     S.worth.loading = true;
+    const epoch = S.epoch;
+    let data = null;
     try {
-      S.worth.data = await api('/api/worth');
+      data = await api(scoped('/api/worth', true));
     } catch (failure) {
       /* the card keeps what it had; the next try is a few minutes away */
     }
+    if (epoch !== S.epoch) return;          // another account was chosen meanwhile: not its data
+    if (data) S.worth.data = data;
     S.worth.at = Date.now();
     S.worth.loading = false;
     const view = document.getElementById('view');
@@ -1656,7 +1876,7 @@
   async function sendLine(text) {
     text = text.trim();
     if (!text) return false;
-    const ok = await run(api('/api/send', { text }));
+    const ok = await run(api('/api/send', forAccount({ text })));
     if (ok) { S.history.unshift(text); S.history = S.history.slice(0, 50); S.historyIndex = -1; }
     return Boolean(ok);
   }
@@ -1677,12 +1897,12 @@
       const needle = filter.value.toLowerCase();
       for (const node of out.children) node.hidden = Boolean(needle) && !node.textContent.toLowerCase().includes(needle);
     } });
-    fill(view, card('TPM console', 'Live output of TPM. What you type here goes straight to TPM, as if you sat at its terminal.',
+    const whose = several() ? ' of ' + current().label : '';
+    fill(view, card('TPM console' + whose, 'Live output of TPM. What you type here goes straight to TPM, as if you sat at its terminal.',
       h('div', null, out, form), {
         action: filter,
         footer: [h('span', { class: 'muted small', text: 'Quick commands:' }), quick('/stats', '/stats', 'Flip statistics'), quick('/ping', '/ping', 'Ping and delay'),
-          quick('Test webhooks', '/test', 'Send TPM\'s test messages to Discord'),
-          h('span', { class: 'spacer' }), h('span', { class: 'muted small', text: 'With several accounts, start with the account\'s first letters, e.g. "not /stats".' })] }));
+          quick('Test webhooks', '/test', 'Send TPM\'s test messages to Discord')] }));
     consoleReset();
     input.focus();
   }
@@ -1729,7 +1949,9 @@
     try { return await api('/api/check-name?name=' + encodeURIComponent(name)); } catch (_) { return { found: null }; }
   }
 
-  function accountEditor(model, onchange) {
+  /* The Minecraft account(s) a bot logs into. single: one per bot, so the field to add
+     another is only there while there is none (a second account is added as a bot of its own). */
+  function accountEditor(model, onchange, single) {
     const chips = h('div', { class: 'chips' });
     const error = h('p', { class: 'error-text' });
     const input = h('input', { class: 'input', placeholder: 'Minecraft name', autocomplete: 'off', spellcheck: false, maxLength: 16, 'aria-label': 'Minecraft name' });
@@ -1738,6 +1960,7 @@
         entry.token ? 'Token login' : entry.name,
         h('button', { type: 'button', title: 'Remove', 'aria-label': 'Remove ' + (entry.name || 'token login'), onclick: () => { model.igns.splice(index, 1); draw(); onchange(); } }, icon('x')))));
       if (!model.igns.length) chips.append(h('span', { class: 'muted small', text: 'No account yet.' }));
+      adder.hidden = Boolean(single) && model.igns.length > 0;
     };
     const add = async (force) => {
       const name = input.value.trim();
@@ -1757,9 +1980,59 @@
       onchange();
     };
     const addButton = button('Add', { variant: 'secondary', icon: 'plus', onclick: () => add(false) });
+    const adder = h('div', { class: 'row' }, h('div', { class: 'grow' }, input), addButton);
     input.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); add(false); } });
     draw();
-    return h('div', { class: 'stack' }, chips, h('div', { class: 'row' }, h('div', { class: 'grow' }, input), addButton), error);
+    return h('div', { class: 'stack' }, chips, adder, error);
+  }
+
+  /* Every account, with a way to add one and to remove one. */
+  function accountsManager() {
+    const here = current();
+    const error = h('p', { class: 'error-text', role: 'alert' });
+    const name = h('input', { class: 'input', placeholder: 'Minecraft name', autocomplete: 'off', spellcheck: false, maxLength: 16, 'aria-label': 'Minecraft name of the new account' });
+    // A new account starts with the TPM settings of an existing one (as itself, with its own Coflnet link), or with TPM's own.
+    const like = h('select', { class: 'select narrow', 'aria-label': 'Which settings the new account starts with' },
+      instances().map((entry) => h('option', { value: entry.id, text: 'Settings like ' + entry.label, selected: Boolean(here && entry.id === here.id) })),
+      h('option', { value: '', text: 'TPM\'s own settings' }));
+    const add = button('Add account', { variant: 'secondary', icon: 'plus', onclick: async () => {
+      const wanted = name.value.trim();
+      error.textContent = '';
+      if (!IGN.test(wanted)) { error.textContent = 'A Minecraft name is 3 to 16 letters, digits or underscores.'; return; }
+      add.disabled = true;
+      const found = await checkName(wanted);
+      if (found.found === false) { add.disabled = false; error.textContent = 'There is no Minecraft account called "' + wanted + '".'; return; }
+      try {
+        const result = await api('/api/accounts', { action: 'add', name: found.name || wanted, like: like.value || null });
+        toast((found.name || wanted) + ' was added. Its Microsoft sign-in code appears on the Overview in a moment.');
+        await chooseAccount(result.instance);
+      } catch (failure) {
+        error.textContent = failure.message;
+        add.disabled = false;
+      }
+    } });
+    name.addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); add.click(); } });
+    const rows = instances().map((entry) => {
+      const [label, kind, dot] = STATE_BADGES[entry.state] || [entry.state, '', true];
+      const shown = Boolean(here && here.id === entry.id);
+      return h('div', { class: 'list-item' }, face(entry, ''),
+        h('div', { class: 'grow' }, h('div', { class: 'strong truncate', text: entry.label }),
+          several() && shown ? h('div', { class: 'muted small', text: 'Its settings are below.' }) : null),
+        badge(label, kind, dot),
+        several() && !shown ? button('Settings', { variant: 'outline sm', onclick: () => chooseAccount(entry.id) }) : null,
+        button('Remove', { variant: 'ghost sm', onclick: () => removeAccount(entry) }));
+    });
+    return card('Accounts', 'Every account is a bot of its own, with its own TPM, settings, Coflnet link and statistics. What happens to one does not touch the others.',
+      h('div', { class: 'stack' }, h('div', { class: 'list' }, rows), h('div', { class: 'row' }, h('div', { class: 'grow' }, name), like, add), error));
+  }
+
+  async function removeAccount(entry) {
+    const sure = await confirmDialog({ title: 'Remove ' + entry.label + '?', destructive: true, confirm: 'Remove',
+      text: 'Its bot is stopped and everything that belongs to it is deleted from the server: its settings, its saved Microsoft login, '
+        + 'its statistics and what its items cost. The other accounts are not touched. This cannot be undone.' });
+    if (!sure) return;
+    const result = await run(api('/api/accounts', { action: 'remove', instance: entry.id }), entry.label + ' was removed.');
+    if (result) await chooseAccount(S.account === entry.id ? '' : S.account);
   }
 
   function secretField(state, label, placeholder) {
@@ -1787,7 +2060,7 @@
   async function mountAccounts(view) {
     view.dataset.kind = 'accounts';
     fill(view, h('div', { class: 'empty', text: 'Loading…' }));
-    const data = await run(api('/api/account'));
+    const data = await run(api(scoped('/api/account')));
     if (!data) return;
     const model = {
       igns: data.igns.map((entry, index) => ({ name: entry.name, token: entry.token, index })),
@@ -1831,14 +2104,16 @@
         discord_id: model.discord, webhook: model.webhook.value, flips_webhook: model.flips.value,
         cofl_session: model.session, restart,
       };
-      const result = await run(api('/api/account', body), restart ? 'Saved. TPM is restarting.' : 'Saved. Restart TPM to apply it.');
+      const result = await run(api('/api/account', forAccount(body)), restart ? 'Saved. TPM is restarting.' : 'Saved. Restart TPM to apply it.');
       if (result) mountAccounts(view);
     };
 
     fill(view,
+      accountsManager(),
+      several() ? h('h2', { class: 'section-title', text: 'Settings of ' + current().label }) : null,
       data.problems.length ? h('div', { class: 'stack' }, data.problems.map((problem) => alertBox('warn', 'Check this', problem))) : null,
-      card('Minecraft accounts', 'The accounts TPM logs into. Capital letters matter. Each new account asks for a Microsoft sign-in once; the code appears on the Overview tab.',
-        accountEditor(model, () => {})),
+      card('Minecraft account', 'The account this bot logs into. Capital letters matter. To change it, remove the name and add the new one; it then asks for a Microsoft sign-in once.',
+        accountEditor(model, () => {}, true)),
       card('Discord', 'Used by TPM for its own messages and to mention you.', h('div', null,
         formRow('Your Discord user ID', 'A 17 to 20 digit number. In TPM\'s Discord server: /get_discord_id', discord),
         formRow('TPM webhook', 'Where TPM posts purchases and sales. Shown only in part; it is never sent to this page in full.', secretField(model.webhook, 'TPM webhook', 'https://discord.com/api/webhooks/…')),
@@ -1895,7 +2170,7 @@
   async function mountConfig(view) {
     view.dataset.kind = 'config';
     fill(view, h('div', { class: 'empty', text: 'Loading…' }));
-    const data = await run(api('/api/tpm-config'));
+    const data = await run(api(scoped('/api/tpm-config')));
     if (!data) return;
     const values = JSON.parse(JSON.stringify(data.values || {}));
     let raw = false;
@@ -1903,7 +2178,7 @@
 
     const save = async (restart) => {
       const text = raw ? textarea.value : JSON.stringify(values, null, 4);
-      const result = await run(api('/api/tpm-config', { text, restart }), restart ? 'Saved. TPM is restarting.' : 'Saved. Restart TPM to apply it.');
+      const result = await run(api('/api/tpm-config', forAccount({ text, restart })), restart ? 'Saved. TPM is restarting.' : 'Saved. Restart TPM to apply it.');
       if (result) mountConfig(view);
     };
 
@@ -2092,7 +2367,8 @@
       h('div', { class: 'sticky-actions' },
         button('Save and restart TPM', { icon: 'check', onclick: async () => {
           if (!Object.keys(changes).length) { toast('Nothing was changed.'); return; }
-          if (await run(api('/api/settings', { changes }), 'Saved. TPM is restarting.')) { await act('restart'); mountSettings(view); }
+          // These settings are for every account: all of them restart.
+          if (await run(api('/api/settings', { changes }), 'Saved. TPM is restarting.')) { await run(api('/api/action', { action: 'restart' })); mountSettings(view); }
         } }),
         button('Save only', { variant: 'outline', onclick: async () => {
           if (!Object.keys(changes).length) { toast('Nothing was changed.'); return; }
@@ -2171,10 +2447,10 @@
     const model = S.wizardModel;
     const error = h('p', { class: 'error-text', role: 'alert' });
     body.append(
-      wizardHeading('Which Minecraft account should the bot play on?', 'Type the name exactly as it is in game and press Add. You sign in with Microsoft in a later step; no password is typed in here.'),
-      accountEditor(model, () => { error.textContent = ''; }), error,
+      wizardHeading('Which Minecraft account should the bot play on?', 'Type the name exactly as it is in game and press Add. You sign in with Microsoft in a later step; no password is typed in here. More accounts can be added afterwards, each as a bot of its own.'),
+      accountEditor(model, () => { error.textContent = ''; }, true), error,
       wizardNav(null, button('Next', { onclick: () => {
-        if (!model.igns.length) { error.textContent = 'Add at least one Minecraft account first.'; return; }
+        if (!model.igns.length) { error.textContent = 'Add the Minecraft account first.'; return; }
         wizardGo(1);
       } })));
   }
@@ -2265,7 +2541,7 @@
       h('ul', { class: 'plain-list' },
         h('li', { text: 'Overview: what the bot is doing, its flips, and buttons to pause or restart it.' }),
         h('li', { text: 'Console: everything TPM prints, and a box to type commands.' }),
-        h('li', { text: 'Accounts and TPM config: more accounts, Coflnet, and how TPM flips.' }),
+        h('li', { text: 'Settings: more accounts (each a bot of its own), Coflnet, and how TPM flips.' }),
         h('li', { text: 'Settings: restarts, alerts and how this page is reached from outside.' })),
       wizardNav(button('Back', { variant: 'ghost', onclick: () => wizardGo(4) }), button('Open the dashboard', { icon: 'check', onclick: wizardFinish })));
   }
