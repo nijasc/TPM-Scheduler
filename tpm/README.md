@@ -45,6 +45,12 @@ Changes are made in ordinary commits with the scope `tpm` (`fix(tpm): …`), so
 - **A line per flip** with what the chat message does not say,
   `[TPM] Flip bought tag=HYPERION auction=… price=… target=… profit=…`, for the picture and the
   link on the dashboard. nijasc-tpm keeps it out of the console.
+- **What a flip really earned** (`TPM-bot/Ledger.js`). TPM writes down what it paid for each
+  item it lists, in `SavedData/ledger-<account>.json`, and when the item sells the flip line
+  says so: `[TPM] Flip sold … price=… paid=… real=… held=… finder=…`, where `real` is the price
+  minus Hypixel's fees minus the cost. A sale that happened while the bot was away is reported
+  as `Flip collected` when its coins are collected on the next start. The ledger only counts;
+  it never clicks.
 - **A stuck bot frees itself.** A state that has not changed for two minutes (four while getting
   ready) is cleared and the open menu closed. Before, a menu that never opened left the bot in
   "expired" or "getting ready" until it was restarted, and it bought nothing meanwhile.

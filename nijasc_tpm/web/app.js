@@ -532,6 +532,7 @@
     const [left, right] = columns.children;
     if (st.money && Date.now() - S.worth.at > 300000) loadWorth();
     keyed(left, 'worth', st.money ? [S.worth.at, S.worth.span] : null, () => (st.money ? worthCard() : h('div', { hidden: true })));
+    keyed(left, 'profit', stats.profit, () => (stats.profit && (stats.profit.month.sold || st.money) ? profitCard(stats.profit) : h('div', { hidden: true })));
     keyed(left, 'chart', [stats.days, S.chartAsTable], () => chartCard(stats.days));
     keyed(left, 'recent', stats.recent, () => recentCard(stats.recent));
     keyed(left, 'peek', 0, () => card('Latest output', 'The last lines TPM printed.', h('div', { class: 'console mini', id: 'peek' }), {
@@ -552,10 +553,12 @@
       body = h('div', { class: 'empty', text: 'No purchases or sales yet. They show up here as TPM flips.' });
     } else if (S.chartAsTable) {
       body = h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
-        h('thead', null, h('tr', null, h('th', { text: 'Day' }), h('th', { class: 'num', text: 'Bought' }), h('th', { class: 'num', text: 'Spent' }), h('th', { class: 'num', text: 'Sold' }), h('th', { class: 'num', text: 'Earned' }))),
+        h('thead', null, h('tr', null, h('th', { text: 'Day' }), h('th', { class: 'num', text: 'Bought' }), h('th', { class: 'num', text: 'Spent' }), h('th', { class: 'num', text: 'Sold' }), h('th', { class: 'num', text: 'Earned' }),
+          h('th', { class: 'num', text: 'Profit', title: 'What the sales with a known cost really earned' }))),
         h('tbody', null, days.slice().reverse().map((day) => h('tr', null, h('td', { text: fmt.date(day.day) }),
           h('td', { class: 'num', text: fmt.int(day.bought) }), h('td', { class: 'num', text: fmt.coins(day.spent) }),
-          h('td', { class: 'num', text: fmt.int(day.sold) }), h('td', { class: 'num', text: fmt.coins(day.earned) }))))));
+          h('td', { class: 'num', text: fmt.int(day.sold) }), h('td', { class: 'num', text: fmt.coins(day.earned) }),
+          h('td', { class: 'num', text: day.joined ? signedCoins(day.profit) : '\u2013', title: day.joined ? fmt.int(day.profit) + ' coins from ' + fmt.plural(day.joined, 'sale') : null }))))));
     } else {
       const max = Math.max(1, ...days.map((day) => Math.max(day.bought, day.sold)));
       const tip = h('div', { class: 'tooltip', hidden: true });
@@ -567,7 +570,8 @@
         const show = () => {
           fill(tip, h('div', { class: 'tip-title', text: fmt.date(day.day) }),
             h('div', { class: 'tip-row' }, h('span', { class: 'key s1' }), h('b', { text: fmt.int(day.bought) }), 'bought · ' + fmt.coins(day.spent)),
-            h('div', { class: 'tip-row' }, h('span', { class: 'key s2' }), h('b', { text: fmt.int(day.sold) }), 'sold · ' + fmt.coins(day.earned)));
+            h('div', { class: 'tip-row' }, h('span', { class: 'key s2' }), h('b', { text: fmt.int(day.sold) }), 'sold · ' + fmt.coins(day.earned)),
+            day.joined ? h('div', { class: 'tip-row' }, h('span', { class: 'key' }), h('b', { text: signedCoins(day.profit) }), 'profit') : null);
           tip.hidden = false;
           const box = plot.getBoundingClientRect(), slotBox = slot.getBoundingClientRect();
           const leftPx = Math.min(Math.max(0, slotBox.left - box.left + slotBox.width / 2 - 80), Math.max(0, box.width - 170));
@@ -592,12 +596,24 @@
     const shown = recent.slice(0, 12);
     const pictures = shown.some((entry) => entry.tag);
     const targets = shown.some((entry) => typeof entry.target === 'number');
-    const profits = shown.some((entry) => typeof entry.profit === 'number');
-    // Target: what Coflnet expects the item to sell for. Profit: target minus price and Hypixel's tax, as TPM worked it out when it bought.
+    const profits = shown.some((entry) => typeof entry.profit === 'number' || typeof entry.real === 'number');
+    // Target: what Coflnet expects the item to sell for. Profit: for a sale whose cost is known, what it
+    // really earned (price minus fees minus cost); otherwise, marked with "about", what was expected when it was bought.
+    const gain = (entry) => {
+      if (typeof entry.real === 'number') {
+        return h('td', { class: 'num nowrap strong', text: signedCoins(entry.real),
+          title: 'Earned ' + fmt.int(entry.real) + ' coins after fees' + (typeof entry.paid === 'number' ? ' (it cost ' + fmt.int(entry.paid) + ')' : '')
+            + (typeof entry.held === 'number' ? ', sold after ' + fmt.dur(entry.held) : '') });
+      }
+      if (typeof entry.profit === 'number') {
+        return h('td', { class: 'num nowrap muted', text: '\u2248 ' + signedCoins(entry.profit), title: 'Expected when it was bought: ' + fmt.int(entry.profit) + ' coins' });
+      }
+      return h('td', { class: 'num' });
+    };
     const head = targets || profits ? h('thead', null, h('tr', null,
       h('th', { 'aria-label': 'Bought or sold' }), h('th', { text: 'Item' }), h('th', { class: 'num', text: 'Price' }),
       targets ? h('th', { class: 'num', text: 'Target', title: 'What Coflnet expects it to sell for' }) : null,
-      profits ? h('th', { class: 'num', text: 'Profit', title: 'Target minus price and tax, as expected when it was bought' }) : null,
+      profits ? h('th', { class: 'num', text: 'Profit', title: 'Bold: what the sale really earned. With \u2248: what was expected when it was bought' }) : null,
       h('th', { class: 'num', text: 'Time' }))) : null;
     return card('Recent flips', pictures ? 'What the bot bought and sold most recently. A name opens the auction on Coflnet.' : 'What the bot bought and sold most recently.',
       h('div', { class: 'table-wrap' }, h('table', { class: 'table' }, head,
@@ -607,9 +623,34 @@
           h('td', { class: 'num nowrap', text: fmt.coins(entry.price), title: fmt.int(entry.price) + ' coins' }),
           targets ? h('td', { class: 'num muted nowrap', text: typeof entry.target === 'number' ? fmt.coins(entry.target) : '',
             title: typeof entry.target === 'number' ? fmt.int(entry.target) + ' coins' : null }) : null,
-          profits ? h('td', { class: 'num nowrap', text: typeof entry.profit === 'number' ? signedCoins(entry.profit) : '',
-            title: typeof entry.profit === 'number' ? fmt.int(entry.profit) + ' coins' : null }) : null,
+          profits ? gain(entry) : null,
           h('td', { class: 'num muted nowrap', text: fmt.time(entry.t) })))))));
+  }
+
+  // ---------------------------------------------------------------- profit
+
+  const FINDER_NAMES = { SNIPER: 'Sniper', SNIPER_MEDIAN: 'Sniper (median)', FLIPPER: 'Flipper', USER: 'User', TFM: 'TFM', AI: 'AI',
+    STONKS: 'Stonks', CraftCost: 'Craft cost', EXTERNAL: 'External', unknown: 'Not known' };
+
+  /* What sales really earned. Numbers stay in the text colour: the sign says gain or loss. */
+  function profitCard(profit) {
+    const figure = (label, span) => h('div', null, h('div', { class: 'stat-label', text: label }),
+      h('div', { class: 'stat-value compact', text: span.sold ? signedCoins(span.profit) : '\u2013', title: span.sold ? fmt.int(span.profit) + ' coins' : null }),
+      h('div', { class: 'stat-sub', text: span.sold ? 'from ' + fmt.plural(span.sold, 'sale') : 'no sale with a known cost' }));
+    const figures = h('div', { class: 'grid cols-3' }, figure('Today', profit.today), figure('Last 7 days', profit.week), figure('Last ' + profit.days + ' days', profit.month));
+    const rows = profit.finders || [];
+    const table = rows.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
+      h('thead', null, h('tr', null, h('th', { text: 'Found by' }), h('th', { class: 'num', text: 'Sales' }), h('th', { class: 'num', text: 'Profit' }),
+        h('th', { class: 'num', text: 'Per sale' }), h('th', { class: 'num', text: 'Time to sell' }))),
+      h('tbody', null, rows.map((row) => h('tr', null,
+        h('td', { text: FINDER_NAMES[row.finder] || row.finder }),
+        h('td', { class: 'num', text: fmt.int(row.sold) }),
+        h('td', { class: 'num nowrap', text: signedCoins(row.profit), title: fmt.int(row.profit) + ' coins' }),
+        h('td', { class: 'num nowrap', text: row.sold ? signedCoins(row.profit / row.sold) : '\u2013' }),
+        h('td', { class: 'num nowrap muted', text: row.held ? fmt.dur(row.held) : '\u2013' })))))) : null;
+    return card('Profit', 'What sales really earned: the price, minus Hypixel\'s fees, minus what the item cost. Counted for items the bot bought and listed itself.',
+      h('div', { class: 'stack' }, figures, table,
+        rows.length ? h('p', { class: 'muted small', text: 'The table covers the last ' + profit.days + ' days. A finder that loses coins here is one to switch off on Coflnet.' }) : null));
   }
 
   // -------------------------------------------- items, purse and total worth

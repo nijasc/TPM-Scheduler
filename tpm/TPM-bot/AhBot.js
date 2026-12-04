@@ -13,6 +13,7 @@ const BankHandler = require("./BankHandler.js");
 const { startTelemetry } = require('./Telemetry.js');
 const { CoflVerifier } = require('./Verify.js');
 const { Panel } = require('./Panel.js');
+const { Ledger } = require('./Ledger.js');
 const { reasonText } = require('./Compat.js');
 const { webhookFormat, useItemImage } = config;
 
@@ -38,6 +39,7 @@ class AhBot {
         this.destroyBot = destroyBot;
         this.safeIgn = safeIgn;
         this.panel = null;
+        this.ledger = null;
         this.verifier = null;
 
         this.updateBought = this.updateBought.bind(this);
@@ -67,8 +69,19 @@ class AhBot {
 
         const autoBuy = new AutoBuy(bot, webhook, coflSocket, ign, state, relist, bank);
 
+        try {//nijasc-tpm: what each listed item cost, so that a sale can say what it really earned
+            this.ledger = new Ledger(bot.username || ign);
+            relist.ledger = this.ledger;
+            webhook.ledger = this.ledger;
+            relist.purchaseInfo = (auctionID) => webhook.getObjects().relist[auctionID] || null;
+            relist.onLateSale = (name, price, itemUuid) => webhook.reportSale('collected', name, price, '', null, itemUuid);
+        } catch (e) {
+            debug(`Could not start the ledger: ${e}`);
+        }
+
         try {//nijasc-tpm: purse, inventory and auctions for the dashboard, and its buttons (/nt)
             this.panel = new Panel(bot, bot.username || ign, state, relist, coflSocket, island);
+            this.panel.ledger = this.ledger;
             relist.panel = this.panel;
             webhook.panel = this.panel;
         } catch (e) {

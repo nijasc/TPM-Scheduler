@@ -657,9 +657,28 @@ class StaticFileTests(unittest.TestCase):
         recent = text[text.index("function recentCard(recent)"):text.index("const COFL_ICON")]
         for needle in ["h('th', { class: 'num', text: 'Target',", "h('th', { class: 'num', text: 'Profit',",
                        "typeof entry.target === 'number' ? fmt.coins(entry.target) : ''",
-                       "typeof entry.profit === 'number' ? signedCoins(entry.profit) : ''",
-                       "itemName(entry.item, entry.tag, entry.auction)"]:
+                       "itemName(entry.item, entry.tag, entry.auction)",
+                       # what a sale really earned comes first; what was expected is marked as such
+                       "if (typeof entry.real === 'number') {", "text: signedCoins(entry.real),",
+                       "text: '\\u2248 ' + signedCoins(entry.profit)"]:
             self.assertIn(needle, recent, needle)
+        self.assertLess(recent.index("typeof entry.real === 'number'"), recent.index("'\\u2248 ' + signedCoins(entry.profit)"))
+
+    def test_profit_card_shows_what_the_server_counts(self):
+        from nijasc_tpm import stats
+
+        text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
+        card = text[text.index("function profitCard(profit)"):text.index("// -------------------------------------------- items, purse")]
+        view = stats.Stats().profit_view()
+        self.assertEqual(sorted(view), ["days", "finders", "month", "today", "week"])
+        for field in ("profit.today", "profit.week", "profit.month", "profit.days", "profit.finders"):
+            self.assertIn(field, card, field)
+        for field in ("row.finder", "row.sold", "row.profit", "row.held"):
+            self.assertIn(field, card, field)
+        self.assertIn("keyed(left, 'profit', stats.profit,", text)
+        # and per day, in the chart's table and its tooltip
+        chart = text[text.index("function chartCard(days)"):text.index("function recentCard(recent)")]
+        self.assertEqual(chart.count("day.joined ?"), 3)
 
     def test_worth_chart_reads_what_the_server_sends(self):
         from nijasc_tpm import worth
@@ -761,6 +780,8 @@ class ItemsApiTests(WebBase):
         self.assertEqual((status, data["accounts"], data["running"], data["totals"]["purse"]), (200, [], True, None))
         status, state, _ = await self.call("GET", "/api/state")
         self.assertEqual((state["status"]["money"], state["status"]["cofl_settings"]), (None, None))
+        self.assertEqual(state["stats"]["profit"]["today"], {"sold": 0, "profit": 0})
+        self.assertEqual((state["stats"]["days"][-1]["profit"], state["stats"]["days"][-1]["joined"]), (0, 0))
 
         support.write_panel(self.paths, "Notch")
         status, data, _ = await self.call("GET", "/api/items")

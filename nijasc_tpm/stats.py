@@ -12,6 +12,7 @@ import contextlib
 import json
 import re
 import time
+import urllib.parse
 from pathlib import Path
 from typing import Any, Deque, Dict, List, Optional, Sequence
 
@@ -20,9 +21,18 @@ from .fsutil import atomic_write
 _BOUGHT = re.compile(r"^You purchased (.+?) for ([\d,]{1,20}) coins!$")
 _SOLD = re.compile(r"^\[Auction\] (.+?) bought (.+?) for ([\d,]{1,20}) coins CLICK$")
 _SPEED = re.compile(r"^\[TPM\] Auction bought in (\d{1,6})ms$")
-# What the chat line does not say (MessageHandler.js, flipLine):
+# What the chat line does not say (MessageHandler.js, flipText):
 #     [TPM] Flip bought tag=HYPERION auction=<32 hex> price=900 target=1200 profit=250
-_FLIP = re.compile(r"^\[TPM\] Flip (bought|sold)((?: [a-z]{1,12}=[A-Za-z0-9_:\-]{1,60}){1,6})$")
+#     [TPM] Flip sold tag=HYPERION auction=<32 hex> price=1200 paid=900 real=264 held=5400 cuts=0 finder=SNIPER
+#     [TPM] Flip collected name=Heroic%20Hyperion tag=HYPERION price=1200 paid=900 real=264 held=86400
+# profit is what Coflnet expected when the item was bought; paid what it cost; real what the
+# sale earned after Hypixel's fees (TPM's Ledger.js works that out); held the seconds from
+# buying to selling. "collected" is a sale that happened while the bot was away: there is no
+# chat line for it, so this line is the sale.
+_FLIP = re.compile(r"^\[TPM\] Flip (bought|sold|collected)((?: [a-z]{1,12}=[A-Za-z0-9_:.%\-]{1,200}){1,12})$")
+_FLIP_FINDER = re.compile(r"^[A-Za-z0-9_]{1,24}$")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+PROFIT_DAYS = 30        # the dashboard's sums and the table per finder look this far back
 _FLIP_TAG = re.compile(r"^[A-Z0-9_:\-]{1,60}$")
 _FLIP_AUCTION = re.compile(r"^[0-9a-f]{32}$")
 _FLIP_NUMBER = re.compile(r"^-?\d{1,16}$")
@@ -66,6 +76,9 @@ class Stats:
         self.speeds: Deque[int] = collections.deque(maxlen=50)
         # Details that arrived before the chat line they belong to.
         self._pending: Deque[Dict[str, Any]] = collections.deque(maxlen=20)
+        # What sales really earned: day -> finder -> {"sold", "profit", "held"}. Only sales
+        # whose cost is known count (items TPM bought and listed itself).
+        self.profit: Dict[str, Dict[str, Dict[str, int]]] = {}
         # logins: sign-in links Coflnet handed out, newest last ({"ign", "url", "at"}).
         # verify: Coflnet asking to prove that the Minecraft account is yours.
         self.cofl: Dict[str, Any] = {"connected": False, "tier": "", "until": "", "linked": None,
@@ -93,6 +106,16 @@ class Stats:
         total = data.get("total")
         if isinstance(total, dict):
             self.total = {key: _as_int(total.get(key)) for key in _EMPTY}
+        profit = data.get("profit")
+        if isinstance(profit, dict):
+            for day, finders in list(profit.items())[-KEEP_DAYS:]:
+                if not (isinstance(day, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", day) and isinstance(finders, dict)):
+                    continue
+                for finder, values in list(finders.items())[:40]:
+                    if isinstance(finder, str) and _FLIP_FINDER.match(finder) and isinstance(values, dict):
+                        self.profit.setdefault(day, {})[finder] = {
+                            "sold": _as_int(values.get("sold")), "profit": _signed(values.get("profit")),
+                            "held": _as_int(values.get("held"))}
         recent = data.get("recent")
         if isinstance(recent, list):
             for entry in recent[-RECENT:]:
@@ -115,7 +138,7 @@ class Stats:
             return
         self._saved_at = now
         self._dirty = False
-        payload = {"days": self.days, "total": self.total, "recent": list(self.recent)}
+        payload = {"days": self.days, "total": self.total, "recent": list(self.recent), "profit": self.profit}
         with contextlib.suppress(OSError):
             atomic_write(self.path, json.dumps(payload, ensure_ascii=False), 0o600)
 
@@ -182,19 +205,70 @@ class Stats:
             return False
         fields = dict(part.split("=", 1) for part in match.group(2).split())
         details = _flip_details(fields)
+        price = _coins(fields.get("price", ""))
+        kind, now = match.group(1), time.time()
+        if kind == "collected":
+            # No chat line will follow: this line is the sale.
+            if price is None:
+                return True
+            name = _clean_item(_CONTROL.sub("", urllib.parse.unquote(fields.get("name", ""), errors="replace")))
+            self._count("sold", "earned", price, name or details.get("tag", "") or "An item", "")
+            self._attach(self.recent[-1], details)
+            return True
         if not details:
             return True
-        price = int(fields["price"]) if fields.get("price", "").isdigit() else None
-        kind, now = match.group(1), time.time()
         # TPM prints the details just before the chat line, but either order works.
         for entry in reversed(self.recent):
-            if (entry["kind"] == kind and "tag" not in entry and "auction" not in entry
+            if (entry["kind"] == kind and not _DETAIL_KEYS.intersection(entry)
                     and now - entry["t"] <= FLIP_WINDOW and (price is None or entry["price"] == price)):
-                entry.update(details)
-                self._dirty = True
+                self._attach(entry, details)
                 return True
         self._pending.append({"t": now, "kind": kind, "price": price, "details": details})
         return True
+
+    def _attach(self, entry: Dict[str, Any], details: Dict[str, Any]) -> None:
+        """Put a flip's details onto its entry. A sale whose real profit is known is
+        booked, exactly once."""
+        booked = "real" in entry
+        entry.update(details)
+        if entry["kind"] == "sold" and "real" in details and not booked:
+            day = time.strftime("%Y-%m-%d", time.localtime(entry["t"]))
+            bucket = self.profit.setdefault(day, {}).setdefault(
+                str(details.get("finder") or "unknown"), {"sold": 0, "profit": 0, "held": 0})
+            bucket["sold"] += 1
+            bucket["profit"] += details["real"]
+            bucket["held"] += details.get("held", 0)
+            if len(self.profit) > KEEP_DAYS:
+                for old in sorted(self.profit)[: len(self.profit) - KEEP_DAYS]:
+                    del self.profit[old]
+        self._dirty = True
+
+    def profit_view(self, now: Optional[float] = None) -> Dict[str, Any]:
+        """What sales really earned: today, the last 7 and 30 days, and per finder."""
+        now = time.time() if now is None else now
+
+        def days_back(count: int) -> List[str]:
+            return [time.strftime("%Y-%m-%d", time.localtime(now - offset * 86400)) for offset in range(count)]
+
+        def total(count: int) -> Dict[str, int]:
+            sold = profit = 0
+            for day in days_back(count):
+                for values in self.profit.get(day, {}).values():
+                    sold += values["sold"]
+                    profit += values["profit"]
+            return {"sold": sold, "profit": profit}
+
+        finders: Dict[str, Dict[str, int]] = {}
+        for day in days_back(PROFIT_DAYS):
+            for finder, values in self.profit.get(day, {}).items():
+                merged = finders.setdefault(finder, {"sold": 0, "profit": 0, "held": 0})
+                for key in merged:
+                    merged[key] += values[key]
+        table = [{"finder": finder, "sold": values["sold"], "profit": values["profit"],
+                  "held": round(values["held"] / values["sold"]) if values["sold"] else 0}
+                 for finder, values in finders.items()]
+        table.sort(key=lambda row: row["profit"], reverse=True)
+        return {"today": total(1), "week": total(7), "month": total(PROFIT_DAYS), "finders": table, "days": PROFIT_DAYS}
 
     def set_cofl_linked(self, linked: Optional[bool]) -> None:
         self.cofl["linked"] = linked
@@ -233,7 +307,7 @@ class Stats:
         for waiting in list(self._pending):
             if (waiting["kind"] == kind and entry["t"] - waiting["t"] <= FLIP_WINDOW
                     and (waiting["price"] is None or waiting["price"] == price)):
-                entry.update(waiting["details"])
+                self._attach(entry, waiting["details"])
                 self._pending.remove(waiting)
                 break
         self.recent.append(entry)
@@ -252,7 +326,9 @@ class Stats:
         for offset in range(days - 1, -1, -1):
             day = time.strftime("%Y-%m-%d", time.localtime(now - offset * 86400))
             values = self.days.get(day, _EMPTY)
-            series.append({"day": day, **values})
+            known = self.profit.get(day, {}).values()
+            series.append({"day": day, **values, "profit": sum(value["profit"] for value in known),
+                           "joined": sum(value["sold"] for value in known)})
         speeds = list(self.speeds)
         return {
             "today": dict(self.days.get(today, _EMPTY)),
@@ -261,27 +337,42 @@ class Stats:
             "days": series,
             "recent": list(self.recent)[::-1][:25],
             "buy_speed": round(sum(speeds) / len(speeds)) if speeds else None,
+            "profit": self.profit_view(now),
             "cofl": self.cofl_view(),
         }
 
 
+_DETAIL_KEYS = frozenset(("tag", "auction", "target", "profit", "paid", "real", "held", "cuts", "finder"))
+_DETAIL_LIMITS = {"target": (0, MAX_COINS), "profit": (-MAX_COINS, MAX_COINS), "paid": (0, MAX_COINS),
+                  "real": (-MAX_COINS, MAX_COINS), "held": (0, 10 ** 8), "cuts": (0, 100)}
+
+
 def _flip_details(source: Dict[str, Any]) -> Dict[str, Any]:
-    """The checked extras of a flip: the item's tag, the auction, target and profit."""
+    """The checked extras of a flip: tag, auction, target, expected and real profit,
+    what was paid, how long it was held, how often its price was cut, and the finder."""
     details: Dict[str, Any] = {}
-    tag, auction = source.get("tag"), source.get("auction")
+    tag, auction, finder = source.get("tag"), source.get("auction"), source.get("finder")
     if isinstance(tag, str) and _FLIP_TAG.match(tag):
         details["tag"] = tag
     if isinstance(auction, str) and _FLIP_AUCTION.match(auction):
         details["auction"] = auction
-    for key in ("target", "profit"):
+    if isinstance(finder, str) and _FLIP_FINDER.match(finder):
+        details["finder"] = finder
+    for key, (low, high) in _DETAIL_LIMITS.items():
         value = source.get(key)
         if isinstance(value, bool):
             continue
         if isinstance(value, str) and _FLIP_NUMBER.match(value):
             value = int(value)
-        if isinstance(value, (int, float)) and value == value and abs(value) <= MAX_COINS:
+        if isinstance(value, (int, float)) and value == value and low <= value <= high:
             details[key] = int(value)
     return details
+
+
+def _signed(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
+        return 0
+    return max(-10 ** 16, min(int(value), 10 ** 16))
 
 
 def _as_int(value: Any) -> int:

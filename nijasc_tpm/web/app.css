@@ -561,6 +561,7 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
   padding: 12px 0; background: linear-gradient(transparent, hsl(var(--background)) 30%);
 }
 
+.stat-value.compact { font-size: 22px; }
 .brand-version { font-size: 12px; font-weight: 500; letter-spacing: 0; color: hsl(var(--muted-foreground)); font-variant-numeric: tabular-nums; }
 
 /* ---------------------------------------------------------------- items */

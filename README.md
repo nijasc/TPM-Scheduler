@@ -146,9 +146,11 @@ On a system-wide install, run them with `sudo`.
 Turn it on during setup or later with `nijasc-tpm web enable`.
 
 - **Overview**: state, account, uptime, time to the next planned restart; the purse, what is on
-  the auction house, what the inventory is worth and the sum of the three; bought/sold today,
-  buy speed, crashes and kicks; a 14-day chart; recent flips with the item's picture and a link
-  to the auction on Coflnet; Coflnet plan, connection and the flip settings it uses.
+  the auction house, what the inventory is worth and the sum of the three, also as a line over
+  the last 2, 30 or 90 days; what sales really earned today, in the last 7 and 30 days and per
+  finder (see [how profit is counted](#how-profit-is-counted)); bought/sold today, buy speed,
+  crashes and kicks; a 14-day chart; recent flips with the item's picture, target price, profit
+  and a link to the auction on Coflnet; Coflnet plan, connection and the flip settings it uses.
 - **Items**: per account, the inventory laid out as in the game and the account's own auctions
   (running, sold, expired), with buttons to sell items and to list expired auctions again. See
   [the Items tab](#the-items-tab).
@@ -213,6 +215,27 @@ What keeps this safe:
   alone: …") and in the console.
 
 This needs a TPM newer than 2.3.0; with an older one the tab says so and the Overview shows no purse.
+
+### How profit is counted
+
+Coflnet says what a flip is *expected* to earn. What it did earn is only known when the item
+sells, and only if what it cost is still known by then. TPM therefore writes down what it paid
+for every item it lists (`SavedData/ledger-<account>.json`), and when the item sells:
+
+    profit = sale price − 1% that Hypixel keeps when coins above a million are collected
+                        − every listing fee paid for the item (1%, 2% from 10M, 2.5% from 100M;
+                          a second listing after an expiry or a price cut costs again)
+                        − what the item cost
+
+- In **Recent flips** a bold figure is such a real profit; a figure with ≈ in front is what was
+  expected when the item was bought.
+- The **Profit** card sums the real figures for today, the last 7 and the last 30 days, and per
+  finder: sales, profit, profit per sale and how long items took to sell. A finder that loses
+  coins there is one to switch off on Coflnet.
+- Counted are items the bot bought and listed itself. An item you listed by hand, or one bought
+  before this was built, sells without a known cost: it shows up as a sale, not as profit.
+- A sale that happened while the bot was offline is counted when the bot collects its coins on
+  the next start.
 
 ### What the Network tab measures
 

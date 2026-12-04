@@ -474,6 +474,82 @@ class StatsTests(unittest.TestCase):
         self.assertEqual([entry.get("tag") for entry in again.recent], ["HYPERION", "HYPERION", None, "TERMINATOR"])
         self.assertEqual(again.snapshot()["recent"][0]["auction"], first)
 
+    def test_what_a_sale_really_earned(self):
+        book = stats.Stats(self.home / "stats.json")
+        auction = "d" * 32
+        # the details first, then the chat line (the order TPM prints them in)
+        self.assertTrue(book.feed_flip("[TPM] Flip sold tag=HYPERION auction=%s price=1200 paid=900 real=264 held=5400 cuts=1 finder=SNIPER" % auction))
+        self.assertEqual(book.profit, {})                                  # nothing is booked before the sale is known
+        self.assertEqual(book.feed("[Auction] Steve bought Hyperion for 1,200 coins CLICK", ["Notch"]), "sold")
+        entry = book.recent[-1]
+        self.assertEqual({key: entry[key] for key in ("paid", "real", "held", "cuts", "finder")},
+                         {"paid": 900, "real": 264, "held": 5400, "cuts": 1, "finder": "SNIPER"})
+        # the other order, a loss, and another finder
+        book.feed("[Auction] Alex bought Terminator for 5,000 coins CLICK", ["Notch"])
+        self.assertTrue(book.feed_flip("[TPM] Flip sold tag=TERMINATOR price=5000 paid=6000 real=-1050 held=600 finder=USER"))
+        # a sale whose cost is not known is shown but not booked
+        book.feed("[Auction] Alex bought Stick for 77 coins CLICK", ["Notch"])
+        self.assertTrue(book.feed_flip("[TPM] Flip sold tag=STICK price=77 profit=5"))
+        # details that arrive twice are not booked twice
+        self.assertTrue(book.feed_flip("[TPM] Flip sold tag=TERMINATOR price=5000 paid=6000 real=-1050 held=600 finder=USER"))
+        today = time.strftime("%Y-%m-%d")
+        self.assertEqual(book.profit, {today: {"SNIPER": {"sold": 1, "profit": 264, "held": 5400},
+                                               "USER": {"sold": 1, "profit": -1050, "held": 600}}})
+        view = book.profit_view()
+        self.assertEqual((view["today"], view["week"], view["month"]),
+                         ({"sold": 2, "profit": -786}, {"sold": 2, "profit": -786}, {"sold": 2, "profit": -786}))
+        self.assertEqual(view["finders"], [{"finder": "SNIPER", "sold": 1, "profit": 264, "held": 5400},
+                                           {"finder": "USER", "sold": 1, "profit": -1050, "held": 600}])
+        snap = book.snapshot()
+        self.assertEqual((snap["days"][-1]["profit"], snap["days"][-1]["joined"], snap["days"][-1]["sold"]), (-786, 2, 3))
+        self.assertEqual((snap["days"][0]["profit"], snap["days"][0]["joined"]), (0, 0))
+        self.assertEqual(snap["profit"]["today"], {"sold": 2, "profit": -786})
+        # it survives a restart; the day before yesterday is in the week but not in today
+        book.save(force=True)
+        again = stats.Stats(self.home / "stats.json")
+        self.assertEqual(again.profit, book.profit)
+        self.assertEqual(again.recent[-2]["real"], -1050)
+        later = again.profit_view(time.time() + 2 * 86400)
+        self.assertEqual((later["today"], later["week"]), ({"sold": 0, "profit": 0}, {"sold": 2, "profit": -786}))
+        self.assertEqual(again.profit_view(time.time() + 40 * 86400)["month"], {"sold": 0, "profit": 0})
+
+    def test_a_sale_while_the_bot_was_away(self):
+        book = stats.Stats()
+        # no chat line exists for it: TPM's line is the sale
+        self.assertTrue(book.feed_flip("[TPM] Flip collected name=Heroic%20Hyperion%20%E2%9C%AA%20%28x%29 tag=HYPERION price=1200 paid=900 real=264 held=86400 finder=SNIPER"))
+        entry = book.recent[-1]
+        self.assertEqual((entry["kind"], entry["item"], entry["price"], entry["real"], entry["tag"]),
+                         ("sold", "Heroic Hyperion \u272a (x)", 1200, 264, "HYPERION"))
+        self.assertEqual((book.total["sold"], book.total["earned"]), (1, 1200))
+        self.assertEqual(book.profit_view()["today"], {"sold": 1, "profit": 264})
+        # without a name the tag stands in; without a price it is not a sale
+        self.assertTrue(book.feed_flip("[TPM] Flip collected tag=TERMINATOR price=5000"))
+        self.assertEqual(book.recent[-1]["item"], "TERMINATOR")
+        self.assertTrue(book.feed_flip("[TPM] Flip collected name=x tag=TERMINATOR"))
+        self.assertTrue(book.feed_flip("[TPM] Flip collected name=x price=99999999999999999999"))
+        self.assertEqual(book.total["sold"], 2)
+        # a name is text, whatever it was encoded from
+        self.assertTrue(book.feed_flip("[TPM] Flip collected name=%3Cb%3Ebold%00%1B%5B2J%0A" + "A" * 150 + " price=5"))
+        name = book.recent[-1]["item"]
+        self.assertEqual(len(name), 80)
+        self.assertTrue(name.startswith("<b>bold[2JAAA"), name)
+        self.assertNotRegex(name, r"[\x00-\x1f]")
+        # chat cannot fake one
+        for line in ["[Chat] evil: [TPM] Flip collected name=x price=5", "Bob: [TPM] Flip collected name=x price=5"]:
+            self.assertFalse(book.feed_flip(line))
+        self.assertEqual(book.total["sold"], 3)
+
+    def test_profit_file_is_checked_on_the_way_in(self):
+        path = self.home / "stats.json"
+        path.write_text(json.dumps({"profit": {
+            "2026-12-04": {"SNIPER": {"sold": 2, "profit": -500, "held": 60}, "two words": {"sold": 9, "profit": 9, "held": 9},
+                           "USER": "text", "AI": {"sold": "x", "profit": float("1e30"), "held": -5}},
+            "yesterday": {"SNIPER": {"sold": 1, "profit": 1, "held": 1}}, "2026-12-05": "text"}}))
+        book = stats.Stats(path)
+        self.assertEqual(book.profit, {"2026-12-04": {"SNIPER": {"sold": 2, "profit": -500, "held": 60},
+                                                      "AI": {"sold": 0, "profit": 10 ** 16, "held": 0}}})
+        json.dumps(book.snapshot(), allow_nan=False)
+
     def test_flip_details_are_checked(self):
         book = stats.Stats()
         book.feed("You purchased Hyperion for 900 coins!", ["Notch"])
@@ -1334,13 +1410,31 @@ class TpmSourceTests(unittest.TestCase):
         import re
 
         source = (self.TPM / "TPM-bot" / "MessageHandler.js").read_text(encoding="utf-8")
-        template = re.search(r"logmc\(`(§6\[§bTPM§6\] §8Flip [^`]*)`\)", source).group(1)
-        self.assertEqual(template, "§6[§bTPM§6] §8Flip ${kind} ${parts.join(' ')}")
+        self.assertIn("return parts.length ? `Flip ${kind} ${parts.join(' ')}` : null;", source)
+        self.assertIn("if (text) logmc(`§6[§bTPM§6] §8${text}`);", source)
+        template = "§6[§bTPM§6] §8Flip ${kind} ${parts.join(' ')}"
         for part in ["parts.push(`tag=${tag}`)", "parts.push(`auction=${auction}`)", "parts.push(`${key}=${number}`)",
-                     "for (const key of ['price', 'target', 'profit'])", "/^[A-Z0-9_:-]{1,60}$/.test(tag)", "/^[0-9a-f]{32}$/.test(auction)"]:
+                     "parts.push(`name=${name}`)", "parts.push(`finder=${finder}`)",
+                     "for (const key of ['price', 'target', 'profit', 'paid', 'real', 'held', 'cuts'])",
+                     "/^[A-Z0-9_:-]{1,60}$/.test(tag)", "/^[0-9a-f]{32}$/.test(auction)", "/^[A-Za-z0-9_]{1,24}$/.test(finder)",
+                     "/^[A-Za-z0-9_.%-]{1,200}$/.test(name)"]:
             self.assertIn(part, source, part)
         self.assertEqual(source.count("flipLine('bought', "), 1)
-        self.assertEqual(source.count("flipLine('sold', "), 1)
+        # sales go through one place, which asks the ledger what the item cost
+        self.assertEqual(source.count("this.reportSale('sold', "), 1)
+        self.assertIn("this.ledger.sold({ uuid: uuid, name: name, price: price })", source)
+        self.assertLess(source.index("this.reportSale('sold', "), source.index("if (!this.relist.getGottenReady()) return;\n                this.updateSold();"))
+        ahbot = (self.TPM / "TPM-bot" / "AhBot.js").read_text(encoding="utf-8")
+        self.assertIn("relist.onLateSale = (name, price, itemUuid) => webhook.reportSale('collected', name, price, '', null, itemUuid);", ahbot)
+        relist = (self.TPM / "TPM-bot" / "RelistHandler.js").read_text(encoding="utf-8")
+        self.assertIn("this.ledger.listed({", relist)
+        self.assertIn("if (this.onLateSale) this.onLateSale(itemName, soldFor, this.getItemUuid(auction));", relist)
+        # the fees TPM counts with are Hypixel's
+        ledger = (self.TPM / "TPM-bot" / "Ledger.js").read_text(encoding="utf-8")
+        self.assertIn("const rate = price < 10_000_000 ? 0.01 : (price < 100_000_000 ? 0.02 : 0.025);", ledger)
+        self.assertIn("return Math.max(1_000_000, Math.round(price * 0.99));", ledger)
+        for forbidden in ("betterClick", "bot.chat", "queueAdd", "_client"):
+            self.assertNotIn(forbidden, ledger, forbidden)                 # it only counts
         printed = re.sub("§.", "", template).replace("${kind}", "bought").replace(
             "${parts.join(' ')}", "tag=HYPERION auction=%s price=900 target=1200 profit=250" % ("a" * 32))
         book = stats.Stats()

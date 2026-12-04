@@ -13,22 +13,43 @@ const listRegex = /^(.+?) created (.+?) for (.+?) at ([\d,]+) coins!$/
 const cancelRegex = /^(.+?) cancelled an auction for (.+?)!$/
 const collectedRegex = /^(.+?) collected an auction for ([\d,]+) coins!$/
 
-// nijasc-tpm: one line per flip with what the chat message does not say (the item's tag
-// and the auction), e.g. "[TPM] Flip bought tag=HYPERION auction=0123… price=900 target=1200 profit=250".
-// nijasc-tpm reads it for the icon and the Coflnet link on its dashboard and keeps it out
-// of the console. Only clean values are written; anything else is left out.
+// nijasc-tpm: one line per flip with what the chat message does not say, e.g.
+//
+//     [TPM] Flip bought tag=HYPERION auction=0123… price=900 target=1200 profit=250
+//     [TPM] Flip sold tag=HYPERION auction=4567… price=1200 paid=900 real=264 held=5400 finder=SNIPER cuts=0
+//     [TPM] Flip collected name=Heroic%20Hyperion tag=HYPERION price=1200 paid=900 real=264 held=86400
+//
+// profit  what Coflnet expected when the item was bought
+// paid    what the item cost; real: what the sale earned after Hypixel's fees (Ledger.js)
+// held    seconds from buying to selling; cuts: how often its price was lowered
+// "collected" is a sale that happened while the bot was away, found when its coins were
+// collected: there was no chat line for it, so the line carries the item's name as well.
+//
+// nijasc-tpm reads these lines for its dashboard and keeps them out of the console. Only
+// clean values are written; anything else is left out.
+function flipText(kind, values) {
+    const parts = [];
+    if (typeof values.name === 'string' && values.name.trim()) {
+        const name = encodeURIComponent(values.name.trim().slice(0, 60)).replace(/[!~*'()]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+        if (/^[A-Za-z0-9_.%-]{1,200}$/.test(name)) parts.push(`name=${name}`);
+    }
+    const tag = String(values.tag || '');
+    if (/^[A-Z0-9_:-]{1,60}$/.test(tag)) parts.push(`tag=${tag}`);
+    const auction = String(values.auction || '').replace(/-/g, '');
+    if (/^[0-9a-f]{32}$/.test(auction)) parts.push(`auction=${auction}`);
+    for (const key of ['price', 'target', 'profit', 'paid', 'real', 'held', 'cuts']) {
+        const number = Math.round(Number(values[key]));
+        if (Number.isFinite(number) && values[key] !== null && values[key] !== undefined && values[key] !== '') parts.push(`${key}=${number}`);
+    }
+    const finder = String(values.finder || '');
+    if (/^[A-Za-z0-9_]{1,24}$/.test(finder)) parts.push(`finder=${finder}`);
+    return parts.length ? `Flip ${kind} ${parts.join(' ')}` : null;
+}
+
 function flipLine(kind, values) {
     try {
-        const parts = [];
-        const tag = String(values.tag || '');
-        if (/^[A-Z0-9_:-]{1,60}$/.test(tag)) parts.push(`tag=${tag}`);
-        const auction = String(values.auction || '').replace(/-/g, '');
-        if (/^[0-9a-f]{32}$/.test(auction)) parts.push(`auction=${auction}`);
-        for (const key of ['price', 'target', 'profit']) {
-            const number = Math.round(Number(values[key]));
-            if (Number.isFinite(number) && values[key] !== null && values[key] !== undefined && values[key] !== '') parts.push(`${key}=${number}`);
-        }
-        if (parts.length) logmc(`§6[§bTPM§6] §8Flip ${kind} ${parts.join(' ')}`);
+        const text = flipText(kind, values);
+        if (text) logmc(`§6[§bTPM§6] §8${text}`);
     } catch (e) {
         debug(`Could not write the flip line: ${e}`);
     }
@@ -51,6 +72,7 @@ class MessageHandler {
         this.tpm = tpm;
         this.webhookObject = {};//"itemName:pricePaid"
         this.panel = null;//nijasc-tpm: set by AhBot (Panel.js)
+        this.ledger = null;//nijasc-tpm: set by AhBot (Ledger.js)
         this.relistObject = {};//auctionID. Using a different object ensures that it never lists for the wrong price
         this.soldObject = {};//"itemName:target"
         this.firstGui = null;
@@ -225,20 +247,22 @@ class MessageHandler {
 
             const soldMatch = text.match(soldRegex);
             if (soldMatch) {
-                if (!this.relist.getGottenReady()) return;
-                this.updateSold();
-                this.coflSocket.sendScoreboard();
                 const item = soldMatch[2];
                 const price = onlyNumbers(soldMatch[3]);
                 const object = this.soldObject[`${stripItemName(item)}:${price}`];
                 const clickEvent = clickCommand(message);//nijasc-tpm: the click sits elsewhere on current versions (Compat.js)
+                //nijasc-tpm: what the sale really earned (Ledger.js). Counted before anything can return, so
+                //that a sale which arrives while the bot is still getting ready is not lost.
+                this.reportSale('sold', item, price, clickEvent ? clickEvent.replace('/viewauction ', '') : '', object, null);
+                if (this.panel) this.panel.sold(item, price);
+                if (!this.relist.getGottenReady()) return;
+                this.updateSold();
+                this.coflSocket.sendScoreboard();
                 if (!clickEvent) {
                     logmc(`§6[§bTPM§6] §cA sold auction's message had no command to claim it with, so it is not claimed now.`);
                     return;
                 }
                 const auctionID = clickEvent.replace('/viewauction ', '').replace(/-/g, '');
-                flipLine('sold', { tag: object?.itemTag, auction: auctionID, price: price, profit: object?.profit });
-                if (this.panel) this.panel.sold(item, price);
                 if (!object) {
                     this.soldObject[`${stripItemName(item)}:${IHATECLAIMINGTAXES(price)}`] = { auctionID };//allows for cofl link in webhook
                     debug(`added sold object ${stripItemName(item)}:${Math.round(IHATECLAIMINGTAXES(price))} ${auctionID}`);
@@ -417,6 +441,26 @@ class MessageHandler {
         this.firstGui = BINView;
     }
 
+    /* nijasc-tpm: one flip line for a sale, with what it cost and what it really earned
+       when that is known. uuid: the item's id when the sale was found in a menu (a sale
+       while the bot was away); without one it is matched by name and price. */
+    reportSale(kind, name, price, auction, expected, uuid) {
+        try {
+            const known = this.ledger ? this.ledger.sold({ uuid: uuid, name: name, price: price }) : null;
+            if (kind === 'collected' && !known) return null;//not one of ours, or counted when it sold
+            flipLine(kind, {
+                name: kind === 'collected' ? noColorCodes(String(name)) : null,
+                tag: (known && known.tag) || expected?.itemTag, auction: auction, price: price, profit: expected?.profit,
+                paid: known ? known.paid : null, real: known ? known.real : null, held: known ? known.held : null,
+                cuts: known ? known.cuts : null, finder: known ? known.finder : null
+            });
+            return known;
+        } catch (e) {
+            debug(`Could not report a sale: ${e}`);
+            return null;
+        }
+    }
+
     objectAdd(weirdItemName, price, target, profit, auctionID, bed, finder, itemName, tag, volume, profitPerc) {
         const soldPrice = Math.round(IHATECLAIMINGTAXES(this.relist.roundNumber(this.relist.calcPriceCut(target) * target / 100)));//wow this is ugly
         debug(`Sold object added: ${weirdItemName}:${soldPrice}`);
@@ -444,7 +488,8 @@ class MessageHandler {
             finder: finder,
             tag: tag,
             weirdItemName: weirdItemName,
-            pricePaid: price
+            pricePaid: price,
+            at: Date.now()//nijasc-tpm: for how long a flip takes from buying to selling
         }
     }
 
@@ -462,3 +507,4 @@ class MessageHandler {
 }
 
 module.exports = MessageHandler;
+module.exports.flipText = flipText;//nijasc-tpm: for the checks in test/

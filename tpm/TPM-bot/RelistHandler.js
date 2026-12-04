@@ -58,6 +58,9 @@ class RelistHandler {
         this.gettingReady = false;
         this.forceRelist = new Set();//nijasc-tpm: expired auctions the dashboard asked to list again, whatever the config says
         this.panel = null;//nijasc-tpm: set by AhBot (Panel.js)
+        this.ledger = null;//nijasc-tpm: what each listed item cost (Ledger.js), set by AhBot
+        this.purchaseInfo = null;//nijasc-tpm: (auctionID) => what is known about that purchase
+        this.onLateSale = null;//nijasc-tpm: (name, price, itemUuid) for a sale found while collecting
         this.getReady();
 
         this.removeExpiredAuction = this.removeExpiredAuction.bind(this);
@@ -189,6 +192,8 @@ class RelistHandler {
                         totalSold += soldFor;
                         debug(soldLine);
                         debug(soldFor);
+                        //nijasc-tpm: it sold while the bot was away; there was no chat line to count it by
+                        try { if (this.onLateSale) this.onLateSale(itemName, soldFor, this.getItemUuid(auction)); } catch (e) { debug(`late sale: ${e}`); }
                         webhookMessage += `Collected \`${addCommasToNumber(soldFor)} coins\` for selling \`${itemName}\`\n`;
                     })
 
@@ -424,6 +429,13 @@ class RelistHandler {
             state.set(null);
             state.setAction();
             this.currentAuctions++;
+            if (this.ledger) {//nijasc-tpm: remember what it cost, for the real profit when it sells
+                const bought = this.purchaseInfo ? this.purchaseInfo(auctionID) : null;
+                this.ledger.listed({
+                    uuid: itemUuid, name: weirdItemName, tag: tag || (bought && bought.tag), price: listPrice,
+                    paid: bought ? bought.pricePaid : null, finder: bought ? bought.finder : null, bought: bought ? bought.at : null
+                });
+            }
             if (this.panel) this.panel.listed({ name: weirdItemName, tag: tag, uuid: itemUuid, price: listPrice, hours: listingTime, count: itemCount });//nijasc-tpm
 
             this.tpm.send(JSON.stringify({
@@ -937,6 +949,7 @@ class RelistHandler {
                     const price = onlyNumbers(priceLine);
                     debug(`Got item to remove! ${slot.slot}`);
                     bot.betterClick(slot.slot);
+                    if (this.ledger) this.ledger.unlisted(itemUuid);//nijasc-tpm: back with us, and it still cost what it cost
                     //sendDiscord(, bot.head, false)
                     if (relistExpired || this.forceRelist.delete(itemUuid)) {//nijasc-tpm: or asked for from the dashboard
                         try {
