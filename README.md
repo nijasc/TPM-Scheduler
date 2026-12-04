@@ -346,6 +346,17 @@ nijasc-tpm follows [semantic versioning](https://semver.org): `2.1.3` to `2.1.4`
   released together); *Look for updates now* on the Settings tab looks right away. *What's new*
   shows the changelog of everything since your version; *Update now* installs it. The scheduler and TPM
   restart (about a minute offline), the page reconnects by itself and you stay signed in.
+- **Everything at once**, also as a repair when something is off:
+
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/nijasc/TPM-Scheduler/main/update.sh | sudo bash
+  ```
+
+  (without `sudo` for an install in your home folder). It installs the newest nijasc-tpm over
+  the one that is there, even if that already is the newest, downloads the newest TPM, brings
+  the service files up to date and restarts once. The bot folder is not touched: `config.json5`,
+  `nijasc-tpm.json`, the Microsoft login, the Coflnet session, statistics, logs, the dashboard
+  password and the tunnel all stay as they are. `| sudo bash -s -- --no-tpm` leaves TPM alone.
 - **On the server**: `nijasc-tpm self-update` (with `sudo` for a system-wide install).
   `nijasc-tpm self-update --check` only looks. `--ref main` installs the development version.
 - `nijasc-tpm status` mentions a waiting update. Switch the check off with

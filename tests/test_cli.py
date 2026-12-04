@@ -860,3 +860,141 @@ class SelfUpdateTests(InstallBase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("does not match the checksum", result.stdout)
         self.assertEqual(self.version(), "nijasc-tpm 99.1.0")
+
+
+class UpdateScriptTests(InstallBase):
+    """update.sh: one command that reinstalls the newest nijasc-tpm, fetches the newest TPM
+    and restarts, and leaves the bot folder alone."""
+
+    def setUp(self):
+        super().setUp()
+        self.github = support.FakeGitHub()
+        self.addCleanup(self.github.close)
+        self.env["NIJASC_TPM_RELEASE_API"] = self.github.api
+        self.env["NIJASC_TPM_INSTALLER"] = str(REPO / "install.sh")      # never fetched from the network in tests
+        self.home = self.fake_home / "nijasc-tpm"                        # where a user install keeps the bot
+
+    def update(self, *args, env=None, piped=False):
+        environment = dict(self.env)
+        environment.update(env or {})
+        script = REPO / "update.sh"
+        if piped:
+            return subprocess.run(["bash", "-s", "--"] + list(args), input=script.read_text(), env=environment,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=180,
+                                  cwd=str(self.root))
+        return subprocess.run(["bash", str(script)] + list(args), env=environment, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=180)
+
+    def bot_folder(self):
+        support.configure(self.home)
+        (self.home / "SavedData").mkdir()
+        (self.home / "SavedData" / "panel-Notch.json").write_text("{}")
+        (self.home / ".minecraft").mkdir()
+        (self.home / ".minecraft" / "login.json").write_text("the saved Microsoft login")
+        return {path.relative_to(self.home).as_posix(): path.read_bytes()
+                for path in sorted(self.home.rglob("*")) if path.is_file()}
+
+    def test_nothing_installed_is_said_plainly(self):
+        result = self.update()
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("nijasc-tpm is not installed for", result.stdout)
+        self.assertIn("install.sh | bash", result.stdout)                 # and how to install instead
+        self.assertFalse(self.prefix.exists())                            # it did not install a second copy
+
+    def test_everything_is_updated_and_the_bot_folder_is_left_alone(self):
+        self.assertEqual(self.install("--no-setup").returncode, 0)
+        before = self.bot_folder()
+        marker = self.prefix / "app" / "nijasc_tpm" / "left-over-from-a-broken-copy.py"
+        marker.write_text("raise SystemExit('broken')\n")
+        result = self.update(piped=True)                                  # the way the README says to run it
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Copying the program from %s" % REPO, result.stdout)   # this checkout, nothing from the network
+        self.assertNotIn("Downloading nijasc-tpm", result.stdout)
+        self.assertIn("Installed now: %s" % __version__, result.stdout)
+        self.assertIn("nijasc-tpm: %s -> %s" % (__version__, __version__), result.stdout)
+        self.assertIn("Downloaded TPM 1.2.3", result.stdout)
+        self.assertIn("TPM: Downloaded TPM 1.2.3", result.stdout)
+        self.assertNotIn("Apply it with", result.stdout)
+        self.assertIn("were not touched", result.stdout)
+        self.assertFalse(marker.exists())                                 # the program was installed afresh
+        self.assertTrue((self.home / "TPM-1.2.3-linux").exists())
+        self.assertEqual(self.github.downloads, 1)
+        after = {name: (self.home / name).read_bytes() for name in before}
+        self.assertEqual(after, before)                                   # settings, login and data: byte for byte
+        self.assertFalse(list(self.prefix.glob("app.new")) + list(self.prefix.glob("app.old")))
+        self.assertEqual(list(Path(self.env.get("TMPDIR", "/tmp")).glob("nijasc-tpm-update.*")) if "TMPDIR" in self.env else [], [])
+        # a second run finds nothing newer and says so
+        result = self.update()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("TPM: TPM 1.2.3 is the newest version", result.stdout)
+        self.assertEqual(self.github.downloads, 1)
+
+    def test_tpm_can_be_left_as_it_is(self):
+        self.assertEqual(self.install("--no-setup").returncode, 0)
+        self.bot_folder()
+        result = self.update("--no-tpm")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Copying the program from %s" % REPO, result.stdout)
+        self.assertIn("TPM: left as it is (--no-tpm)", result.stdout)
+        self.assertEqual(self.github.api_calls, 0)
+        self.assertEqual(list(self.home.glob("TPM-*-linux")), [])
+
+    def test_trouble_with_tpm_does_not_undo_the_program_update(self):
+        self.assertEqual(self.install("--no-setup").returncode, 0)
+        self.bot_folder()
+        self.github.api_status = 503
+        result = self.update()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("TPM was not updated", result.stdout)
+        self.assertIn("TPM: not updated", result.stdout)
+        self.assertIn("nijasc-tpm: %s -> %s" % (__version__, __version__), result.stdout)
+        # and without a bot folder at all (installed, never set up) it still finishes
+        import shutil
+        shutil.rmtree(str(self.home))
+        result = self.update()
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("TPM: not updated", result.stdout)
+
+    def test_a_download_that_fails_keeps_the_old_version(self):
+        self.assertEqual(self.install("--no-setup").returncode, 0)
+        before = self.bot_folder()
+        bad = self.serve(b"this is not an archive")
+        result = self.update(env={"NIJASC_TPM_FORCE_DOWNLOAD": "1", "NIJASC_TPM_TARBALL_URL": bad})
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("not a gzip file", result.stdout)                    # what the stand-in served, not GitHub
+        self.assertIn("could not be installed", result.stdout)
+        self.assertIn("keeps running", result.stdout)
+        self.assertEqual(self.github.api_calls, 0)                         # it stopped there: TPM was not touched either
+        version = subprocess.run([str(self.launcher), "--version"], env=self.env, stdout=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual(version.stdout.strip(), "nijasc-tpm %s" % __version__)
+        self.assertEqual({name: (self.home / name).read_bytes() for name in before}, before)
+
+    def test_options(self):
+        self.assertEqual(self.install("--no-setup").returncode, 0)
+        result = self.update("--wipe-everything")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Unknown option", result.stdout)
+        for bad in ("../../etc", "a b", "x;rm"):
+            result = self.update("--ref", bad)
+            self.assertEqual(result.returncode, 1, bad)
+            self.assertIn("Invalid --ref", result.stdout)
+        result = self.update("--help")
+        self.assertEqual(result.returncode, 0)
+        self.assertIn("What it never touches: the bot folder.", result.stdout)
+        self.assertIn("--no-tpm", result.stdout)
+
+    def test_script_is_safe_to_pipe(self):
+        text = (REPO / "update.sh").read_text()
+        self.assertTrue(text.startswith("#!/usr/bin/env bash\n"))
+        self.assertIn("set -euo pipefail", text)
+        self.assertTrue(text.rstrip().endswith('main "$@"'))               # nothing runs before the whole file arrived
+        self.assertIn("--proto '=https'", text)
+        self.assertIn('NIJASC_TPM_NO_RESTART=1 bash "$installer" "${install_args[@]}" </dev/null', text)
+        self.assertIn("\"$LAUNCHER\" post-update </dev/null", text)
+        # it never deletes or writes inside the bot folder itself: only the temporary folder is removed
+        self.assertEqual(text.count("rm -rf"), 1)
+        self.assertIn("trap 'rm -rf \"$WORK\"' EXIT", text)
+        self.assertEqual(subprocess.run(["bash", "-n", str(REPO / "update.sh")]).returncode, 0)
+        # what the README tells people to run is this file
+        readme = (REPO / "README.md").read_text()
+        self.assertIn("curl -fsSL https://raw.githubusercontent.com/nijasc/TPM-Scheduler/main/update.sh | sudo bash", readme)
