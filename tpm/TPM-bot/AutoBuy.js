@@ -44,13 +44,17 @@ class AutoBuy {
         const { webhook, bot, ws, state, packets } = this;
         let firstGui;
 
+        //nijasc-tpm: menus that were opened to look at them (to record them, to read the list of
+        //auctions) or for Coflnet's verification bid are not flips. Nothing in them is bought.
+        const handsOff = () => state.get() === 'verifying' || state.get() === 'checking';
+
         bot._client.on('open_window', async (window) => {
             const windowID = window.windowId;
             const nextWindowID = windowID === 100 ? 1 : windowID + 1;
             const windowName = windowTitle(window.windowTitle);
             debug(`Got new window ${windowName}, ${windowID} ${this.fromCoflSocket}`);
             packets.confirmClick(windowID);
-            if (windowName === 'BIN Auction View' && state.get() !== 'listing') {
+            if (windowName === 'BIN Auction View' && state.get() !== 'listing' && !handsOff()) {
                 const finderCheck = this.recentFinder === "USER" && skipUser;
                 const skinCheck = isSkin(this.recentName) && skipSkins;
                 const profitCheck = this.recentProfit > skipMinProfit;
@@ -204,7 +208,7 @@ class AutoBuy {
                         break;
                 }
 
-            } else if (windowName === 'Confirm Purchase' && state.get() !== 'verifying') {
+            } else if (windowName === 'Confirm Purchase' && !handsOff()) {
                 let confirmAt = Date.now() - firstGui;
                 state.setAction(firstGui);
                 logmc(`§6[§bTPM§6] §3Confirm at ${confirmAt}ms`);
@@ -215,7 +219,7 @@ class AutoBuy {
                     await bot.waitForTicks(5);
                 }
                 state.set(null);
-            } else if (windowName === 'Auction View' && state.get() !== 'verifying') {//failsafe if they have normal auctions turned on
+            } else if (windowName === 'Auction View' && !handsOff()) {//failsafe if they have normal auctions turned on
                 let item = itemKind(await this.itemLoad(29));
                 if (item === "gold_nugget" && state.get() == 'expired') {
                     bot.betterClick(29);

@@ -1308,7 +1308,7 @@ class TpmSourceTests(unittest.TestCase):
         sys.path.insert(0, str(support.REPO / "tests"))
         import jscheck
 
-        self.assertGreaterEqual(len(self.sources()), 17)
+        self.assertGreaterEqual(len(self.sources()), 24)
         for path in self.sources():
             self.assertNotIn("node_modules", path.parts)
             try:
@@ -1401,7 +1401,12 @@ class TpmSourceTests(unittest.TestCase):
         self.assertEqual(ahbot.count("new CoflVerifier(bot, state, island, coflSocket)"), 1)
         # while it bids, the buying code keeps its hands off the menus
         autobuy = (self.TPM / "TPM-bot" / "AutoBuy.js").read_text(encoding="utf-8")
-        self.assertEqual(autobuy.count("state.get() !== 'verifying'"), 2)
+        self.assertIn("const handsOff = () => state.get() === 'verifying' || state.get() === 'checking';", autobuy)
+        # all three menus the buying code acts on: the auction, its confirmation, an auction with bids
+        for menu in ("if (windowName === 'BIN Auction View' && state.get() !== 'listing' && !handsOff()) {",
+                     "} else if (windowName === 'Confirm Purchase' && !handsOff()) {",
+                     "} else if (windowName === 'Auction View' && !handsOff()) {"):
+            self.assertIn(menu, autobuy, menu)
         self.assertTrue((self.TPM / "test" / "verify.test.js").exists())
         build = (support.REPO / ".github" / "actions" / "build-tpm" / "action.yml").read_text()
         self.assertIn('"$GITHUB_WORKSPACE"/tpm/test/*.test.js', build)
@@ -1466,6 +1471,29 @@ class TpmSourceTests(unittest.TestCase):
         relist = (self.TPM / "TPM-bot" / "RelistHandler.js").read_text(encoding="utf-8")
         self.assertIn("if (relistExpired || this.forceRelist.delete(itemUuid)) {", relist)
         self.assertNotIn("console.log(", relist)
+
+    def test_menus_can_be_recorded_for_the_checks(self):
+        recorder = (self.TPM / "TPM-bot" / "Recorder.js").read_text(encoding="utf-8")
+        # recording reads; the one thing it sends is the command it was given
+        self.assertEqual(recorder.count("bot.chat("), 1)
+        for forbidden in ("betterClick", "clickSlot", "queueAdd", "editSign"):
+            self.assertNotIn(forbidden, recorder, forbidden)
+        self.assertIn("if (state.get() === 'checking') state.set(null);", recorder)
+        self.assertIn("const data = scrub(snapshot(window, now), this.name);", recorder)      # the bot's own name is taken out
+        panel_js = (self.TPM / "TPM-bot" / "Panel.js").read_text(encoding="utf-8")
+        self.assertIn("if (action === 'record' && this.recorder) {", panel_js)
+        self.assertIn('"recordMenus": false,', (self.TPM / "config.js").read_text(encoding="utf-8"))
+        # every recording in test/menus is checked, and the example says what it is
+        menus = self.TPM / "test" / "menus"
+        files = sorted(path.name for path in menus.glob("*.json"))
+        self.assertIn("example-manage-auctions.json", files)
+        for name in files:
+            data = json.loads((menus / name).read_text(encoding="utf-8"))
+            self.assertEqual(data["v"], 1, name)
+            self.assertEqual(len(data["slots"]), data["inventoryStart"], name)
+        self.assertIn("Written by hand", json.loads((menus / "example-manage-auctions.json").read_text(encoding="utf-8"))["note"])
+        checks = (self.TPM / "test" / "menus.test.js").read_text(encoding="utf-8")
+        self.assertIn("for (const file of FILES) {", checks)
 
     def test_relist_start_up_check_runs_once(self):
         relist = (self.TPM / "TPM-bot" / "RelistHandler.js").read_text(encoding="utf-8")

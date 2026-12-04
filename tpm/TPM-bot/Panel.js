@@ -5,6 +5,7 @@ const { logmc, debug } = require('../logger.js');
 const { config } = require('../config.js');
 const { nbtOf, legacyItem, describeWindow } = require('./Compat.js');
 const { sleep, betterOnce, getWindowName, getSlotLore, noColorCodes, normalTime } = require('./Utils.js');
+const { Recorder } = require('./Recorder.js');
 
 // nijasc-tpm: what the dashboard shows about an account, and what it can ask the bot to do.
 //
@@ -24,6 +25,7 @@ const { sleep, betterOnce, getWindowName, getSlotLore, noColorCodes, normalTime 
 //     /nt relist           collect every expired auction and list it again
 //     /nt sell all         list everything in the inventory that can be sold
 //     /nt sell 9:1a2b3c4d  list the item in slot 9, if it still is the one that was shown
+//     /nt record ...       write menus down for the tests (see Recorder.js)
 //
 // Rules this file keeps:
 //   - the bot is only taken while it is idle on its island, and always given back
@@ -270,6 +272,12 @@ class Panel {
         this.lastScan = 0;
         this.timers = [];
         this.onSettings = this.onSettings.bind(this);
+        this.recorder = null;
+        try {
+            this.recorder = new Recorder(bot, this.name, state, island, { pause: this.pause, folder: options.folder ? path.join(options.folder, 'menus') : undefined });
+        } catch (e) {
+            debug(`Could not start the menu recorder: ${e}`);
+        }
         this.watchState();
         try {
             coflSocket.getWs().on('jsonSettings', this.onSettings);
@@ -573,7 +581,12 @@ class Panel {
             if (action === 'refresh') return await this.refresh();
             if (action === 'relist') return await this.relistExpired();
             if (action === 'sell') return await this.sellInventory(words);
-            logmc(`§6[§bTPM§6] §c/nt knows: refresh, relist, sell all, sell <slot:id> ...`);
+            if (action === 'record' && this.recorder) {
+                const answer = await this.recorder.command(words);
+                this.note(answer.text, answer.ok);
+                return answer.ok;
+            }
+            logmc(`§6[§bTPM§6] §c/nt knows: refresh, relist, sell all, sell <slot:id> ..., record`);
         } catch (e) {
             this.busy = false;
             this.note(`That did not work: ${e && e.message ? e.message : e}`, false);

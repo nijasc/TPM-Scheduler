@@ -51,6 +51,10 @@ Changes are made in ordinary commits with the scope `tpm` (`fix(tpm): …`), so
   minus Hypixel's fees minus the cost. A sale that happened while the bot was away is reported
   as `Flip collected` when its coins are collected on the next start. The ledger only counts;
   it never clicks.
+- **Menus can be recorded** (`TPM-bot/Recorder.js`): `/nt record /ah` opens a menu with that
+  command and writes it down exactly as the server sent it; `/nt record on` does so for every
+  menu the bot opens. The files land in `SavedData/menus/` and, copied into
+  [`test/menus/`](test/menus), become what the checks run against.
 - **A stuck bot frees itself.** A state that has not changed for two minutes (four while getting
   ready) is cleared and the open menu closed. Before, a menu that never opened left the bot in
   "expired" or "getting ready" until it was restarted, and it bought nothing meanwhile.
@@ -87,7 +91,14 @@ on 26.1 (its last release on npm, 4.39.0, cannot); `package.json` names that com
 writes itself (clicks, sign input) through the real 26.1 protocol definition.
 `test/verify.test.js` and `test/panel.test.js` play Hypixel's menus to the verification bid and
 to the dashboard's commands, and check above all what they refuse to do when a menu is not what
-it must be. CI runs all of them before every build; a failure stops the build.
+it must be. `test/ledger.test.js` checks the arithmetic of fees and profit. CI runs all of them
+before every build; a failure stops the build.
+
+Those played menus are written from memory of what Hypixel's menus look like. A wrong memory
+passes the check and fails on the server. `test/menus.test.js` therefore runs TPM's readers
+over every file in [`test/menus/`](test/menus), which are meant to be recordings of the real
+thing (`/nt record`). Right now that folder holds one example written by hand; each real
+recording that replaces it turns a belief into a check.
 
 What those checks cannot show is how Hypixel's own menus behave on 26.1: whether its items carry
 their data where expected, whether a menu still answers a click the same way. That only shows on

@@ -337,6 +337,20 @@ function legacyItem(item) {
     };
 }
 
+/* An item's data exactly as it arrived, for a recording of a menu (Recorder.js) ... */
+function rawItem(item) {
+    return { components: Array.isArray(item.components) ? item.components : null, legacy: item.nbt || null };
+}
+
+/* ... and a recorded item back into the shape mineflayer hands out, for the checks in test/. */
+function itemFromRaw(entry, slot) {
+    return {
+        type: entry.type === undefined || entry.type === null ? 1 : entry.type, count: Number(entry.count) || 1, metadata: entry.metadata || 0,
+        nbt: entry.legacy || null, name: String(entry.name || ''), displayName: String(entry.name || ''), stackSize: 64, slot: slot,
+        components: Array.isArray(entry.components) ? entry.components : []
+    };
+}
+
 /* Say something or run a command. */
 function sendChat(bot, text) {
     try {
@@ -348,4 +362,4 @@ function sendChat(bot, text) {
     }
 }
 
-module.exports = { MINECRAFT_VERSION, setup, windowTitle, plainText, legacyText, isChat, itemKind, nbtOf, legacyWindow, reasonText, clickSlot, writeSign, sendChat, clickCommand, describeWindow, whereThrown, legacyItem };
+module.exports = { MINECRAFT_VERSION, setup, windowTitle, plainText, legacyText, isChat, itemKind, nbtOf, legacyWindow, reasonText, clickSlot, writeSign, sendChat, clickCommand, describeWindow, whereThrown, legacyItem, rawItem, itemFromRaw };

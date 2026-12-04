@@ -1,0 +1,308 @@
+{
+ "v": 1,
+ "note": "Written by hand to show the format. It is what TPM believes this menu looks like, not what Hypixel sent. Replace it with a recording made by '/nt record' on the server.",
+ "at": "2026-12-04T18:00:00.000Z",
+ "title": "Manage Auctions",
+ "rawTitle": {
+  "type": "string",
+  "value": "Manage Auctions"
+ },
+ "type": "minecraft:generic_9x3",
+ "inventoryStart": 27,
+ "slots": [
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  {
+   "slot": 10,
+   "name": "diamond_sword",
+   "count": 1,
+   "type": 1,
+   "metadata": 0,
+   "components": [
+    {
+     "type": "custom_name",
+     "data": {
+      "type": "string",
+      "value": "§6Hyperion"
+     }
+    },
+    {
+     "type": "lore",
+     "data": [
+      {
+       "type": "string",
+       "value": "§7Damage: §c+260"
+      },
+      {
+       "type": "string",
+       "value": ""
+      },
+      {
+       "type": "string",
+       "value": "§8-----------------"
+      },
+      {
+       "type": "string",
+       "value": "§7Seller: §bPlayer"
+      },
+      {
+       "type": "string",
+       "value": "§7Buy it now: §61,250,000 coins"
+      },
+      {
+       "type": "string",
+       "value": ""
+      },
+      {
+       "type": "string",
+       "value": "§7Ends in: §e5h 30m 10s"
+      },
+      {
+       "type": "string",
+       "value": ""
+      },
+      {
+       "type": "string",
+       "value": "§eClick to inspect!"
+      }
+     ]
+    },
+    {
+     "type": "custom_data",
+     "data": {
+      "type": "compound",
+      "value": {
+       "id": {
+        "type": "string",
+        "value": "HYPERION"
+       },
+       "uuid": {
+        "type": "string",
+        "value": "aaaa1111-2222-3333-4444-555566667777"
+       }
+      }
+     }
+    }
+   ],
+   "legacy": null,
+   "says": {
+    "name": "Hyperion",
+    "lore": [
+     "Damage: +260",
+     "",
+     "-----------------",
+     "Seller: Player",
+     "Buy it now: 1,250,000 coins",
+     "",
+     "Ends in: 5h 30m 10s",
+     "",
+     "Click to inspect!"
+    ]
+   }
+  },
+  {
+   "slot": 11,
+   "name": "golden_axe",
+   "count": 1,
+   "type": 1,
+   "metadata": 0,
+   "components": [
+    {
+     "type": "custom_name",
+     "data": {
+      "type": "string",
+      "value": "§5Treecapitator"
+     }
+    },
+    {
+     "type": "lore",
+     "data": [
+      {
+       "type": "string",
+       "value": "§7Seller: §bPlayer"
+      },
+      {
+       "type": "string",
+       "value": "§7Sold for: §6900,000 coins"
+      },
+      {
+       "type": "string",
+       "value": "§7Buyer: §a[VIP] Someone"
+      },
+      {
+       "type": "string",
+       "value": ""
+      },
+      {
+       "type": "string",
+       "value": "§7Status: §aSold!"
+      },
+      {
+       "type": "string",
+       "value": ""
+      },
+      {
+       "type": "string",
+       "value": "§eClick to collect coins!"
+      }
+     ]
+    },
+    {
+     "type": "custom_data",
+     "data": {
+      "type": "compound",
+      "value": {
+       "id": {
+        "type": "string",
+        "value": "TREECAPITATOR_AXE"
+       },
+       "uuid": {
+        "type": "string",
+        "value": "bbbb1111-2222-3333-4444-555566667777"
+       }
+      }
+     }
+    }
+   ],
+   "legacy": null,
+   "says": {
+    "name": "Treecapitator",
+    "lore": [
+     "Seller: Player",
+     "Sold for: 900,000 coins",
+     "Buyer: [VIP] Someone",
+     "",
+     "Status: Sold!",
+     "",
+     "Click to collect coins!"
+    ]
+   }
+  },
+  {
+   "slot": 12,
+   "name": "bow",
+   "count": 1,
+   "type": 1,
+   "metadata": 0,
+   "components": [
+    {
+     "type": "custom_name",
+     "data": {
+      "type": "string",
+      "value": "§6Terminator"
+     }
+    },
+    {
+     "type": "lore",
+     "data": [
+      {
+       "type": "string",
+       "value": "§7Seller: §bPlayer"
+      },
+      {
+       "type": "string",
+       "value": "§7Buy it now: §62,000,000 coins"
+      },
+      {
+       "type": "string",
+       "value": ""
+      },
+      {
+       "type": "string",
+       "value": "§7Status: §cExpired!"
+      },
+      {
+       "type": "string",
+       "value": ""
+      },
+      {
+       "type": "string",
+       "value": "§eClick to collect item!"
+      }
+     ]
+    },
+    {
+     "type": "custom_data",
+     "data": {
+      "type": "compound",
+      "value": {
+       "id": {
+        "type": "string",
+        "value": "TERMINATOR"
+       },
+       "uuid": {
+        "type": "string",
+        "value": "cccc1111-2222-3333-4444-555566667777"
+       }
+      }
+     }
+    }
+   ],
+   "legacy": null,
+   "says": {
+    "name": "Terminator",
+    "lore": [
+     "Seller: Player",
+     "Buy it now: 2,000,000 coins",
+     "",
+     "Status: Expired!",
+     "",
+     "Click to collect item!"
+    ]
+   }
+  },
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  null,
+  {
+   "slot": 22,
+   "name": "arrow",
+   "count": 1,
+   "type": 1,
+   "metadata": 0,
+   "components": [
+    {
+     "type": "custom_name",
+     "data": {
+      "type": "string",
+      "value": "§aGo Back"
+     }
+    },
+    {
+     "type": "lore",
+     "data": [
+      {
+       "type": "string",
+       "value": "§7To Auction House"
+      }
+     ]
+    }
+   ],
+   "legacy": null,
+   "says": {
+    "name": "Go Back",
+    "lore": [
+     "To Auction House"
+    ]
+   }
+  },
+  null,
+  null,
+  null,
+  null
+ ]
+}

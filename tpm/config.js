@@ -143,6 +143,10 @@ const defaultConfig = `{
     //two seconds, during which flips wait. 0 = only when you press Refresh on the dashboard.
     "panelRefreshMinutes": 30,
 
+    //Write down every menu the bot opens, into SavedData/menus. For people who work on TPM itself: the
+    //recordings are what its checks run against. The same can be switched on and off with "/nt record on".
+    "recordMenus": false,
+
     //Remote control through a TPM backend (the Discord bot of the original TPM). Leave this empty:
     //whoever runs the server you put here is sent your webhook and can control this bot.
     //Example: "wss://example.com:1241"
