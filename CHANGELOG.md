@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.8.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.7.1...v2.8.0) (2026-12-04)
+
+
+### Features
+
+* **dashboard:** what each auction cost, and a Cut button next to it ([29dcee9](https://github.com/nijasc/TPM-Scheduler/commit/29dcee9f48a2ff7f3bc3c175ccc70c5d4b4d6b2b))
+* price cuts for auctions that do not sell ([29dcee9](https://github.com/nijasc/TPM-Scheduler/commit/29dcee9f48a2ff7f3bc3c175ccc70c5d4b4d6b2b))
+* **tpm:** cut prices on a schedule (off until set) ([29dcee9](https://github.com/nijasc/TPM-Scheduler/commit/29dcee9f48a2ff7f3bc3c175ccc70c5d4b4d6b2b))
+
+
+### Bug Fixes
+
+* **dashboard:** the inventory is not part of total worth ([29dcee9](https://github.com/nijasc/TPM-Scheduler/commit/29dcee9f48a2ff7f3bc3c175ccc70c5d4b4d6b2b))
+
 ## [2.7.1](https://github.com/nijasc/TPM-Scheduler/compare/v2.7.0...v2.7.1) (2026-12-04)
 
 
