@@ -38,6 +38,7 @@
   /* chart series (validated pair: colour-blind separation and contrast) */
   --series-1: #257de0;
   --series-2: #f47230;
+  --series-3: #009e73;
 
   --console-bg: 240 10% 3.9%;
   --console-fg: 0 0% 90%;
@@ -78,6 +79,7 @@
 
   --series-1: #338ced;
   --series-2: #e76624;
+  --series-3: #1fb38a;
 
   --console-bg: 240 6% 7%;
   --shadow: 0 1px 2px 0 rgb(0 0 0 / 0.4);
@@ -389,6 +391,7 @@ textarea.code { font-size: 13px; min-height: 420px; white-space: pre; overflow: 
 .tooltip .key { width: 12px; height: 3px; border-radius: 2px; flex: none; }
 .tooltip .key.s1 { background: var(--series-1); }
 .tooltip .key.s2 { background: var(--series-2); }
+.tooltip .key.s3 { background: var(--series-3); }
 .empty { color: hsl(var(--muted-foreground)); text-align: center; padding: 28px 12px; font-size: 13px; }
 
 /* ---------------------------------------------------------------- table */
@@ -523,6 +526,19 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .linechart .axis-text { fill: hsl(var(--muted-foreground)); font-size: 11px; font-variant-numeric: tabular-nums; }
 .linechart .series-line { fill: none; stroke: var(--series-1); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .linechart .series-area { fill: var(--series-1); opacity: 0.1; stroke: none; }
+/* further lines differ in colour and in how they are drawn, so that colour is never the only sign */
+.linechart .series-line.s2 { stroke: var(--series-2); stroke-width: 1.75; stroke-dasharray: 7 4; }
+.linechart .series-line.s3 { stroke: var(--series-3); stroke-width: 1.75; stroke-dasharray: 2 4; }
+/* a legend whose entries switch their line on and off */
+.legend.toggles { flex-wrap: wrap; gap: 6px 14px; }
+.legend-item { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 12px; color: hsl(var(--foreground)); }
+.legend-item .line { width: 18px; height: 0; margin: 0; border-radius: 0; border-top: 2px solid var(--series-1); background: none; }
+.legend-item .line.s2 { border-top: 2px dashed var(--series-2); }
+.legend-item .line.s3 { border-top: 2px dotted var(--series-3); }
+.legend-item.toggle { padding: 3px 8px; border: 1px solid hsl(var(--border)); border-radius: 999px; background: transparent; cursor: pointer; }
+.legend-item.toggle[aria-pressed="false"] { color: hsl(var(--muted-foreground)); }
+.legend-item.toggle[aria-pressed="false"] .line { opacity: 0.45; }
+.legend-item.toggle[aria-pressed="true"] { background: hsl(var(--secondary)); }
 .linechart .hair { stroke: hsl(var(--muted-foreground)); stroke-width: 1; }
 .linechart .dot { fill: var(--series-1); stroke: hsl(var(--card)); stroke-width: 2; }
 .linechart .hit { fill: transparent; cursor: crosshair; }

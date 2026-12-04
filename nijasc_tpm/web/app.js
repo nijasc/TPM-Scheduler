@@ -175,7 +175,7 @@
     wizard: null, wizardModel: null,   // first-time set-up: the step shown (null = not running) and what was typed
     net: { data: null, at: 0, range: 'recent', table: false, loading: false, error: '' },
     items: { data: null, at: 0, loading: false, error: '', selected: {} },   // selected: account -> Set of inventory keys
-    worth: { data: null, at: 0, loading: false, span: '2d' },
+    worth: { data: null, at: 0, loading: false, span: '2d', lines: { purse: false, auctions: false } },
   };
   const now = () => Date.now() / 1000 + S.offset;
   const app = document.getElementById('app');
@@ -578,7 +578,7 @@
     });
 
     if (st.money && Date.now() - S.worth.at > 300000) loadWorth();
-    keyed(view, 'worth', st.money ? [S.worth.at, S.worth.span] : null, () => (st.money ? worthCard() : h('div', { hidden: true })));
+    keyed(view, 'worth', st.money ? [S.worth.at, S.worth.span, S.worth.lines] : null, () => (st.money ? worthCard() : h('div', { hidden: true })));
     keyed(view, 'profit', stats.profit, () => (stats.profit && (stats.profit.month.sold || st.money) ? profitCard(stats.profit) : h('div', { hidden: true })));
     keyed(view, 'chart', [stats.days, S.chartAsTable], () => chartCard(stats.days));
     keyed(view, 'recent', stats.recent, () => recentCard(stats.recent, true));
@@ -1306,7 +1306,7 @@
     for (const [key, value] of Object.entries(attrs || {})) {
       if (value !== null && value !== undefined) el.setAttribute(key, String(value));
     }
-    for (const child of children.flat()) if (child) el.appendChild(child);
+    for (const child of children.flat(2)) if (child) el.appendChild(child);
     return el;
   }
 
@@ -1420,6 +1420,13 @@
     const W = 600, H = 190, left = 46, right = 12, top = 12, bottom = 26;
     const t0 = samples[0].t, t1 = Math.max(samples[samples.length - 1].t, t0 + 1);
     const values = known.map((sample) => Number(sample[spec.key]));
+    // Further lines (spec.extra: [{ key, cls }]) share the axis, so it has to hold their values too.
+    const extra = spec.extra || [];
+    for (const series of extra) {
+      for (const sample of samples) {
+        if (sample[series.key] !== null && sample[series.key] !== undefined) values.push(Number(sample[series.key]));
+      }
+    }
     const least = Math.min(...values), most = Math.max(...values);
     // floor 'auto': the axis follows the data instead of starting at zero, so that a change of
     // one percent in a large number can be seen at all.
@@ -1445,6 +1452,17 @@
     }
     closeArea();
 
+    const extraLines = extra.map((series) => {
+      let path = '', joined = false;
+      for (const sample of samples) {
+        const value = sample[series.key];
+        if (value === null || value === undefined) { joined = false; continue; }
+        path += (joined ? 'L' : 'M') + px(sample.t) + ' ' + py(Number(value));
+        joined = true;
+      }
+      return svgEl('path', { class: 'series-line ' + series.cls, d: path });
+    });
+
     const ticks = [low, low + span / 2, high];
     const grid = ticks.map((tick) => svgEl('line', { class: 'grid-line', x1: left, x2: W - right, y1: py(tick), y2: py(tick) }));
     const labels = ticks.map((tick) => {
@@ -1464,10 +1482,10 @@
     const hit = svgEl('rect', { class: 'hit', x: left, y: top, width: W - left - right, height: base - top });
     const svg = svgEl('svg', { class: 'linechart', viewBox: '0 0 ' + W + ' ' + H, role: 'img',
       'aria-label': spec.title + (spec.range || (day ? ' over the last 24 hours' : ' over the last 2 hours')) + ', latest ' + show(latest) },
-      grid, labels, startLabel, endLabel, spec.area === false ? null : svgEl('path', { class: 'series-area', d: area }), svgEl('path', { class: 'series-line', d: line }), dots, hair, marker, hit);
+      grid, labels, startLabel, endLabel, spec.area === false ? null : svgEl('path', { class: 'series-area', d: area }), extraLines, svgEl('path', { class: 'series-line', d: line }), dots, hair, marker, hit);
 
     const tip = h('div', { class: 'tooltip', hidden: true });
-    const wrap = h('div', { class: 'chart' }, svg, tip);
+    const wrap = h('div', { class: 'stack' }, h('div', { class: 'chart' }, svg, tip), spec.below || null);
     const hide = () => { tip.hidden = true; hair.setAttribute('visibility', 'hidden'); marker.setAttribute('visibility', 'hidden'); };
     hit.addEventListener('pointerleave', hide);
     hit.addEventListener('pointermove', (event) => {
@@ -1511,6 +1529,8 @@
 
   /* Total worth as a line. The axis does not start at zero: what matters is whether the
      line rises, and against hundreds of millions a day's change would be flat. */
+  const WORTH_LINES = [['purse', 'Purse', 's2'], ['auctions', 'Auction items', 's3']];
+
   function worthCard() {
     const span = WORTH_SPANS.find((entry) => entry[0] === S.worth.span) || WORTH_SPANS[0];
     const controls = h('div', { class: 'row hide-sm' }, WORTH_SPANS.map(([id, label]) =>
@@ -1519,16 +1539,25 @@
     const all = S.worth.data ? S.worth.data.samples : [];
     const samples = all.filter((sample) => sample.t >= now() - span[2]);
     const long = span[2] > 2 * 86400;
-    const part = (label, value) => h('div', { class: 'tip-row' }, h('span', { class: 'key' }), h('b', { text: fmt.coins(value) }), label);
+    const shown = WORTH_LINES.filter(([key]) => S.worth.lines[key]);
+    // The legend is the switch: the total is always drawn, the two parts it is made of on request.
+    const legend = h('div', { class: 'legend toggles' },
+      h('span', { class: 'legend-item' }, h('i', { class: 'line s1' }), 'Total'),
+      WORTH_LINES.map(([key, label, cls]) => h('button', { type: 'button', class: 'legend-item toggle', 'aria-pressed': String(Boolean(S.worth.lines[key])),
+        title: (S.worth.lines[key] ? 'Hide' : 'Show') + ' the line for ' + label.toLowerCase(),
+        onclick: () => { S.worth.lines[key] = !S.worth.lines[key]; updateView(); } }, h('i', { class: 'line ' + cls }), label)));
     return lineChartCard({
-      title: 'Worth over time', key: 'total', floor: 'auto', area: false, controls: controls,
+      title: 'Worth over time', key: 'total', floor: 'auto', area: false, controls: controls, below: legend,
+      extra: shown.map(([key, label, cls]) => ({ key: key, cls: cls })),
       help: 'The purse plus everything on the auction house at its asking price, written down every ten minutes while the bot is online.',
       empty: 'Nothing written down yet. The first point appears a few minutes after an account is online, the line with the second.',
       range: ' over the last ' + span[1],
       format: (value) => fmt.coins(value) + ' coins',
       tick: (value) => fmt.coins(value),
       clock: (stamp) => new Date(stamp * 1000).toLocaleString([], long ? { month: 'short', day: 'numeric' } : { weekday: 'short', hour: '2-digit', minute: '2-digit' }),
-      detail: (sample) => [part('purse', sample.purse), part('auctions', sample.auctions)],
+      // both parts are in the tooltip whether their line is drawn or not; a drawn one gets its colour
+      detail: (sample) => WORTH_LINES.map(([key, label, cls]) => h('div', { class: 'tip-row' },
+        h('span', { class: 'key' + (S.worth.lines[key] ? ' ' + cls : '') }), h('b', { text: fmt.coins(sample[key]) }), label.toLowerCase())),
     }, samples, long);
   }
 

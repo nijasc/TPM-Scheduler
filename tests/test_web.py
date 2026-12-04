@@ -819,10 +819,18 @@ class StaticFileTests(unittest.TestCase):
         text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
         card = text[text.index("function worthCard()"):text.index("function linksCard(")]
         self.assertIn("title: 'Worth over time', key: 'total', floor: 'auto', area: false,", card)
+        # the total is always drawn; its two parts are lines that can be switched on, and are off at first
+        lines = re.search(r"const WORTH_LINES = (\[\[.*?\]\]);", text).group(1)
+        self.assertEqual(re.findall(r"\['(\w+)', '([^']+)', '(\w+)'\]", lines), [("purse", "Purse", "s2"), ("auctions", "Auction items", "s3")])
         for field in ("purse", "auctions"):
-            self.assertIn("sample.%s" % field, card)
             self.assertIn(field, worth.FIELDS)
-        self.assertNotIn("sample.inventory", card)                     # the inventory is not part of the worth
+        self.assertIn("lines: { purse: false, auctions: false }", text)
+        self.assertIn("extra: shown.map(", card)
+        self.assertIn("'aria-pressed': String(Boolean(S.worth.lines[key]))", card)
+        self.assertNotIn("inventory", card)                            # the inventory is not part of the worth
+        styles = (webapp.WEB_ROOT / "app.css").read_text(encoding="utf-8")
+        for needle in (".linechart .series-line.s2 {", ".linechart .series-line.s3 {", "--series-3:", "stroke-dasharray"):
+            self.assertIn(needle, styles, needle)
         self.assertIn("S.worth.data = await api('/api/worth');", text)
         # the chart it is drawn with still serves the Network tab the way it did
         chart = text[text.index("function lineChartCard(spec, samples, day)"):text.index("const WORTH_SPANS")]
