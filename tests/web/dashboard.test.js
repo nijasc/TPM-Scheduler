@@ -569,7 +569,7 @@ test('the public report shows numbers and charts, and nothing that says whose th
 });
 
 test('a report with nothing known yet, and no report at all', async () => {
-    const empty = { v: 1, span: 'today', spans: [['today', 'Today'], ['7d', '7 days'], ['30d', '30 days']], at: 1800000000, since: 1799950000,
+    const empty = { v: 1, span: 'today', spans: [['today', 'Today'], ['7d', '7 days'], ['30d', '30 days']], at: 1800000000,
         totals: { profit: null, per_hour: null, seconds: 0, worth: null, start: null, bought: 0, sold: 0, earned: 0 },
         line: [], days: [{ day: '2027-01-15', bought: 0, sold: 0, earned: 0 }], accounts: [{ n: 1, rank: null, worth: null, profit: null, per_hour: null, seconds: 0, bought: 0, sold: 0 }] };
     let page = await publicPage(empty);

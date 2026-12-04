@@ -126,7 +126,6 @@ def build(instances: Sequence[Any], span: str, now: Optional[float] = None) -> D
         "span": span,
         "spans": [list(entry) for entry in SPANS],
         "at": int(now) // 60 * 60,
-        "since": int(whole["since"]) // 60 * 60,
         "totals": {
             "profit": rounded(whole["profit"]),
             "per_hour": rounded(whole["per_hour"]),

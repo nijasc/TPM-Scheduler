@@ -99,9 +99,9 @@ class PublicReportTests(WebBase):
         self.assertEqual((await self.call("POST", "/api/settings", {"changes": {"public_report": True}}))[0], 200)
         status, data, _ = await self.call("GET", "/api/public?span=7d", cookie="")
         self.assertEqual(status, 200)
-        self.assertEqual(sorted(data), ["accounts", "at", "days", "line", "since", "span", "spans", "totals", "v"])
+        self.assertEqual(sorted(data), ["accounts", "at", "days", "line", "span", "spans", "totals", "v"])
         self.assertEqual(sorted(data["totals"]), ["bought", "earned", "per_hour", "profit", "seconds", "sold", "start", "worth"])
-        self.assertEqual((data["span"], data["at"] % 60, data["since"] % 60), ("7d", 0, 0))
+        self.assertEqual((data["span"], data["at"] % 60), ("7d", 0))
         # the sums: three significant digits, never the coin
         worth_first = first.money()["total"]
         self.assertEqual(data["totals"]["start"], report.rounded(100_000_000 + 55_555_555))
