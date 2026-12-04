@@ -43,6 +43,7 @@ NOT_COPIED = ("igns", "session", "autoRotate")
 _MAIN_FILES = (TPM_CONFIG_NAME, TPM_CONFIG_NAME + ".broken")
 _MAIN_FOLDERS = ("logs", "SavedData", ".minecraft")
 _MAIN_RUNTIME = ("stats.json", "worth.json", "network.json", "flipping.json", "console.log", "console.log.1", "console.log.2")
+_MAIN_RUNTIME_FOLDERS = ("screens",)        # the pictures of what the bot saw
 
 
 class AccountError(ValueError):
@@ -177,6 +178,10 @@ def remove(paths: Paths, ident: str) -> None:
         for name in _MAIN_RUNTIME:
             with contextlib.suppress(OSError):
                 (paths.runtime / name).unlink()
+        for name in _MAIN_RUNTIME_FOLDERS:
+            target = paths.runtime / name
+            if target.is_dir() and not target.is_symlink():
+                shutil.rmtree(str(target), ignore_errors=True)
         return
     if not ID_RE.match(ident):
         raise AccountError("'%s' is not the name of an account folder" % ident[:40])

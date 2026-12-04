@@ -141,8 +141,11 @@ class AccountFolderTests(unittest.TestCase):
         (self.paths.runtime / "stats.json").write_text("{}")
         (self.paths.runtime / "console.log").write_text("x")
         (self.paths.runtime / "web-secrets.json").write_text("{}")
+        (self.paths.runtime / "screens").mkdir()
+        (self.paths.runtime / "screens" / "1800000000a.json").write_text("{}")
         accounts.remove(self.paths, "main")
-        for gone in ("config.json5", "logs", "SavedData", ".minecraft", ".nijasc-tpm/stats.json", ".nijasc-tpm/console.log"):
+        for gone in ("config.json5", "logs", "SavedData", ".minecraft", ".nijasc-tpm/stats.json", ".nijasc-tpm/console.log",
+                     ".nijasc-tpm/screens"):
             self.assertFalse((self.home / gone).exists(), gone)
         self.assertTrue(self.paths.settings.exists())                                # nijasc-tpm's own settings
         self.assertTrue(program.exists())                                            # the TPM program
