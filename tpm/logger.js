@@ -86,9 +86,10 @@ function customIGNColor(ign, attempt = 0) {
 }
 
 //winston stuff below
-if (!fs.existsSync(directoryPath)) {
-    fs.mkdirSync(directoryPath);
-}
+// nijasc-tpm: made in one step. Looking first and making it then fails when another TPM
+// started in the same folder makes it in between (the tests, which start several at once,
+// failed that way now and then: "EEXIST").
+fs.mkdirSync(directoryPath, { recursive: true });
 
 function formatDate() {
     const date = new Date();

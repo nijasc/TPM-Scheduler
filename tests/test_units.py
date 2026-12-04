@@ -1418,6 +1418,12 @@ class TpmSourceTests(unittest.TestCase):
                       (self.TPM / "test" / "compat.test.js").read_text(encoding="utf-8"))
         self.assertIn("Minecraft %s" % version, script)
 
+    def test_two_starting_at_once_do_not_trip_over_the_logs_folder(self):
+        # CI runs TPM's test files side by side in one folder; each loads the logger.
+        logger = (self.TPM / "logger.js").read_text(encoding="utf-8")
+        self.assertIn("fs.mkdirSync(directoryPath, { recursive: true });", logger)
+        self.assertNotIn("if (!fs.existsSync(directoryPath))", logger)
+
     def test_node_checks_run_before_every_build(self):
         checks = (self.TPM / "test" / "compat.test.js").read_text(encoding="utf-8")
         for needed in ["require('node:test')", "createSerializer", "'window_click'", "'update_sign'",
