@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.10.1](https://github.com/nijasc/TPM-Scheduler/compare/v2.10.0...v2.10.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **dashboard:** an update reaches the browser at once, whatever caches sit in between ([b2a0618](https://github.com/nijasc/TPM-Scheduler/commit/b2a06187073fa3e423427a62de03879441b5000f))
+
 ## [2.10.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.9.0...v2.10.0) (2026-12-04)
 
 
