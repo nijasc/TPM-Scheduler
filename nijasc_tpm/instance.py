@@ -43,7 +43,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Deque, Dict, List, Optional, Sequence, Set, Tuple
 
-from . import APP_NAME, accounts, detectors, flipclock, messages, netstat, panel, screens, tpmconfig, updater, worth
+from . import APP_NAME, accounts, detectors, flipclock, licenses, messages, netstat, panel, screens, tpmconfig, updater, worth
 from .durations import format_duration
 from .fsutil import redact
 from .notifier import Notifier, Target
@@ -78,7 +78,7 @@ _INPUT_UNSAFE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _FROM_SCHEDULER = frozenset((
     "settings", "host", "echo", "_loop", "stable_after", "base_backoff", "signin_min_runtime",
     "msa_code_lifetime", "outdated_check_every", "cofl_ask_every", "cofl_ask_after", "worth_every", "clock_every",
-    "shot_check_every", "shot_wait", "cofl_pace"))
+    "shot_check_every", "shot_wait", "cofl_pace", "cofl_answer"))
 
 
 class RunEnd:
@@ -230,6 +230,8 @@ class Instance:
         self._cofl_followups = 0                   # questions left after a sign-in or a bid
         self._cofl_bid = False                     # ... they are about a bid that was placed
         self._cofl_who = ""                        # ... and whom they are about
+        # While Coflnet is asked about licences: every line TPM prints, with when (see ask_coflnet).
+        self._cofl_heard: Optional[List[Tuple[float, str]]] = None
         self._rotation_warned = False
         self._last_status_text = ""
 
@@ -710,6 +712,40 @@ class Instance:
     # Coflnet says whether it knows the Minecraft account as the owner's; if not it names a
     # small bid, which TPM places by itself (tpm/TPM-bot/Verify.js, "autoVerify"), and after
     # that bid it is asked again until it has seen it.
+
+    async def ask_coflnet(self, command: str, account: Optional[str] = None) -> List[str]:
+        """Type a licence command (licenses.command) into TPM's console for Coflnet, and hand
+        back what Coflnet answers. Raises Refused when there is nobody to ask."""
+        if not self.running:
+            raise Refused("%s is not running right now." % self.label)
+        cofl = self.flips.cofl
+        if not cofl["connected"]:
+            raise Refused("The bot is not connected to Coflnet right now.")
+        if cofl["logins"] or cofl["linked"] is False:
+            raise Refused("Sign the bot in to Coflnet first: its plans belong to a Coflnet account.")
+        names = self._panel_names()
+        if account is None and len(names) == 1:
+            account = names[0]
+        if account is None or account not in names:
+            raise Refused("Say which of the accounts is to ask Coflnet.")
+        if self._cofl_heard is not None:
+            raise Refused("Coflnet is still answering the last question.")
+        self._cofl_heard = []
+        try:
+            if not self.write_input("%s %s" % (account, command)):
+                raise Refused("%s is not running right now." % self.label)
+            started = time.monotonic()
+            while time.monotonic() - started < self.cofl_answer["longest"]:
+                await asyncio.sleep(0.1)
+                said = [stamp for stamp, line in self._cofl_heard if line.startswith(licenses.PREFIX)]
+                if said and time.monotonic() - said[-1] >= self.cofl_answer["quiet"]:
+                    break
+            lines = licenses.answer(self._cofl_heard)
+        finally:
+            self._cofl_heard = None
+        if not lines:
+            raise Refused("Coflnet did not answer. Try again in a moment.")
+        return lines
 
     def cofl_link_opened(self) -> bool:
         """The sign-in link was opened on the dashboard: somebody is signing in right now, so
@@ -1429,6 +1465,8 @@ class Instance:
             return
         self._recent.append(safe)
         self._tail.append(clean)
+        if self._cofl_heard is not None and len(self._cofl_heard) < 400:
+            self._cofl_heard.append((time.monotonic(), clean))
         if self._console_log is not None:
             self._console_log.info(clean)
         if self._clients:

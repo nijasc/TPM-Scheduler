@@ -97,6 +97,9 @@ class Supervisor:
         # Instance._cofl_step): every minute at first and every ten after half an hour, every
         # quarter of a minute for a while once the link was opened on the dashboard. Then once
         # more shortly after the sign-in, and twice after TPM placed the bid Coflnet wanted.
+        # An answer of Coflnet's to a licence command is over when it said nothing for "quiet"
+        # seconds; it is waited for "longest".
+        self.cofl_answer = {"quiet": 1.2, "longest": 8.0}
         self.cofl_pace = {"tick": 2.0, "every": 60.0, "slow_after": 1800.0, "slow": 600.0,
                           "fast": 15.0, "fast_for": 300.0, "signed_in": 5.0, "bid": 75.0, "again": 105.0}
         self.worth_every = 60.0         # how often to look whether a sample of the worth is due

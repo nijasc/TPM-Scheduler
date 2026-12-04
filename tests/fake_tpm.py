@@ -13,6 +13,7 @@ by ``;``:
     try:Notch; in:Notch; kick:Notch:You logged in from another location!; hang
 """
 
+import hashlib
 import json
 import os
 import signal
@@ -160,14 +161,61 @@ def main():
                 logmc("[Coflnet]:  Please click %s to login " % link)
                 logmc(" Until you do you are using the free version which will make less profit and your settings won't be saved ")
 
+            def account_id(name):
+                return hashlib.md5(name.lower().encode("utf-8")).hexdigest()
+
+            # The plans of the Coflnet account: its own plan is used on one account (the default),
+            # and it has bought slots, each assigned to an account or to nobody.
+            plans = {"default": who, "slots": {12: ("PREMIUM_PLUS", "2027-01-01 21:08:00Z", who), 13: ("PREMIUM", "2026-12-24 10:00:00Z", None)}}
+
+            def licenses(words):
+                # what Coflnet's LicensesCommand.cs answers, as TPM prints it
+                if words == ["list"]:
+                    logmc("[Coflnet]:  1> %s PREMIUM_PLUS 29.5 days [ [EXTEND]](1) (1) /cofl licenses add %s PREMIUM_PLUS\n"
+                          "> Alex PREMIUM expired [ [RENEW]](2) (2) /cofl licenses add %s PREMIUM" % (who, account_id(who), account_id("Alex")))
+                    logmc("[Coflnet]:  [Your default account is %s](1) (1) /cofl licenses default %s" % (plans["default"], plans["default"]))
+                elif words == ["slots"]:
+                    logmc("[Coflnet]:  Your tier slots:")
+                    for number, (plan, until, whom) in sorted(plans["slots"].items()):
+                        logmc("[Coflnet]:  %d: %s until %s, assigned to %s" % (number, plan, until, account_id(whom) if whom else "nobody"))
+                    logmc("[Coflnet]:  PREMIUM until 2026-12-20 08:00:00Z: owned and managed by another account")
+                    logmc("[Coflnet]:  Use /cofl licenses slots <id> <Minecraft name|clear> to assign or release an owned slot.")
+                elif len(words) == 3 and words[0] == "slots" and words[1].isdigit():
+                    if int(words[1]) not in plans["slots"]:
+                        logmc("[Coflnet]:  Only the purchaser can manage this slot")
+                    else:
+                        plan, until, _ = plans["slots"][int(words[1])]
+                        plans["slots"][int(words[1])] = (plan, until, None if words[2] == "clear" else words[2])
+                        logmc("[Coflnet]:  Slot assignment updated")
+                elif len(words) == 2 and words[0] == "default":
+                    plans["default"] = words[1]
+                    logmc("[Coflnet]:  Changed default account you use your account premium on to %s" % words[1])
+                    logmc("[Coflnet]:  This connection is now PREMIUM_PLUS")
+                elif words == ["refresh"]:
+                    logmc("[Coflnet]:  Refreshing all licenses (expire time)")
+                    logmc("[Coflnet]:  Refreshed all licenses")
+                elif words == ["silent"]:
+                    pass
+                else:
+                    logmc("[Coflnet]:  usage of /cofl licenses")
+
             logmc("[TPM] Started cofl connection!")
-            prompt()
-            known = False       # whether this connection has taken the sign-in over
+            known = owner() == "member"     # a bot that was signed in before: Coflnet greets it right away
+            if known:
+                logmc("[Coflnet]: Hello %s (own**********@****l.com) " % who)
+                logmc("You have PREMIUM PLUS until 2027-Jan-01 21:08 UTC")
+            else:
+                prompt()
             with open("/dev/tty", "r") as tty:
                 for line in tty:
                     line = line.rstrip("\r\n")
                     out("got: %s" % line)
-                    if line.split()[-2:] != ["/cofl", "verify"]:
+                    words = line.split()
+                    if "/cofl" in words and words[words.index("/cofl") + 1:][:1] == ["licenses"]:
+                        logmc("[MVP+] Someone: hello")        # the game's chat goes on meanwhile
+                        licenses(words[words.index("/cofl") + 2:])
+                        continue
+                    if words[-2:] != ["/cofl", "verify"]:
                         continue
                     if not known:
                         if not owner():

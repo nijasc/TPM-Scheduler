@@ -7,13 +7,14 @@ right: the comments come back on TPM's next start.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
 import urllib.error
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from . import json5
 from .fsutil import atomic_write
@@ -149,10 +150,17 @@ def lookup_minecraft_name(name: str) -> Optional[str]:
 
     Raises OSError when Mojang cannot be asked.
     """
+    found = lookup_minecraft_profile(name)
+    return found[0] if found else None
+
+
+def lookup_minecraft_profile(name: str) -> Optional[Tuple[str, str]]:
+    """Exact spelling and id (32 hex digits) of an existing Minecraft account; None if there
+    is no such account. Raises OSError when Mojang cannot be asked."""
     if not IGN_RE.match(name):
         return None
     if os.environ.get("NIJASC_TPM_TEST_MODE") == "1":
-        return name
+        return name, hashlib.md5(name.lower().encode("utf-8")).hexdigest()
     from .webhook import USER_AGENT
 
     request = urllib.request.Request(
@@ -170,7 +178,11 @@ def lookup_minecraft_name(name: str) -> Optional[str]:
     except ValueError:
         raise OSError("Mojang sent an unexpected answer") from None
     found = data.get("name") if isinstance(data, dict) else None
-    return found if isinstance(found, str) and IGN_RE.match(found) else None
+    ident = data.get("id") if isinstance(data, dict) else None
+    if not (isinstance(found, str) and IGN_RE.match(found)):
+        return None
+    ident = ident.replace("-", "").lower() if isinstance(ident, str) else ""
+    return found, ident if re.fullmatch(r"[0-9a-f]{32}", ident) else ""
 
 
 def summary(config: Dict[str, Any]) -> Optional[str]:

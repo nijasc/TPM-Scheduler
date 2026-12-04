@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Deque, Dict, List, Optional, Tuple, Union
 
 from . import REPO_URL, TPM_SOURCE_URL, __version__, flipclock, json5, panel, settings as settings_mod, stats as stats_mod
-from . import tpmconfig, worth as worth_mod
+from . import licenses, tpmconfig, worth as worth_mod
 from . import tunnel as tunnel_mod
 from .fsutil import atomic_write, mask_webhook
 from .httpd import BadRequest, EventStream, Request, Response
@@ -189,6 +189,7 @@ class WebApp:
         self._fingerprint: Optional[Tuple[Any, str]] = None
         self._streams = 0
         self._last_lookup = 0.0
+        self._ids: Dict[str, str] = {}      # Minecraft name -> id, of the accounts here, as Mojang said
 
     # -- helpers --------------------------------------------------------
 
@@ -423,7 +424,7 @@ class WebApp:
             if path == "/api/update":
                 return Response.json(await self._update(body), headers=no_store)
             if path == "/api/cofl":
-                return Response.json(self._cofl(body), headers=no_store)
+                return Response.json(await self._cofl(body), headers=no_store)
             if path == "/api/items":
                 return Response.json(self._items(body), headers=no_store)
             if path == "/api/action":
@@ -890,8 +891,48 @@ class WebApp:
 
     # -- Coflnet ----------------------------------------------------------
 
-    def _cofl(self, body: Dict[str, Any]) -> Dict[str, Any]:
+    async def _licenses(self, instance: Any, body: Dict[str, Any]) -> Dict[str, Any]:
+        """Coflnet's plans across accounts (see licenses.py): ask Coflnet through the bot, and
+        hand on what it answered, in parts and as text."""
+        try:
+            command = licenses.command(body.get("do"), body.get("name"), body.get("number"))
+        except licenses.NotACommand as exc:
+            raise BadRequest(400, str(exc)) from None
+        account = body.get("account")
+        try:
+            lines = await instance.ask_coflnet(command, account if isinstance(account, str) else None)
+        except Refused as exc:
+            raise BadRequest(409, str(exc)) from None
+        result = licenses.read(lines)
+        # A slot is assigned to an account by its id. Which of the accounts here that is can
+        # be said once Mojang has been asked for their ids (once each, then remembered).
+        if any(slot["assigned"] for slot in result["slots"]):
+            ids = await self._account_ids()
+            for slot in result["slots"]:
+                slot["name"] = ids.get(slot["assigned"] or "")
+        for slot in result["slots"]:
+            slot.setdefault("name", None)
+        result["ok"] = True
+        return result
+
+    async def _account_ids(self) -> Dict[str, str]:
+        """Minecraft id -> name, of the accounts this scheduler runs."""
+        loop = asyncio.get_running_loop()
+        for instance in self.sup.instances.values():
+            for name in instance._panel_names():
+                if name in self._ids or not tpmconfig.IGN_RE.match(name):
+                    continue
+                try:
+                    found = await loop.run_in_executor(None, tpmconfig.lookup_minecraft_profile, name)
+                except OSError:
+                    continue            # asked again the next time
+                self._ids[name] = found[1] if found else ""
+        return {ident: name for name, ident in self._ids.items() if ident}
+
+    async def _cofl(self, body: Dict[str, Any]) -> Dict[str, Any]:
         instance, action = self._pick(body.get("instance")), body.get("action")
+        if action == "licenses":
+            return await self._licenses(instance, body)
         if action == "opened":
             # The sign-in link was opened on the page: the bot asks Coflnet often for a while,
             # so that the sign-in is picked up within seconds of it.
