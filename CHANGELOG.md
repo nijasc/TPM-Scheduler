@@ -1,5 +1,23 @@
 # Changelog
 
+## [2.3.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.2.1...v2.3.0) (2026-12-04)
+
+
+### Features
+
+* **tpm:** a bot that is stuck in one state frees itself after two minutes ([e123ce9](https://github.com/nijasc/TPM-Scheduler/commit/e123ce999122e71a90e47114280a0ce21320c866))
+* **tpm:** an account can always be named in full on the console ([e123ce9](https://github.com/nijasc/TPM-Scheduler/commit/e123ce999122e71a90e47114280a0ce21320c866))
+* **tpm:** place the bid Coflnet asks for to verify an account ([0acbe96](https://github.com/nijasc/TPM-Scheduler/commit/0acbe963eaf9ad569e8c4a2fdb94c68366dce094))
+* **tpm:** sell the inventory and relist expired auctions on request ([e123ce9](https://github.com/nijasc/TPM-Scheduler/commit/e123ce999122e71a90e47114280a0ce21320c866))
+* **tpm:** write down purse, inventory, auctions and Coflnet's settings for the dashboard ([e123ce9](https://github.com/nijasc/TPM-Scheduler/commit/e123ce999122e71a90e47114280a0ce21320c866))
+
+
+### Bug Fixes
+
+* **tpm:** claim sold auctions on Minecraft 26.1 ([0acbe96](https://github.com/nijasc/TPM-Scheduler/commit/0acbe963eaf9ad569e8c4a2fdb94c68366dce094))
+* **tpm:** price lookups at Coflnet send the item in the shape Coflnet reads ([0acbe96](https://github.com/nijasc/TPM-Scheduler/commit/0acbe963eaf9ad569e8c4a2fdb94c68366dce094))
+* **tpm:** relisting no longer switches itself off right after joining SkyBlock ([0acbe96](https://github.com/nijasc/TPM-Scheduler/commit/0acbe963eaf9ad569e8c4a2fdb94c68366dce094))
+
 ## [2.2.1](https://github.com/nijasc/TPM-Scheduler/compare/v2.2.0...v2.2.1) (2026-12-04)
 
 
