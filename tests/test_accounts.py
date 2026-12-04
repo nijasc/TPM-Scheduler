@@ -1,8 +1,11 @@
 """Several accounts: each a bot folder, a TPM process and statistics of its own."""
 
 import asyncio
+import json
 import os
+import socket
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -13,6 +16,7 @@ from support import RunningSupervisor, cleanup, configure, install_fake_tpm, mak
 
 from nijasc_tpm import accounts, control, panel, stats, supervisor as sup_mod, tpmconfig, updater, worth  # noqa: E402
 from nijasc_tpm.paths import Paths  # noqa: E402
+from test_web import WebBase  # noqa: E402
 
 
 class AccountFolderTests(unittest.TestCase):
@@ -495,6 +499,219 @@ class SeveralAccountsTests(unittest.IsolatedAsyncioTestCase):
                 running.sup.add_account("Steve")
             self.assertIn("first account", str(raised.exception))
         self.assertFalse((self.home / "accounts").exists())
+
+
+class DashboardTwoAccountsTests(WebBase):
+    """The dashboard's API with two accounts: every request is about one of them, or all."""
+    scenario = "try:Notch; in:Notch; logmc:You purchased Hyperion for 900,000,000 coins!; echo"
+
+    def before_start(self):
+        self.steve = support.add_account(
+            self.paths, "Steve", "try:Steve; in:Steve; logmc:You purchased Terminator for 1,000 coins!; echo")
+
+    async def ready(self):
+        await self.login()
+        self.first, self.second = self.sup.instances.values()
+        await wait_for(lambda: self.first.state == self.second.state == sup_mod.ONLINE, 15, "both online")
+        await wait_for(lambda: self.first.flips.total["bought"] == self.second.flips.total["bought"] == 1, 5, "the purchases")
+
+    async def test_the_state_has_every_account_in_short_and_the_sums(self):
+        await self.ready()
+        support.write_panel(self.paths, "Notch")
+        support.write_panel(self.steve, "Steve", purse=1000)
+        self.first._panel_cache = self.second._panel_cache = None
+        status, data, _ = await self.call("GET", "/api/state")
+        self.assertEqual(status, 200)
+        self.assertEqual((data["instance"], data["status"]["logged_in"], data["setup_needed"]), ("main", ["Notch"], False))
+        self.assertEqual([(entry["id"], entry["label"], entry["head"], entry["state"], entry["running"]) for entry in data["instances"]],
+                         [("main", "Notch", "Notch", "online", True), ("steve", "Steve", "Steve", "online", True)])
+        steve = data["instances"][1]
+        self.assertEqual(steve["today"], {"bought": 1, "spent": 1000, "sold": 0, "earned": 0})
+        self.assertEqual(steve["money"]["purse"], 1000)
+        self.assertEqual(steve["profit"]["today"], {"sold": 0, "profit": 0})
+        self.assertEqual((steve["cofl"]["linked"], steve["login"], steve["paused"], steve["problems"]), (None, None, False, []))
+        self.assertEqual(steve["counts"]["starts"], 1)
+        self.assertIsNotNone(steve["online_since"])
+        # the sums over both
+        totals = data["totals"]
+        self.assertEqual(totals["stats"]["today"], {"bought": 2, "spent": 900_001_000, "sold": 0, "earned": 0})
+        self.assertEqual({entry["account"] for entry in totals["stats"]["recent"]}, {"Notch", "Steve"})
+        self.assertNotIn("cofl", totals["stats"])
+        self.assertEqual(totals["money"]["purse"], 87322384 + 1000)
+        self.assertEqual(totals["money"]["total"], data["instances"][0]["money"]["total"] + steve["money"]["total"])
+        self.assertEqual(totals["counts"], {"starts": 2, "planned_restarts": 0, "crashes": 0, "kicks": 0})
+        # the same, looked at from the other account
+        status, data, _ = await self.call("GET", "/api/state?instance=steve")
+        self.assertEqual((data["instance"], data["status"]["logged_in"], data["status"]["id"]), ("steve", ["Steve"], "steve"))
+        self.assertEqual(data["stats"]["today"]["spent"], 1000)
+        self.assertEqual(len(data["instances"]), 2)
+        self.assertNotIn("instances", data["status"])
+        self.assertNotIn("home", data["status"])
+        self.assertEqual([link["group"] for link in data["links"] if link["label"] == "NameMC"], ["Steve"])
+        # an account that is gone: the page is answered with the first one, and told so
+        status, data, _ = await self.call("GET", "/api/state?instance=herobrine")
+        self.assertEqual((status, data["instance"]), (200, "main"))
+        # nothing secret in any of it
+        self.assertNotIn("SECRETtoken", json.dumps(data))
+        self.assertNotIn("sess-1234", json.dumps(data))
+
+    async def test_an_action_is_for_one_account_or_for_all(self):
+        await self.ready()
+        status, _, _ = await self.call("POST", "/api/action", {"action": "pause", "instance": "steve"})
+        self.assertEqual(status, 200)
+        await wait_for(lambda: self.second.state == sup_mod.PAUSED, 10, "Steve paused")
+        self.assertEqual(self.first.state, sup_mod.ONLINE)
+        await self.call("POST", "/api/action", {"action": "resume", "instance": "steve"})
+        await wait_for(lambda: self.second.state == sup_mod.ONLINE, 10, "Steve back")
+        self.assertEqual((self.first.stats["starts"], self.second.stats["starts"]), (1, 2))
+        await self.call("POST", "/api/action", {"action": "restart"})                     # nobody named: both
+        await wait_for(lambda: (self.first.stats["starts"], self.second.stats["starts"]) == (2, 3), 10, "both restarted")
+        status, data, _ = await self.call("POST", "/api/action", {"action": "restart", "instance": "herobrine"})
+        self.assertEqual((status, data["error"]), (404, "That account is not there any more."))
+        # typing goes into one console
+        await wait_for(lambda: self.first.state == self.second.state == sup_mod.ONLINE, 10, "both back")
+        await wait_for(lambda: any("ready for input" in line for line in self.second.recent_lines()[-3:]), 5, "the echo loop")
+        status, _, _ = await self.call("POST", "/api/send", {"text": "hello steve", "instance": "steve"})
+        self.assertEqual(status, 200)
+        await wait_for(lambda: any("got: hello steve" in line for line in self.second.recent_lines()), 5, "the echo")
+        self.assertFalse(any("hello steve" in line for line in self.first.recent_lines()))
+        self.assertEqual((await self.call("POST", "/api/send", {"text": "x", "instance": "herobrine"}))[0], 404)
+
+    async def test_every_account_has_its_own_settings(self):
+        await self.ready()
+        status, data, _ = await self.call("GET", "/api/account?instance=steve")
+        self.assertEqual((data["igns"], data["cofl"]["session_set"]), ([{"name": "Steve", "token": False}], False))
+        self.assertTrue((await self.call("GET", "/api/account"))[1]["cofl"]["session_set"])
+        status, data, _ = await self.call("POST", "/api/account", {
+            "instance": "steve", "igns": ["Steve"], "discord_id": "123456789012345679", "webhook": None,
+            "flips_webhook": None, "cofl_session": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"})
+        self.assertEqual((status, data["discord_id"]), (200, "123456789012345679"))
+        his, mine = tpmconfig.read(self.steve.tpm_config), tpmconfig.read(self.paths.tpm_config)
+        self.assertEqual((his["discordID"], his["session"]), ("123456789012345679", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"))
+        self.assertEqual((mine["discordID"], mine["session"], mine["igns"]), ("", "sess-1234-5678-secret", ["Notch"]))
+        # TPM's own settings
+        status, data, _ = await self.call("GET", "/api/tpm-config?instance=steve")
+        self.assertEqual((data["values"]["igns"], data["values"]["delay"]), (["Steve"], 250))
+        edited = dict(data["values"], delay=300)
+        status, data, _ = await self.call("POST", "/api/tpm-config", {"instance": "steve", "text": json.dumps(edited), "restart": True})
+        self.assertEqual((status, data["values"]["delay"]), (200, 300))
+        self.assertEqual(tpmconfig.read(self.steve.tpm_config)["delay"], 300)
+        self.assertEqual(tpmconfig.read(self.steve.tpm_config)["session"], "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee")   # hidden, kept
+        self.assertEqual(tpmconfig.read(self.paths.tpm_config)["delay"], 250)
+        await wait_for(lambda: self.second.stats["starts"] == 2, 10, "Steve's restart")                               # and only his
+        self.assertEqual(self.first.stats["starts"], 1)
+        for path in ("/api/tpm-config", "/api/account", "/api/network", "/api/items", "/api/worth"):
+            self.assertEqual((await self.call("GET", path + "?instance=herobrine"))[0], 404, path)
+
+    async def test_items_and_worth_of_one_account_and_of_all(self):
+        await self.ready()
+        support.write_panel(self.paths, "Notch")
+        support.write_panel(self.steve, "Steve", purse=1000)
+        status, data, _ = await self.call("GET", "/api/items?instance=steve")
+        self.assertEqual([(account["name"], account["instance"], account["running"]) for account in data["accounts"]],
+                         [("Steve", "steve", True)])
+        self.assertEqual(data["totals"]["purse"], 1000)
+        status, data, _ = await self.call("GET", "/api/items")                              # nobody named: the first
+        self.assertEqual([account["name"] for account in data["accounts"]], ["Notch"])
+        status, both, _ = await self.call("GET", "/api/items?instance=all")
+        self.assertEqual([(account["name"], account["instance"]) for account in both["accounts"]], [("Notch", "main"), ("Steve", "steve")])
+        self.assertEqual(both["totals"]["purse"], 87322384 + 1000)
+        self.assertEqual((both["totals"]["accounts"], both["running"]), (2, True))
+        # a button on the Items tab types into the console of the account it belongs to
+        status, data, _ = await self.call("POST", "/api/items", {"action": "refresh", "account": "Steve", "instance": "steve"})
+        self.assertEqual(status, 200, data)
+        await wait_for(lambda: any("got: Steve /nt refresh" in line for line in self.second.recent_lines()), 5, "the command")
+        self.assertFalse(any("/nt" in line for line in self.first.recent_lines()))
+        status, data, _ = await self.call("POST", "/api/items", {"action": "refresh", "account": "Steve"})
+        self.assertEqual(status, 409)                                                       # that name is not on the first account
+        # worth over time: each account's own line, and the two together
+        now = time.time()
+        self.assertTrue(self.first.sample_worth(now - 700))
+        self.assertTrue(self.second.sample_worth(now - 300))
+        self.assertTrue(self.first.sample_worth(now))
+        mine = (await self.call("GET", "/api/worth"))[1]["samples"]
+        his = (await self.call("GET", "/api/worth?instance=steve"))[1]["samples"]
+        together = (await self.call("GET", "/api/worth?instance=all"))[1]["samples"]
+        self.assertEqual((len(mine), len(his), len(together)), (2, 1, 3))
+        self.assertEqual([point["total"] for point in together],
+                         [mine[0]["total"], mine[0]["total"] + his[0]["total"], mine[1]["total"] + his[0]["total"]])
+
+    async def test_the_live_stream_is_the_console_of_one_account(self):
+        await self.ready()
+
+        def read_events(count):
+            sock = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+            try:
+                sock.sendall(("GET /api/stream?instance=steve HTTP/1.1\r\nHost: x\r\nCookie: %s\r\n\r\n" % self.cookie).encode())
+                data = b""
+                deadline = time.monotonic() + 10
+                while data.count(b"\n\n") < count + 1 and time.monotonic() < deadline:
+                    chunk = sock.recv(65536)
+                    if not chunk:
+                        break
+                    data += chunk
+                return data.decode("utf-8", "replace")
+            finally:
+                sock.close()
+
+        reader = asyncio.get_running_loop().run_in_executor(None, read_events, 3)
+        await wait_for(lambda: self.second._subscribers, 5, "the stream")
+        self.first.write_input("for notch")
+        self.second.write_input("for steve")
+        text = await reader
+        self.assertIn("Steve logged in!", text)
+        self.assertIn("got: for steve", text)
+        self.assertNotIn("Notch logged in!", text)
+        self.assertNotIn("for notch", text)
+        state = json.loads(next(block for block in text.split("\n\n") if block.startswith("event: state")).split("data: ", 1)[1])
+        self.assertEqual((state["instance"], len(state["instances"])), ("steve", 2))
+        await wait_for(lambda: not self.second._subscribers, 5, "the stream to be cleaned up")
+        self.assertFalse(self.first._subscribers)
+
+    async def test_accounts_are_added_and_removed_from_the_page(self):
+        await self.ready()
+        status, data, _ = await self.call("POST", "/api/accounts", {"action": "add", "name": "Alex", "like": "main"})
+        self.assertEqual((status, data["instance"]), (200, "alex"))
+        self.assertEqual([entry["id"] for entry in data["instances"]], ["main", "alex", "steve"])
+        alex = self.sup.instances["alex"]
+        support.write_scenario(alex.paths.home, "try:Alex; in:Alex; chat")
+        config = tpmconfig.read(alex.paths.tpm_config)
+        self.assertEqual((config["igns"], config["delay"], config.get("session")), (["Alex"], 250, None))
+        await wait_for(lambda: alex.state == sup_mod.ONLINE, 15, "Alex online")
+        bare = (await self.call("POST", "/api/accounts", {"action": "add", "name": "Bare"}))[1]["instance"]
+        self.assertEqual(tpmconfig.read(self.sup.instances[bare].paths.tpm_config), {"igns": ["Bare"]})   # TPM's own defaults
+        for body, expected in (({"action": "add", "name": "alex"}, 409), ({"action": "add", "name": "no good"}, 400),
+                               ({"action": "add", "name": "Zed", "like": "herobrine"}, 404), ({"action": "add"}, 400),
+                               ({"action": "remove"}, 400), ({"action": "remove", "instance": "herobrine"}, 404),
+                               ({"action": "rename", "instance": "alex"}, 400)):
+            self.assertEqual((await self.call("POST", "/api/accounts", body))[0], expected, body)
+        # removing: its TPM stops, its folder goes, the others never notice
+        folder = alex.paths.home
+        status, data, _ = await self.call("POST", "/api/accounts", {"action": "remove", "instance": "alex"})
+        self.assertEqual((status, [entry["id"] for entry in data["instances"]]), (200, ["main", "bare", "steve"]))
+        self.assertFalse(folder.exists())
+        self.assertEqual((self.first.stats["starts"], self.second.stats["starts"]), (1, 1))
+        self.assertEqual((await self.call("GET", "/api/state?instance=alex"))[1]["instance"], "main")
+        # not without logging in, and not from another site
+        self.assertEqual((await self.call("POST", "/api/accounts", {"action": "remove", "instance": "steve"}, cookie="x=y"))[0], 401)
+        status, _, _ = await self.call("POST", "/api/accounts", {"action": "remove", "instance": "steve"},
+                                       headers={"Origin": "https://evil.example"})
+        self.assertEqual(status, 403)
+        self.assertIn("steve", self.sup.instances)
+
+
+class DashboardOneAccountTests(WebBase):
+    async def test_with_one_account_nothing_is_summed(self):
+        await self.login()
+        status, data, _ = await self.call("GET", "/api/state")
+        self.assertEqual((data["instance"], data["totals"]), ("main", None))
+        self.assertEqual([entry["id"] for entry in data["instances"]], ["main"])
+        self.assertEqual((await self.call("GET", "/api/items?instance=all"))[1]["accounts"], [])
+        status, data, _ = await self.call("POST", "/api/accounts", {"action": "remove", "instance": "main"})
+        self.assertEqual(status, 200)
+        self.assertEqual([entry["id"] for entry in data["instances"]], ["main"])            # the empty place to set up again
+        status, data, _ = await self.call("GET", "/api/state")
+        self.assertTrue(data["setup_needed"])
 
 
 if __name__ == "__main__":

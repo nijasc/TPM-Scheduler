@@ -33,7 +33,8 @@ import urllib.parse
 from pathlib import Path
 from typing import Any, AsyncIterator, Deque, Dict, List, Optional, Tuple, Union
 
-from . import REPO_URL, TPM_SOURCE_URL, __version__, json5, settings as settings_mod, tpmconfig
+from . import REPO_URL, TPM_SOURCE_URL, __version__, json5, panel, settings as settings_mod, stats as stats_mod
+from . import tpmconfig, worth as worth_mod
 from . import tunnel as tunnel_mod
 from .fsutil import atomic_write, mask_webhook
 from .httpd import BadRequest, EventStream, Request, Response
@@ -320,6 +321,21 @@ class WebApp:
             return Response(200, data, content_type, list(_NEVER_STORE))
         return Response(200, data, content_type, [("Cache-Control", "no-cache")])
 
+    # -- which account ----------------------------------------------------
+
+    def _pick(self, wanted: Any, lenient: bool = False) -> Any:
+        """The account (Instance) a request is about, named by its id. A request that names
+        none means the first one. ``lenient``: so does one that names an account which is
+        gone, where answering with another is better than not answering (the page's state)."""
+        if wanted is None or wanted == "":
+            return self.sup.primary
+        instance = self.sup.instances.get(wanted) if isinstance(wanted, str) else None
+        if instance is None or instance._stop:
+            if lenient:
+                return self.sup.primary
+            raise BadRequest(404, "That account is not there any more.")
+        return instance
+
     # -- routing --------------------------------------------------------
 
     async def handle(self, request: Request) -> Union[Response, EventStream]:
@@ -354,18 +370,20 @@ class WebApp:
             return Response.json({"error": "Please log in."}, 401, no_store)
 
         if request.method == "GET":
+            # Which account it is about ("instance": its id). Without one: the first.
+            wanted = request.query.get("instance")
             if path == "/api/state":
-                return Response.json(self.state(), headers=no_store)
+                return Response.json(self.state(wanted), headers=no_store)
             if path == "/api/stream":
                 if self._streams >= 24:
                     return Response.json({"error": "Too many open dashboards."}, 503, no_store)
-                return EventStream(self._events())
+                return EventStream(self._events(self._pick(wanted, lenient=True)))
             if path == "/api/settings":
                 return Response.json(self._settings_view(), headers=no_store)
             if path == "/api/tpm-config":
-                return Response.json(self._tpm_config_view(), headers=no_store)
+                return Response.json(self._tpm_config_view(self._pick(wanted)), headers=no_store)
             if path == "/api/account":
-                return Response.json(self._account_view(), headers=no_store)
+                return Response.json(self._account_view(self._pick(wanted)), headers=no_store)
             if path == "/api/check-name":
                 return Response.json(await self._check_name(request), headers=no_store)
             if path == "/api/tunnel":
@@ -377,13 +395,15 @@ class WebApp:
                     await self.sup.check_self_update()
                 return Response.json(self.sup.update_details(), headers=no_store)
             if path == "/api/network":
-                return Response.json(self.sup.network_view(), headers=no_store)
+                return Response.json(self._pick(wanted).network_view(), headers=no_store)
             if path == "/api/items":
-                return Response.json(self.sup.items_view(), headers=no_store)
+                return Response.json(self._items_view(wanted), headers=no_store)
             if path == "/api/worth":
-                return Response.json(self.sup.worth.view(), headers=no_store)
+                return Response.json(self._worth_view(wanted), headers=no_store)
         elif request.method == "POST":
             body = self._body(request)
+            if path == "/api/accounts":
+                return Response.json(await self._change_accounts(body), headers=no_store)
             if path == "/api/tunnel":
                 return Response.json(await self._save_tunnel(body), headers=no_store)
             if path == "/api/update":
@@ -450,14 +470,23 @@ class WebApp:
 
     # -- reading --------------------------------------------------------
 
-    def state(self) -> Dict[str, Any]:
+    def state(self, wanted: Any = None) -> Dict[str, Any]:
+        """What the page shows all the time. "status" and "stats" are those of one account
+        ("instance" says which); "instances" has every account in short, and "totals" the
+        sums over all of them once there are several."""
         sup = self.sup
-        status = sup.status()
+        chosen = self._pick(wanted, lenient=True)
+        status = sup.status(chosen)
         status.pop("home", None)
+        status.pop("instances", None)
         names = [name for name in status.get("accounts", []) if tpmconfig.IGN_RE.match(name)]
+        listed = self._instances()
         return {
             "status": status,
-            "stats": sup.flips.snapshot(),
+            "stats": chosen.flips.snapshot(),
+            "instance": chosen.id,
+            "instances": listed,
+            "totals": self._totals() if len(listed) > 1 else None,
             "tunnel": sup.tunnel_status(),
             "links": self._links(names),
             "host": sup.host,
@@ -466,9 +495,81 @@ class WebApp:
             "assets": self.assets_fingerprint(),
             "time": time.time(),
             # True until an account is configured: the page then shows the set-up form.
-            "setup_needed": not sup.expected and not sup.settings["command"],
+            "setup_needed": len(listed) == 1 and not chosen.expected and not sup.settings["command"],
             "download": sup.download_percent,
         }
+
+    def _instances(self) -> List[Dict[str, Any]]:
+        """Every account in short: who it is, what it is doing, what it has and what it earned."""
+        today = time.strftime("%Y-%m-%d")
+        listed = []
+        for instance in self.sup.instances.values():
+            status = instance.status()
+            money = status["money"]
+            profit = instance.flips.profit_view()
+            cofl = status["cofl"]
+            faces = [name for name in instance.names if tpmconfig.IGN_RE.match(name)]
+            listed.append({
+                "id": instance.id,
+                "label": instance.label,
+                "head": faces[0] if faces else "",          # whose skin stands for the account
+                "state": status["state"],
+                "detail": status["detail"],
+                "running": status["tpm_pid"] is not None,
+                "online_since": status["online_since"],
+                "next_restart_at": status["next_restart_at"],
+                "resume_at": status["resume_at"],
+                "paused": status["paused"],
+                "paused_until": status["paused_until"],
+                "halted_reason": status["halted_reason"],
+                "outdated": status["outdated"],
+                "login": status["login"],
+                "problems": status["problems"],
+                "tpm_version": status["tpm_version"],
+                "counts": status["stats"],
+                "money": {key: money[key] for key in ("purse", "total", "listed", "sold", "expired", "listed_count")}
+                if money else None,
+                "today": dict(instance.flips.days.get(today) or {"bought": 0, "spent": 0, "sold": 0, "earned": 0}),
+                "profit": {key: profit[key] for key in ("today", "week", "month")},
+                "cofl": {"connected": cofl["connected"], "linked": cofl["linked"], "tier": cofl["tier"],
+                         "logins": cofl["logins"]},
+            })
+        return listed
+
+    def _totals(self) -> Dict[str, Any]:
+        """The sums over every account: flips, money, and what went wrong how often."""
+        instances = list(self.sup.instances.values())
+        flips = stats_mod.combined([(instance.label, instance.flips) for instance in instances]).snapshot()
+        flips.pop("cofl", None)                 # that is a fact about one connection, not a sum
+        counts: Dict[str, int] = {}
+        for instance in instances:
+            for key, value in instance.stats.items():
+                counts[key] = counts.get(key, 0) + value
+        money = panel.money(panel.merged([instance._panel_overview() for instance in instances]))
+        return {"stats": flips, "money": money, "counts": counts}
+
+    def _items_view(self, wanted: Any) -> Dict[str, Any]:
+        """Purse, inventory and auctions of one account, or ("all") of every account. Each
+        entry says which account it belongs to and whether its TPM is running."""
+        chosen = list(self.sup.instances.values()) if wanted == "all" else [self._pick(wanted)]
+        views = []
+        for instance in chosen:
+            view = instance.items_view()
+            view["accounts"] = [dict(account, instance=instance.id, running=view["running"])
+                                for account in view["accounts"]]
+            views.append(view)
+        if len(views) == 1:
+            return views[0]
+        both = panel.merged(views)
+        both["running"] = any(view["running"] for view in views)
+        both["now"] = time.time()
+        return both
+
+    def _worth_view(self, wanted: Any) -> Dict[str, Any]:
+        if wanted != "all":
+            return self._pick(wanted).worth.view()
+        histories = [instance.worth for instance in self.sup.instances.values()]
+        return {"samples": worth_mod.combined(histories), "every": worth_mod.EVERY, "fine_for": worth_mod.FINE_FOR}
 
     @staticmethod
     def _links(names: List[str]) -> List[Dict[str, str]]:
@@ -487,16 +588,19 @@ class WebApp:
         ]
         return links
 
-    async def _events(self) -> AsyncIterator[Tuple[str, Any]]:
+    async def _events(self, instance: Any = None) -> AsyncIterator[Tuple[str, Any]]:
+        """The console of one account as it is printed, and the state of everything every
+        two seconds. Ends when the account is removed; the page then asks again."""
+        instance = self.sup.primary if instance is None else instance
         queue: "asyncio.Queue[str]" = asyncio.Queue(maxsize=2000)
-        self.sup.subscribe(queue)
+        instance.subscribe(queue)
         self._streams += 1
         try:
-            yield ("backlog", self.sup.recent_lines())
-            yield ("state", self.state())
+            yield ("backlog", instance.recent_lines())
+            yield ("state", self.state(instance.id))
             last_state = time.monotonic()
             last_any = last_state
-            while True:
+            while not instance._stop:
                 try:
                     first = await asyncio.wait_for(queue.get(), 1.0)
                 except asyncio.TimeoutError:
@@ -509,14 +613,14 @@ class WebApp:
                     yield ("lines", lines)
                     last_any = now
                 if now - last_state >= 2.0:
-                    yield ("state", self.state())
+                    yield ("state", self.state(instance.id))
                     last_state = last_any = now
                 elif now - last_any >= 15.0:
                     yield ("", None)
                     last_any = now
         finally:
             self._streams -= 1
-            self.sup.unsubscribe(queue)
+            instance.unsubscribe(queue)
 
     def _settings_view(self) -> Dict[str, Any]:
         current, problems = settings_mod.load(self.paths.settings)
@@ -531,8 +635,8 @@ class WebApp:
                            "default": spec.default})
         return {"fields": fields, "problems": problems}
 
-    def _tpm_config_view(self) -> Dict[str, Any]:
-        path = self.paths.tpm_config
+    def _tpm_config_view(self, instance: Any = None) -> Dict[str, Any]:
+        path = (instance or self.sup.primary).paths.tpm_config
         try:
             config = tpmconfig.read(path)
         except tpmconfig.TPMConfigError as exc:
@@ -545,8 +649,8 @@ class WebApp:
             "problems": tpmconfig.problems(config),
         }
 
-    def _account_view(self) -> Dict[str, Any]:
-        path = self.paths.tpm_config
+    def _account_view(self, instance: Any = None) -> Dict[str, Any]:
+        path = (instance or self.sup.primary).paths.tpm_config
         problems: List[str] = []
         try:
             config = tpmconfig.read(path)
@@ -595,7 +699,8 @@ class WebApp:
     # -- changing -------------------------------------------------------
 
     def _save_account(self, body: Dict[str, Any]) -> Dict[str, Any]:
-        path = self.paths.tpm_config
+        instance = self._pick(body.get("instance"))
+        path = instance.paths.tpm_config
         original: Dict[str, Any] = {}
         if path.exists():
             try:
@@ -657,13 +762,14 @@ class WebApp:
         tpmconfig.update(path, changes)
         self.sup.reload_config()
         if body.get("start") or body.get("restart"):
-            self.sup.request_restart("reload")
-        view = self._account_view()
+            instance.request_restart("reload")
+        view = self._account_view(instance)
         view["ok"] = True
         return view
 
     def _action(self, body: Dict[str, Any]) -> Dict[str, Any]:
-        sup = self.sup
+        # For one account when it names one ("instance"), else for every account.
+        sup = self._pick(body["instance"]) if body.get("instance") else self.sup
         action = body.get("action")
         if action == "restart":
             sup.request_restart("manual")
@@ -685,7 +791,7 @@ class WebApp:
         text = body.get("text")
         if not isinstance(text, str) or not text.strip():
             raise BadRequest(400, "Nothing to send.")
-        if not self.sup.write_input(text.strip()):
+        if not self._pick(body.get("instance")).write_input(text.strip()):
             raise BadRequest(400, "TPM is not running right now.")
         return {"ok": True}
 
@@ -723,15 +829,16 @@ class WebApp:
             raise BadRequest(400, "The config is nested too deeply.") from None
         if not isinstance(edited, dict):
             raise BadRequest(400, "The config must be an object: { … }")
-        original = tpmconfig.read_or_empty(self.paths.tpm_config)
+        instance = self._pick(body.get("instance"))
+        original = tpmconfig.read_or_empty(instance.paths.tpm_config)
         final = unmask_config(edited, original)
         if not tpmconfig.igns(final):
             raise BadRequest(400, "At least one Minecraft name is needed in \"igns\".")
-        tpmconfig.write(self.paths.tpm_config, final)
+        tpmconfig.write(instance.paths.tpm_config, final)
         self.sup.reload_config()
         if body.get("restart"):
-            self.sup.request_restart("reload")
-        view = self._tpm_config_view()
+            instance.request_restart("reload")
+        view = self._tpm_config_view(instance)
         view["ok"] = True
         return view
 
@@ -740,7 +847,7 @@ class WebApp:
     def _cofl(self, body: Dict[str, Any]) -> Dict[str, Any]:
         if body.get("action") != "login":
             raise BadRequest(400, "Unknown action.")
-        if not self.sup.request_cofl_login():
+        if not self._pick(body.get("instance")).request_cofl_login():
             raise BadRequest(400, "TPM is not running right now, so Coflnet cannot be asked for a link.")
         return {"ok": True}
 
@@ -749,10 +856,35 @@ class WebApp:
         if action not in ("refresh", "relist", "sell", "cut") or not isinstance(account, str):
             raise BadRequest(400, "Unknown action.")
         try:
-            done = self.sup.items_action(action, account, body.get("items"))
+            done = self._pick(body.get("instance")).items_action(action, account, body.get("items"))
         except Refused as exc:
             raise BadRequest(409, str(exc)) from None
         return {"ok": True, "message": done}
+
+    # -- adding and removing accounts ---------------------------------------
+
+    async def _change_accounts(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        action = body.get("action")
+        if action == "add":
+            name = body.get("name")
+            if not isinstance(name, str) or not tpmconfig.IGN_RE.match(name.strip()):
+                raise BadRequest(400, "'%s' is not a Minecraft name." % str(name)[:20])
+            # "like": the account whose TPM settings the new one starts with. None: TPM's own.
+            model = self._pick(body["like"]) if body.get("like") else None
+            try:
+                created = self.sup.add_account(name.strip(), model)
+            except Refused as exc:
+                raise BadRequest(409, str(exc)) from None
+            return {"ok": True, "instance": created.id, "instances": self._instances()}
+        if action == "remove":
+            if not isinstance(body.get("instance"), str) or not body["instance"]:
+                raise BadRequest(400, "Say which account.")
+            try:
+                await self.sup.remove_account(self._pick(body["instance"]))
+            except Refused as exc:
+                raise BadRequest(409, str(exc)) from None
+            return {"ok": True, "instances": self._instances()}
+        raise BadRequest(400, "Unknown action.")
 
     # -- updates of nijasc-tpm itself --------------------------------------
 

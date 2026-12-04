@@ -177,11 +177,13 @@ class Supervisor:
             self._last_status_text = text
             sdnotify.status(text)
 
-    def status(self) -> Dict[str, Any]:
-        """What `nijasc-tpm status` shows. The first account's facts are at the top level, where
-        they always were; "instances" has every account."""
+    def status(self, chosen: Optional[Instance] = None) -> Dict[str, Any]:
+        """What `nijasc-tpm status` shows. One account's facts are at the top level, where
+        they always were: the first one's, or those of ``chosen``. "instances" has every
+        account."""
         instances = [instance.status() for instance in self.instances.values()]
-        status: Dict[str, Any] = dict(instances[0])
+        top = next((entry for entry in instances if chosen is not None and entry["id"] == chosen.id), instances[0])
+        status: Dict[str, Any] = dict(top)
         status.update({
             "ok": True,
             "version": __version__,
@@ -189,7 +191,7 @@ class Supervisor:
             "home": str(self.paths.home),
             "started_at": self.started_at,
             "now": time.time(),
-            "problems": list(self.setting_problems) + list(instances[0]["problems"]),
+            "problems": list(self.setting_problems) + list(top["problems"]),
             "restart_every": self.settings.restart_every,
             "custom_command": bool(self.settings["command"]),
             "web": {
