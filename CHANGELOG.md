@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.6.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.5.0...v2.6.0) (2026-12-04)
+
+
+### Features
+
+* **dashboard:** Profit card, and real profit in recent flips and the daily chart ([2dae592](https://github.com/nijasc/TPM-Scheduler/commit/2dae5924a720a61ab635173fea61418d0df0d3b7))
+* **tpm:** a ledger of what each listed item cost ([2dae592](https://github.com/nijasc/TPM-Scheduler/commit/2dae5924a720a61ab635173fea61418d0df0d3b7))
+* what a flip really earned ([2dae592](https://github.com/nijasc/TPM-Scheduler/commit/2dae5924a720a61ab635173fea61418d0df0d3b7))
+
 ## [2.5.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.4.0...v2.5.0) (2026-12-04)
 
 
