@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { Ledger, listingFee, collected, realProfit, breakEven, nameKey } = require('../TPM-bot/Ledger.js');
+const { Ledger, listingFee, collected, realProfit, breakEven, planCut, nameKey } = require('../TPM-bot/Ledger.js');
 const MessageHandler = require('../TPM-bot/MessageHandler.js');
 const { flipText } = MessageHandler;
 
@@ -152,10 +152,57 @@ test('items that wait for a buyer too long', () => {
     assert.deepStrictEqual(book.due(24 * HOUR, 3, now), []);
 });
 
+test('the next, lower price of an auction that does not sell', () => {
+    const settings = { percent: 3, maxCuts: 3, allowLoss: false };
+    const entry = { price: 2_000_000, paid: 1_000_000, fees: 20_000, cuts: 0 };
+    assert.deepStrictEqual(planCut(entry, settings), { price: 1_940_000 });
+    // prices are rounded the way TPM rounds what it lists, but never back up to where they were
+    assert.deepStrictEqual(planCut(entry, settings, (price) => Math.round(price / 100_000) * 100_000), { price: 1_900_000 });
+    assert.deepStrictEqual(planCut(entry, settings, () => 2_000_000), { price: 1_940_000 });
+    assert.deepStrictEqual(planCut(entry, settings, () => NaN), { price: 1_940_000 });
+    // a limit on how often
+    assert.match(planCut({ ...entry, cuts: 3 }, settings).skip, /already cut 3 times/);
+    assert.match(planCut({ ...entry, cuts: 1 }, { ...settings, maxCuts: 1 }).skip, /already cut 1 time$/);
+    assert.deepStrictEqual(planCut({ ...entry, cuts: 7 }, { ...settings, maxCuts: Infinity }), { price: 1_940_000 });
+    // never to a price that loses coins, unless that is allowed
+    const tight = { price: 1_050_000, paid: 1_000_000, fees: 10_500, cuts: 0 };
+    const refused = planCut(tight, settings);
+    assert.match(refused.skip, /at 1,018,500 coins it would lose 12,370 coins/);
+    assert.strictEqual(refused.price, undefined);
+    assert.strictEqual(refused.floor, breakEven(tight));
+    assert.ok(refused.floor > tight.price, 'even its present price loses: there is nothing to cut to');
+    assert.deepStrictEqual(planCut(tight, { ...settings, allowLoss: true }), { price: 1_018_500 });
+    // and never when nobody knows what it cost
+    assert.strictEqual(planCut({ ...entry, paid: null }, settings).skip, 'what it cost is not known');
+    assert.deepStrictEqual(planCut({ ...entry, paid: null }, { ...settings, allowLoss: true }), { price: 1_940_000 });
+    // TPM lists nothing below 500 coins
+    assert.strictEqual(planCut({ price: 510, paid: 100, fees: 5, cuts: 0 }, settings).skip, 'it would be cheaper than 500 coins');
+    for (const percent of [0, -3, 51, 'x', null, undefined]) {
+        assert.strictEqual(planCut(entry, { ...settings, percent: percent }).skip, 'the cut is not between 0 and 50 percent', String(percent));
+    }
+    for (const nothing of [null, undefined, { price: null, cuts: 0 }, { cuts: 0 }]) {
+        assert.strictEqual(planCut(nothing, settings).skip, 'it is not listed');
+    }
+});
+
+test('a cut is written down', () => {
+    const book = ledger();
+    book.listed({ uuid: HYPERION, name: '§6Heroic Hyperion', price: 2_000_000, paid: 1_000_000 });
+    assert.strictEqual(book.find(HYPERION).title, 'Heroic Hyperion');
+    const entry = book.cut(HYPERION);
+    assert.deepStrictEqual([entry.cuts, entry.price, entry.listed, entry.paid, entry.fees], [1, null, null, 1_000_000, 20_000]);
+    // listed again cheaper: another fee, the same cost, and the cut is remembered
+    const again = book.listed({ uuid: HYPERION, name: 'Hyperion', price: 1_940_000 });
+    assert.deepStrictEqual([again.cuts, again.price, again.fees, again.paid, again.title], [1, 1_940_000, 20_000 + 19_400, 1_000_000, 'Heroic Hyperion']);
+    assert.strictEqual(book.sold({ uuid: HYPERION, price: 1_940_000 }).cuts, 1);
+    assert.strictEqual(book.cut(HYPERION), null);
+    assert.strictEqual(book.cut('nothing'), null);
+});
+
 test('old lines are dropped and a broken file is no reason to stop', () => {
     const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'ledger-'));
     const file = path.join(folder, 'ledger-Tester.json');
-    const good = { uuid: HYPERION, name: 'hyperion', tag: 'HYPERION', paid: 500, finder: 'USER', bought: 1, fees: 10, price: 1000, listed: Date.now(), cuts: 1 };
+    const good = { uuid: HYPERION, name: 'hyperion', title: 'Hyperion', tag: 'HYPERION', paid: 500, finder: 'USER', bought: 1, fees: 10, price: 1000, listed: Date.now(), cuts: 1 };
     for (const content of ['', '{', '[]', 'null', JSON.stringify({ v: 2, items: [good] }), JSON.stringify({ v: 1, items: 'none' })]) {
         fs.writeFileSync(file, content);
         assert.deepStrictEqual(ledger(folder).items, [], content);

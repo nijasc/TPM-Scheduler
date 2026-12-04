@@ -690,7 +690,7 @@ class WebApp:
 
     def _items(self, body: Dict[str, Any]) -> Dict[str, Any]:
         action, account = body.get("action"), body.get("account")
-        if action not in ("refresh", "relist", "sell") or not isinstance(account, str):
+        if action not in ("refresh", "relist", "sell", "cut") or not isinstance(account, str):
             raise BadRequest(400, "Unknown action.")
         try:
             done = self.sup.items_action(action, account, body.get("items"))

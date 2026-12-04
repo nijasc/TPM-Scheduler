@@ -682,6 +682,16 @@ class StaticFileTests(unittest.TestCase):
         self.assertIn("section.items.map(changelogItem)", text)
         self.assertIn("match[1] === 'tpm' ? 'TPM' : words(match[1])", text)
 
+    def test_price_cuts_ask_first_and_say_what_they_mean(self):
+        text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
+        cut = text[text.index("async function cutPrice(account, entry)"):text.index("function auctionsCard(account, can)")]
+        self.assertLess(cut.index("const sure = await confirmDialog("), cut.index("await itemsAction(account.name, 'cut', entry.key)"))
+        for needle in ["if (!entry.cut) {", "'Hypixel takes its listing fee once more.'", "'What it cost is not known, so nothing checks whether this price still earns coins.'"]:
+            self.assertIn(needle, cut, needle)
+        self.assertIn("entry.key ? button('Cut',", text)
+        for key in ("afterHours", "percent", "maxCuts", "allowLoss", "priceCuts"):
+            self.assertIn("    %s: ['" % key, text, key)
+
     def test_version_is_shown_in_the_header(self):
         text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
         shell = text[text.index("function renderShell()"):text.index("function openTab(")]
@@ -723,9 +733,10 @@ class StaticFileTests(unittest.TestCase):
         text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
         card = text[text.index("function worthCard()"):text.index("function linksCard(")]
         self.assertIn("title: 'Worth over time', key: 'total', floor: 'auto', area: false,", card)
-        for field in ("purse", "auctions", "inventory"):
+        for field in ("purse", "auctions"):
             self.assertIn("sample.%s" % field, card)
             self.assertIn(field, worth.FIELDS)
+        self.assertNotIn("sample.inventory", card)                     # the inventory is not part of the worth
         self.assertIn("S.worth.data = await api('/api/worth');", text)
         # the chart it is drawn with still serves the Network tab the way it did
         chart = text[text.index("function lineChartCard(spec, samples, day)"):text.index("const WORTH_SPANS")]
@@ -849,6 +860,15 @@ class ItemsApiTests(WebBase):
             self.sup._panel_asked.clear()
             self.assertEqual((await self.call("POST", "/api/items", body))[0], code, body)
         self.sup._panel_asked.clear()
+        self.assertEqual(account["auctions"]["items"][0]["key"], "dddd1111")
+        self.assertEqual((account["auctions"]["items"][0]["paid"], account["auctions"]["items"][0]["cut"]), (1000000, 1212500))
+        self.assertEqual(account["cuts"]["afterHours"], 24)
+        status, data, _ = await self.call("POST", "/api/items", {"action": "cut", "account": "Notch", "items": "dddd1111"})
+        self.assertEqual((status, data["message"]), (200, "Taking the auction back to list it cheaper"))
+        await wait_for(lambda: "got: Notch /nt cut dddd1111" in self.paths.console_log.read_text(), 5, "the cut")
+        self.sup._panel_asked.clear()
+        self.assertEqual((await self.call("POST", "/api/items", {"action": "cut", "account": "Notch", "items": "ffff1111"}))[0], 409)
+        self.sup._panel_asked.clear()
         self.assertEqual((await self.call("POST", "/api/items", {"action": "relist", "account": "Notch"}))[0], 200)
         await wait_for(lambda: "got: Notch /nt relist" in self.paths.console_log.read_text(), 5, "the relist")
         self.assertNotIn("logout", self.paths.console_log.read_text())
@@ -859,13 +879,11 @@ class ItemsApiTests(WebBase):
         await self.login()
         status, data, _ = await self.call("GET", "/api/worth")
         self.assertEqual((status, data["samples"], data["every"]), (200, [], 600))
-        inventory = support.panel_data()["inventory"]
-        inventory["items"][2]["priced"] = True
-        support.write_panel(self.paths, "Notch", inventory=inventory)
+        support.write_panel(self.paths, "Notch")
         self.assertTrue(self.sup.sample_worth())
         status, data, _ = await self.call("GET", "/api/worth")
         self.assertEqual(sorted(data["samples"][0]), ["auctions", "inventory", "purse", "t", "total"])
-        self.assertEqual(data["samples"][0]["purse"], 87322384)
+        self.assertEqual((data["samples"][0]["purse"], data["samples"][0]["total"]), (87322384, 87322384 + 1250000 + 900000 + 2000000))
 
     async def test_pictures_may_be_loaded_from_coflnet(self):
         status, _, headers = await self.call("GET", "/")
@@ -1117,6 +1135,12 @@ class UpdateApiTests(WebBase):
             self.assertIn((await self.call("POST", "/api/update", bad))[0], (400, 409), bad)
 
     async def test_everything_at_once(self):
+        tpm = support.FakeGitHub()                       # where TPM's releases are looked up; never the real GitHub
+        tpm.version = "0.0.1"                            # what is installed: nothing to download
+        self.addCleanup(tpm.close)
+        env = support.env(NIJASC_TPM_RELEASE_API=tpm.api)
+        env.__enter__()
+        self.addCleanup(env.__exit__, None, None, None)
         await self.running.state(sup_mod.ONLINE)
         # nothing newer of nijasc-tpm: TPM is looked for and restarted
         starts = self.sup.stats["starts"]
@@ -1124,6 +1148,7 @@ class UpdateApiTests(WebBase):
         self.assertEqual(status, 200, data)
         self.assertEqual((data["result"]["scheduler"], data["result"]["tpm"], data["status"]["state"]), ("current", "restarting", "idle"))
         await wait_for(lambda: self.sup.stats["starts"] > starts, 10, "TPM to be started again")
+        self.assertGreaterEqual(tpm.api_calls, 1)                                # it did look for a newer TPM
         self.assertFalse(self.paths.tpm_update_wanted.exists())
         self.assertEqual(data["status"]["command"], selfupdate.UPDATE_COMMAND)
 

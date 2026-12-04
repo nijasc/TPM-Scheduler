@@ -194,6 +194,8 @@ def cached_release(cache: Path, source: Source = TPM) -> Optional[Release]:
 def fetch_latest(cache: Path, *, force: bool = False, timeout: float = 20.0,
                  source: Source = TPM, max_age: float = CHECK_INTERVAL) -> Release:
     """Return the newest release, asking GitHub at most every ``max_age`` seconds."""
+    if os.environ.get("NIJASC_TPM_TEST_MODE") == "1" and not source.test_mode:
+        raise UpdateError("looking for TPM releases is switched off in the test-suite")
     stored = _read_cache(cache)
     known = cached_release(cache, source)
     if stored.get("api") != source.api:

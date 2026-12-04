@@ -6,6 +6,7 @@ const { config } = require('../config.js');
 const { nbtOf, legacyItem, describeWindow } = require('./Compat.js');
 const { sleep, betterOnce, getWindowName, getSlotLore, noColorCodes, normalTime } = require('./Utils.js');
 const { Recorder } = require('./Recorder.js');
+const { planCut } = require('./Ledger.js');
 
 // nijasc-tpm: what the dashboard shows about an account, and what it can ask the bot to do.
 //
@@ -25,6 +26,7 @@ const { Recorder } = require('./Recorder.js');
 //     /nt relist           collect every expired auction and list it again
 //     /nt sell all         list everything in the inventory that can be sold
 //     /nt sell 9:1a2b3c4d  list the item in slot 9, if it still is the one that was shown
+//     /nt cut 1a2b3c4d     take that auction back and list it again cheaper
 //     /nt record ...       write menus down for the tests (see Recorder.js)
 //
 // Rules this file keeps:
@@ -32,7 +34,9 @@ const { Recorder } = require('./Recorder.js');
 //     (try/finally), so a menu that is not what was expected costs one attempt, not the bot;
 //   - nothing is listed without a price from Coflnet of at least 500 coins;
 //   - stacks, soulbound items, the SkyBlock menu and booster cookies are never listed;
-//   - a state that has not changed for two minutes is cleared (see unstick), whoever set it.
+//   - a state that has not changed for two minutes is cleared (see unstick), whoever set it;
+//   - a price is cut by the percentage in "priceCuts", one auction at a time, and unless
+//     "allowLoss" is set never to a price at which the flip loses coins (Ledger.js, planCut).
 
 const VERSION = 1;
 const WRITE_EVERY = 15000;
@@ -45,6 +49,7 @@ const NEVER_STUCK = ['moving', 'DEAAAATHHH'];
 const NEVER_SOLD = ['SKYBLOCK_MENU', 'BOOSTER_COOKIE'];
 const MIN_PRICE = 500;
 const MAX_LIST = 100;
+const CUT_GAP = 3 * 60 * 1000;      // between two price cuts
 const FINDERS = [[1, 'Flipper'], [2, 'Sniper'], [4, 'Sniper (median)'], [8, 'AI'], [16, 'User'], [32, 'TFM'], [64, 'Stonks'], [128, 'External'], [256, 'Craft cost']];
 
 function plain(text) {
@@ -264,12 +269,15 @@ class Panel {
         const base = options.folder || path.join(process.pkg ? path.dirname(process.execPath) : __dirname, 'SavedData');
         this.folder = base;
         this.file = path.join(base, `panel-${this.name.replace(/[^A-Za-z0-9_]/g, '_')}.json`);
-        this.data = { v: VERSION, name: this.name, at: 0, purse: null, slots: null, inventory: null, auctions: null, cofl: null, note: null };
+        this.data = { v: VERSION, name: this.name, at: 0, purse: null, slots: null, inventory: null, auctions: null, cofl: null, note: null, cuts: null };
         this.prices = new Map();        // item key -> { value, at }
         this.pricing = false;
         this.busy = false;
         this.stateSince = Date.now();
         this.lastScan = 0;
+        this.ledger = options.ledger || null;       // what each listed item cost (Ledger.js), set by AhBot
+        this.cutting = false;
+        this.lastCut = 0;
         this.timers = [];
         this.onSettings = this.onSettings.bind(this);
         this.recorder = null;
@@ -352,6 +360,8 @@ class Panel {
     tick() {
         try {
             this.look();
+            this.data.cuts = this.cutSettings();
+            this.reprice().catch((e) => debug(`Could not cut a price: ${e}`));
             const every = Number(config.panelRefreshMinutes === undefined ? 30 : config.panelRefreshMinutes);
             if (every > 0 && this.relist && this.relist.ready && Date.now() - this.lastScan > every * 60000 && this.idle()) {
                 this.scanAuctions().catch((e) => debug(`Could not look at the auctions: ${e}`));
@@ -463,9 +473,24 @@ class Panel {
             if (!window || !Array.isArray(window.slots)) return [];
             const end = typeof window.inventoryStart === 'number' ? window.inventoryStart : window.slots.length - 36;
             const items = [];
+            const settings = this.cutSettings();
             for (let slot = 0; slot < end; slot++) {
                 const view = auctionView(window.slots[slot], slot);
-                if (view) items.push(view);
+                if (!view) continue;
+                // what it cost and what its next, lower price would be, where that is known
+                const known = this.ledger ? this.ledger.find(view.uuid) : null;
+                if (known) {
+                    view.paid = known.paid;
+                    view.since = known.listed ? Math.round(known.listed / 1000) : null;
+                    view.cuts = known.cuts;
+                }
+                if (view.status === 'active' && view.uuid && view.price) {
+                    const plan = planCut(known || { price: view.price, paid: null, fees: 0, cuts: 0 },
+                        { percent: settings.percent, maxCuts: Infinity, allowLoss: settings.allowLoss || !known || known.paid === null }, this.rounder());
+                    view.cut = plan.price || null;
+                    view.hold = plan.skip || '';
+                }
+                items.push(view);
             }
             this.lastScan = Date.now();
             this.data.auctions = { at: Math.round(Date.now() / 1000), items: items };
@@ -572,6 +597,119 @@ class Panel {
         }
     }
 
+    // -- lower prices for auctions that do not sell ----------------------------------
+
+    cutSettings() {
+        const raw = config.priceCuts && typeof config.priceCuts === 'object' ? config.priceCuts : {};
+        const number = (value, fallback) => (value !== null && value !== '' && Number.isFinite(Number(value)) ? Number(value) : fallback);
+        return {
+            afterHours: Math.max(0, number(raw.afterHours, 0)), percent: number(raw.percent, 3),
+            maxCuts: Math.max(0, Math.round(number(raw.maxCuts, 3))), allowLoss: raw.allowLoss === true
+        };
+    }
+
+    /* Listing prices are rounded the way TPM rounds them ("roundTo"). */
+    rounder() {
+        return (price) => {
+            try {
+                return this.relist && typeof this.relist.roundNumber === 'function' ? this.relist.roundNumber(price, config.roundTo) : price;
+            } catch (e) {
+                return price;
+            }
+        };
+    }
+
+    hasItem(uuid) {
+        const slots = this.bot.inventory && Array.isArray(this.bot.inventory.slots) ? this.bot.inventory.slots : [];
+        return slots.some((item) => item && this.relist.getItemUuid(item, false) === uuid);
+    }
+
+    /* The schedule: an auction that has waited long enough gets a lower price. One at a
+       time, a few minutes apart, and only while the bot has nothing else to do. */
+    async reprice(now = Date.now()) {
+        const settings = this.cutSettings();
+        if (!(settings.afterHours > 0) || !this.ledger || this.busy || this.cutting) return false;
+        if (now - this.lastCut < CUT_GAP || !this.relist || !this.relist.ready || !this.idle()) return false;
+        for (const entry of this.ledger.due(settings.afterHours * 3600000, settings.maxCuts, now)) {
+            const plan = planCut(entry, settings, this.rounder());
+            if (plan.price) return this.cutPrice(entry, plan.price, settings);
+        }
+        return false;
+    }
+
+    /* Take one auction back and queue the item to be listed again for `price`. The item is
+       only queued once it is really back in the inventory; otherwise nothing changes. */
+    async cutPrice(entry, price, settings) {
+        if (this.cutting) return false;
+        this.cutting = true;
+        this.lastCut = Date.now();
+        const label = entry.title || entry.name || entry.tag || 'an item';
+        const before = entry.price;
+        try {
+            if (!this.idle()) return false;
+            logmc(`§6[§bTPM§6] §3Taking ${label} back to list it for ${price.toLocaleString('en-US')} instead of ${before.toLocaleString('en-US')} coins`);
+            await this.relist.delistAuction(entry.uuid, entry.uuid, label);
+            let back = this.hasItem(entry.uuid);
+            for (let waited = 0; waited < 15000 && !back; waited += 500) {
+                await this.pause(500);
+                back = this.hasItem(entry.uuid);
+            }
+            if (!back) {
+                this.note(`${label} did not come back from the auction house, so its price stays as it is. It may just have sold.`, false);
+                return false;
+            }
+            this.ledger.cut(entry.uuid);
+            this.state.queueAdd({ price: price, auctionID: entry.uuid, inv: entry.uuid, time: null, name: label, tag: entry.tag }, 'listingNoName', 4);
+            const most = settings && Number.isFinite(settings.maxCuts) ? ` (cut ${entry.cuts} of ${settings.maxCuts})` : '';
+            this.note(`Price of ${label} cut from ${before.toLocaleString('en-US')} to ${price.toLocaleString('en-US')} coins${most}. It is listed again in a moment.`);
+            this.lastScan = 0;      // look at the auctions again soon: the list changed
+            return true;
+        } catch (e) {
+            this.note(`The price of ${label} was not cut: ${e && e.message ? e.message : e}`, false);
+            return false;
+        } finally {
+            this.cutting = false;
+        }
+    }
+
+    /* "/nt cut <id>": the dashboard's "Cut price" on one auction. The id is the start of
+       the item's uuid. Asked for by hand, so neither the waiting time nor the number of
+       cuts applies, and an item whose cost is not known may be cut; a loss on a known
+       cost still needs "allowLoss". */
+    async cutNow(words) {
+        const wanted = String(words[0] || '').replace(/[^A-Za-z0-9_]/g, '').slice(0, 8);
+        if (!wanted || !this.ledger) {
+            this.note('Which auction? Use the "Cut price" button on the dashboard.', false);
+            return false;
+        }
+        if (this.busy || this.cutting) {
+            this.note('Still busy with the last request.', false);
+            return false;
+        }
+        const short = (uuid) => String(uuid || '').replace(/[^A-Za-z0-9_]/g, '').slice(0, 8);
+        let entry = this.ledger.items.find((known) => known.uuid && known.price !== null && short(known.uuid) === wanted) || null;
+        if (!entry) {
+            // an auction TPM did not list itself: known from the last look at the menu
+            const seen = this.data.auctions ? this.data.auctions.items.find((view) => view.status === 'active' && view.uuid && view.price > 0 && short(view.uuid) === wanted) : null;
+            if (seen) entry = this.ledger.listed({ uuid: seen.uuid, name: seen.name, tag: seen.tag, price: seen.price });
+        }
+        if (!entry || !entry.uuid) {
+            this.note('That auction is not known (any more). Press Refresh and try again.', false);
+            return false;
+        }
+        const settings = this.cutSettings();
+        const plan = planCut(entry, { percent: settings.percent, maxCuts: Infinity, allowLoss: settings.allowLoss || entry.paid === null }, this.rounder());
+        if (!plan.price) {
+            this.note(`The price of ${entry.title || entry.name || entry.tag} stays as it is: ${plan.skip}.`, false);
+            return false;
+        }
+        if (!(await this.waitUntilIdle())) {
+            this.note('The bot is busy, so no price was cut. Try again in a moment.', false);
+            return false;
+        }
+        return this.cutPrice(entry, plan.price, null);
+    }
+
     // -- what the dashboard asks for -------------------------------------------------
 
     async command(text) {
@@ -581,12 +719,13 @@ class Panel {
             if (action === 'refresh') return await this.refresh();
             if (action === 'relist') return await this.relistExpired();
             if (action === 'sell') return await this.sellInventory(words);
+            if (action === 'cut') return await this.cutNow(words);
             if (action === 'record' && this.recorder) {
                 const answer = await this.recorder.command(words);
                 this.note(answer.text, answer.ok);
                 return answer.ok;
             }
-            logmc(`§6[§bTPM§6] §c/nt knows: refresh, relist, sell all, sell <slot:id> ..., record`);
+            logmc(`§6[§bTPM§6] §c/nt knows: refresh, relist, sell all, sell <slot:id> ..., cut <id>, record`);
         } catch (e) {
             this.busy = false;
             this.note(`That did not work: ${e && e.message ? e.message : e}`, false);

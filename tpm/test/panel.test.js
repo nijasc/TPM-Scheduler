@@ -12,6 +12,8 @@ const { EventEmitter } = require('node:events');
 const registry = require('prismarine-registry')('26.1');
 const compat = require('../TPM-bot/Compat.js');
 const { Panel, itemView, keepReason, itemKey, fingerprint, auctionView, settingsView, finderNames, readPurse, coins } = require('../TPM-bot/Panel.js');
+const { Ledger } = require('../TPM-bot/Ledger.js');
+const { config } = require('../config.js');
 
 function text(value) {
     return { type: 'string', value: value };
@@ -525,4 +527,175 @@ test('after a while the auctions are looked at again without being asked, but on
     await new Promise((resolve) => setTimeout(resolve, 60));
     assert.strictEqual(state.get(), null);
     assert.strictEqual(made.data.auctions.items.length, 1);
+});
+
+// ---------------------------------------------------------------------------------------
+// lower prices for auctions that do not sell
+
+const HYP = 'aaaa1111-2222-3333-4444-555566667777';
+const TERM = 'bbbb1111-2222-3333-4444-555566667777';
+const HOUR = 3600 * 1000;
+
+/* Run something with other "priceCuts" settings and put the old ones back. */
+async function withCuts(settings, run) {
+    const before = { ...config.priceCuts };
+    Object.assign(config.priceCuts, settings);
+    try {
+        return await run();
+    } finally {
+        config.priceCuts = before;
+    }
+}
+
+/* A panel with a ledger. Taking an auction back puts the item into the inventory, the way
+   the game does, unless options.comesBack is false. */
+function cutter(options = {}) {
+    const bot = panelBot(options.auctions ? { auctions: options.auctions } : {});
+    const relist = fakeRelist();
+    const made = panel(bot, { relist: relist });
+    const book = new Ledger('Tester', { folder: made.folder });
+    made.panel.ledger = book;
+    relist.delisted = [];
+    relist.roundNumber = (number) => number;
+    relist.delistAuction = async (uuid) => {
+        relist.delisted.push(uuid);
+        if (options.comesBack !== false) bot.inventory.slots[20] = thing('diamond_sword', '§6Hyperion', [], { id: 'HYPERION', uuid: uuid });
+    };
+    return { panel: made.panel, state: made.state, read: made.read, bot: bot, relist: relist, book: book };
+}
+
+test('prices are not cut by themselves unless that is switched on', async () => {
+    const { panel: made, relist, book, state } = cutter();
+    book.listed({ uuid: HYP, name: 'Hyperion', tag: 'HYPERION', price: 2_000_000, paid: 1_000_000 }, Date.now() - 30 * HOUR);
+    assert.deepStrictEqual(made.cutSettings(), { afterHours: 0, percent: 3, maxCuts: 3, allowLoss: false });       // as delivered
+    assert.strictEqual(await made.reprice(), false);
+    assert.deepStrictEqual(relist.delisted, []);
+    assert.deepStrictEqual(state.queue, []);
+});
+
+test('an auction that waited long enough is taken back and queued to be listed cheaper', async () => {
+    await withCuts({ afterHours: 24 }, async () => {
+        const { panel: made, relist, book, state, read } = cutter();
+        book.listed({ uuid: HYP, name: '§6Hyperion', tag: 'HYPERION', price: 2_000_000, paid: 1_000_000 }, Date.now() - 30 * HOUR);
+        book.listed({ uuid: TERM, name: 'Fresh Terminator', tag: 'TERMINATOR', price: 3_000_000, paid: 1_000_000 }, Date.now() - HOUR);
+        assert.strictEqual(await made.reprice(), true);
+        assert.deepStrictEqual(relist.delisted, [HYP]);                       // not the one listed an hour ago
+        assert.deepStrictEqual(state.queue, [{ action: { price: 1_940_000, auctionID: HYP, inv: HYP, time: null, name: 'Hyperion', tag: 'HYPERION' }, state: 'listingNoName', priority: 4 }]);
+        const entry = book.find(HYP);
+        assert.deepStrictEqual([entry.cuts, entry.price, entry.paid], [1, null, 1_000_000]);
+        assert.match(read().note.text, /^Price of Hyperion cut from 2,000,000 to 1,940,000 coins \(cut 1 of 3\)\./);
+        assert.strictEqual(read().note.ok, true);
+        assert.strictEqual(state.get(), null);
+        // one at a time: the next one waits a few minutes
+        book.find(TERM).listed = Date.now() - 40 * HOUR;
+        assert.strictEqual(await made.reprice(), false);
+        assert.deepStrictEqual(relist.delisted, [HYP]);
+        assert.strictEqual(await made.reprice(Date.now() + 4 * 60 * 1000), true);
+        assert.deepStrictEqual(relist.delisted, [HYP, TERM]);
+        assert.strictEqual(state.queue[1].action.price, 2_910_000);
+    });
+});
+
+test('an auction that does not come back keeps its price', async () => {
+    await withCuts({ afterHours: 24 }, async () => {
+        const { panel: made, relist, book, state, read } = cutter({ comesBack: false });
+        book.listed({ uuid: HYP, name: 'Hyperion', price: 2_000_000, paid: 1_000_000 }, Date.now() - 30 * HOUR);
+        assert.strictEqual(await made.reprice(), false);
+        assert.deepStrictEqual(relist.delisted, [HYP]);                       // it tried
+        assert.deepStrictEqual(state.queue, []);                              // and listed nothing
+        assert.deepStrictEqual([book.find(HYP).cuts, book.find(HYP).price], [0, 2_000_000]);
+        assert.strictEqual(read().note.ok, false);
+        assert.match(read().note.text, /did not come back/);
+        assert.strictEqual(made.cutting, false);
+    });
+});
+
+test('no price is cut into a loss, without a known cost, at the limit, or while the bot is busy', async () => {
+    await withCuts({ afterHours: 24, maxCuts: 2 }, async () => {
+        const { panel: made, relist, book, state, bot } = cutter();
+        const old = Date.now() - 30 * HOUR;
+        book.listed({ uuid: HYP, name: 'Tight', price: 1_050_000, paid: 1_000_000 }, old);          // 3% less would lose coins
+        book.listed({ uuid: TERM, name: 'Unknown', price: 5_000_000 }, old);                        // nobody knows what it cost
+        book.listed({ uuid: 'cccc1111-2222-3333-4444-555566667777', name: 'Cut twice', price: 5_000_000, paid: 1 }, old).cuts = 2;
+        assert.strictEqual(await made.reprice(), false);
+        assert.deepStrictEqual(relist.delisted, []);
+        // something that may be cut, but not now
+        book.listed({ uuid: 'dddd1111-2222-3333-4444-555566667777', name: 'Fine', price: 2_000_000, paid: 1_000_000 }, old);
+        state.set('buying');
+        assert.strictEqual(await made.reprice(), false);
+        state.set(null);
+        bot.currentWindow = menu('Auction House', {});
+        assert.strictEqual(await made.reprice(), false);
+        bot.currentWindow = null;
+        relist.ready = false;
+        assert.strictEqual(await made.reprice(), false);
+        made.busy = true;
+        relist.ready = true;
+        assert.strictEqual(await made.reprice(), false);
+        assert.deepStrictEqual(relist.delisted, []);
+        made.busy = false;
+        assert.strictEqual(await made.reprice(), true);
+        assert.deepStrictEqual(relist.delisted, ['dddd1111-2222-3333-4444-555566667777']);
+    });
+    // told to cut regardless, the first two are cut as well (the one at its limit never)
+    await withCuts({ afterHours: 24, maxCuts: 2, allowLoss: true }, async () => {
+        const { panel: made, relist, book } = cutter();
+        book.listed({ uuid: HYP, name: 'Tight', price: 1_050_000, paid: 1_000_000 }, Date.now() - 30 * HOUR);
+        assert.strictEqual(await made.reprice(), true);
+        assert.deepStrictEqual(relist.delisted, [HYP]);
+    });
+});
+
+test('a price can be cut by hand, whatever the schedule says', async () => {
+    const { panel: made, relist, book, state, read } = cutter();
+    book.listed({ uuid: HYP, name: 'Hyperion', tag: 'HYPERION', price: 2_000_000, paid: 1_000_000 });     // listed this second, schedule off
+    book.find(HYP).cuts = 9;                                                                              // and cut often before
+    assert.strictEqual(await made.command('cut aaaa1111'), true);
+    assert.deepStrictEqual(relist.delisted, [HYP]);
+    assert.strictEqual(state.queue[0].action.price, 1_940_000);
+    assert.match(read().note.text, /^Price of Hyperion cut from 2,000,000 to 1,940,000 coins\./);
+    assert.strictEqual(book.find(HYP).cuts, 10);
+    // nothing is done without knowing which auction is meant
+    assert.strictEqual(await made.command('cut'), false);
+    assert.strictEqual(await made.command('cut ffff0000'), false);
+    assert.match(read().note.text, /not known/);
+    assert.strictEqual(await made.command('cut aaaa1111'), false);          // it is not listed right now
+    assert.deepStrictEqual(relist.delisted, [HYP]);
+});
+
+test('by hand: an auction TPM did not list may be cut, a known loss may not', async () => {
+    const foreign = cutter({ auctions: { 10: thing('diamond_sword', '§6Hyperion', ACTIVE, { id: 'HYPERION', uuid: HYP }) } });
+    await foreign.panel.scanAuctions();
+    const seen = foreign.panel.data.auctions.items[0];
+    assert.deepStrictEqual([seen.cut, seen.hold, seen.paid], [1_212_500, '', undefined]);          // 3% off 1,250,000
+    assert.strictEqual(await foreign.panel.command('cut aaaa1111'), true);
+    assert.deepStrictEqual(foreign.relist.delisted, [HYP]);
+    assert.strictEqual(foreign.state.queue[0].action.price, 1_212_500);
+    assert.deepStrictEqual([foreign.book.find(HYP).paid, foreign.book.find(HYP).cuts], [null, 1]);
+
+    const tight = cutter();
+    tight.book.listed({ uuid: HYP, name: 'Tight', price: 1_050_000, paid: 1_000_000 });
+    assert.strictEqual(await tight.panel.command('cut aaaa1111'), false);
+    assert.match(tight.read().note.text, /^The price of Tight stays as it is: at 1,018,500 coins it would lose 12,370 coins\.$/);
+    assert.deepStrictEqual(tight.relist.delisted, []);
+    await withCuts({ allowLoss: true }, async () => {
+        assert.strictEqual(await tight.panel.command('cut aaaa1111'), true);
+    });
+    assert.deepStrictEqual(tight.relist.delisted, [HYP]);
+});
+
+test('the list of auctions says what each cost and what its next price would be', async () => {
+    const made = cutter({ auctions: {
+        10: thing('diamond_sword', '§6Hyperion', ACTIVE, { id: 'HYPERION', uuid: HYP }),
+        12: thing('bow', '§6Terminator', EXPIRED, { id: 'TERMINATOR', uuid: TERM })
+    } });
+    made.book.listed({ uuid: HYP, name: 'Hyperion', price: 1_250_000, paid: 1_240_000 }, Date.now() - 5 * HOUR);
+    await made.panel.scanAuctions();
+    const [first, second] = made.panel.data.auctions.items;
+    assert.deepStrictEqual([first.paid, first.cuts, first.cut], [1_240_000, 0, null]);
+    assert.match(first.hold, /it would lose/);
+    assert.ok(Math.abs(first.since - (Date.now() - 5 * HOUR) / 1000) < 5, String(first.since));
+    assert.deepStrictEqual([second.status, second.cut, second.hold, second.paid], ['expired', undefined, undefined, undefined]);
+    made.panel.tick();
+    assert.deepStrictEqual(made.read().cuts, { afterHours: 0, percent: 3, maxCuts: 3, allowLoss: false });
 });

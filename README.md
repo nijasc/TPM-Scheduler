@@ -194,7 +194,7 @@ TPM writes down what it has every quarter of a minute, and the dashboard shows i
 | Purse | The scoreboard |
 | Inventory | The items the bot carries. Each gets Coflnet's price for it (looked up one at a time, kept for half an hour) |
 | Auction house | The account's own auctions as *Manage Auctions* shows them. The bot looks after joining, every 30 minutes (`panelRefreshMinutes` in the TPM config, `0` = never by itself) and when you press **Refresh**; what it lists, sells and collects in between is added as it happens |
-| Total worth | Purse + asking prices of the running and expired auctions + sold auctions not collected yet + Coflnet's prices of the inventory items that can be sold. It is what there would be if everything sold as priced, not a promise |
+| Total worth | Purse + asking prices of the running and expired auctions + sold auctions not collected yet. It is what there would be if everything on the auction house sold as priced, not a promise. The inventory is shown with Coflnet's prices but is not part of the total: what lies there is not on offer |
 | Flip settings | What Coflnet reports for the connection: minimum profit, finders, the lists and the rest |
 
 The buttons type a command into TPM's console, the same you could type yourself:
@@ -204,6 +204,7 @@ The buttons type a command into TPM's console, the same you could type yourself:
 | Refresh | `/nt refresh` | Opens its auctions and writes down what is there |
 | Relist expired | `/nt relist` | Collects every expired auction and lists the item again, at the price `relistMode` in the TPM config gives (as delivered: 97% of the old price) |
 | Sell chosen, Sell everything | `/nt sell <slot:id> …` | Lists each chosen inventory item as a buy-it-now auction at Coflnet's price for it at that moment |
+| Cut (per auction) | `/nt cut <id>` | Takes that auction back and lists the item again cheaper, by the percentage under `priceCuts` in the TPM config |
 
 What keeps this safe:
 
@@ -219,6 +220,35 @@ What keeps this safe:
   is not what it expects costs that one attempt: the bot closes it and carries on.
 - What the bot answers appears on the tab ("Listing 3 items for 12,400,000 coins in total. Left
   alone: …") and in the console.
+
+#### Auctions that do not sell
+
+Next to each running auction the tab shows what the item cost (where the bot bought and listed
+it itself) and a **Cut** button. A cut takes the auction back and lists the item again, 3%
+cheaper as delivered. The question before it says the new price and what the item cost.
+
+The bot can also do this by itself. It is off until you set it, in the TPM config under
+`priceCuts`:
+
+| Setting | As delivered | Meaning |
+| --- | --- | --- |
+| `afterHours` | `0` | Hours an auction waits for a buyer before its price is cut. `0` = never by itself |
+| `percent` | `3` | How much cheaper each cut makes it |
+| `maxCuts` | `3` | How often the price of one item is cut at most |
+| `allowLoss` | `false` | `false`: never cut to a price at which the flip loses coins after Hypixel's fees, and leave items alone whose cost is not known |
+
+Things to know before switching it on:
+
+- **Every cut costs a listing fee**, because the item is listed anew (1% of the price, 2% from
+  10M, 2.5% from 100M). Three cuts of 3% on a 50M item cost about 2.8M in fees on top of the
+  4.4M the price went down. The profit figures count those fees.
+- The floor is worked out per item: the price at which the sale still covers what the item
+  cost and every fee paid for it. An auction that reached it keeps its price, and the Cut
+  button says why.
+- One auction at a time, a few minutes apart, and only while the bot is idle. If an auction
+  does not come back to the inventory (it may just have sold), nothing is listed.
+- A cut asked for by hand ignores the waiting time and the number of cuts, and may cut an item
+  whose cost is not known. It still refuses a known loss unless `allowLoss` is set.
 
 This needs a TPM newer than 2.3.0; with an older one the tab says so and the Overview shows no purse.
 

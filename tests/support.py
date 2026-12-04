@@ -704,7 +704,8 @@ def panel_data(name: str = "Notch", at: Optional[float] = None, **changes: Any) 
         ]},
         "auctions": {"at": stamp, "items": [
             item(10, "diamond_sword", "Hyperion", "6", "HYPERION", "dddd1111-2222-3333-4444-555566667777",
-                 status="active", price=1250000, bin=True, ends=stamp + 3600, buyer=""),
+                 status="active", price=1250000, bin=True, ends=stamp + 3600, buyer="",
+                 paid=1000000, since=stamp - 7200, cuts=1, cut=1212500, hold=""),
             item(11, "golden_axe", "Treecapitator", "5", "TREECAPITATOR_AXE", "eeee1111-2222-3333-4444-555566667777",
                  status="sold", price=900000, bin=True, ends=None, buyer="Someone"),
             item(12, "bow", "Terminator", "6", "TERMINATOR", "ffff1111-2222-3333-4444-555566667777",
@@ -718,6 +719,7 @@ def panel_data(name: str = "Notch", at: Optional[float] = None, **changes: Any) 
             "blacklist": {"count": 250, "items": [{"tag": "JUNK", "name": "", "filter": {}}]},
         }},
         "note": {"at": stamp, "text": "Looked at the auction house: 3 auctions.", "ok": True},
+        "cuts": {"afterHours": 24, "percent": 3, "maxCuts": 3, "allowLoss": False},
     }
     data.update(changes)
     return data

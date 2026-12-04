@@ -125,6 +125,14 @@ def _auctions(raw: Any) -> Optional[Dict[str, Any]]:
         item["bin"] = entry.get("bin") is not False
         item["ends"] = _time(entry.get("ends"))
         item["buyer"] = _text(entry.get("buyer"), 16)
+        # From TPM's ledger, where it has the item: what it cost, since when it is listed,
+        # how often its price was cut, and what a cut would make it now (or why not).
+        item["paid"] = _number(entry.get("paid"), 0)
+        item["since"] = _time(entry.get("since"))
+        item["cuts"] = _number(entry.get("cuts"), 0, 100) or 0
+        item["cut"] = _number(entry.get("cut"), 1)
+        item["hold"] = _text(entry.get("hold"), 160)
+        item["key"] = fingerprint({"uuid": item["uuid"]}) if item["status"] == "active" and item["uuid"] else ""
         items.append(item)
     return {"at": _time(raw.get("at")), "items": items}
 
@@ -202,12 +210,20 @@ def read(saved_data: Path, name: str, now: Optional[float] = None) -> Optional[D
         "auctions": _auctions(raw.get("auctions")),
         "cofl": _cofl(raw.get("cofl")),
         "note": None,
+        "cuts": None,       # TPM's "priceCuts" settings, when it says them
     }
     slots = raw.get("slots")
     if isinstance(slots, dict):
         used, most = _number(slots.get("used"), 0, 500), _number(slots.get("max"), 0, 500)
         if used is not None and most is not None:
             view["slots"] = {"used": used, "max": most, "relist": slots.get("relist") is not False}
+    cuts = raw.get("cuts")
+    if isinstance(cuts, dict):
+        hours, percent = cuts.get("afterHours"), cuts.get("percent")
+        if all(isinstance(value, (int, float)) and not isinstance(value, bool) and value == value and 0 <= value <= 10 ** 5
+               for value in (hours, percent)):
+            view["cuts"] = {"afterHours": hours, "percent": percent, "maxCuts": _number(cuts.get("maxCuts"), 0, 1000) or 0,
+                            "allowLoss": cuts.get("allowLoss") is True}
     note = raw.get("note")
     if isinstance(note, dict) and _time(note.get("at")) and _text(note.get("text"), 300):
         view["note"] = {"at": _time(note.get("at")), "text": _text(note.get("text"), 300),
@@ -223,9 +239,11 @@ def totals(view: Dict[str, Any]) -> Dict[str, Any]:
     listed     asking prices of the auctions that are still running
     sold       auctions that sold and wait to be collected
     expired    asking prices of expired auctions (the items are still the account's)
-    inventory  Coflnet's prices of the items in the inventory that can be sold
-    total      everything above: what there would be if all of it sold as priced
-    unpriced   sellable items whose price is still being looked up (the sum is too low until then)
+    inventory  Coflnet's prices of the items in the inventory that can be sold (shown, not summed)
+    total      purse and everything on the auction house: what there would be if all of it
+               sold as priced. The inventory is not part of it: what lies there is not on
+               offer, and its price is Coflnet's guess rather than something the bot asked for.
+    unpriced   sellable inventory items whose price is still being looked up
     """
     auctions = (view.get("auctions") or {}).get("items") or []
     inventory = (view.get("inventory") or {}).get("items") or []
@@ -247,7 +265,7 @@ def totals(view: Dict[str, Any]) -> Dict[str, Any]:
         "unpriced": sum(1 for item in inventory if not item["keep"] and item["value"] is None and not item["priced"]),
         "auctions_known": view.get("auctions") is not None,
     }
-    result["total"] = (result["purse"] or 0) + result["listed"] + result["sold"] + result["expired"] + result["inventory"]
+    result["total"] = (result["purse"] or 0) + result["listed"] + result["sold"] + result["expired"]
     return result
 
 
@@ -286,6 +304,19 @@ def cofl_brief(view: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         if cofl and cofl["main"]:
             return {"account": account["name"], "at": cofl["at"], "main": cofl["main"],
                     "whitelist": cofl["whitelist"]["count"], "blacklist": cofl["blacklist"]["count"]}
+    return None
+
+
+def cut_command(view: Dict[str, Any], key: Any) -> Optional[str]:
+    """The console command that cuts the price of one auction, or None when ``key`` is not
+    the key of an auction that is running according to TPM's data."""
+    if isinstance(key, list) and len(key) == 1:
+        key = key[0]
+    if not isinstance(key, str) or not key:
+        return None
+    auctions = (view.get("auctions") or {}).get("items") or []
+    if any(item["key"] == key for item in auctions):
+        return "/nt cut " + key
     return None
 
 

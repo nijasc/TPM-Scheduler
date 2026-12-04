@@ -1107,10 +1107,21 @@ class PanelTests(unittest.TestCase):
                          [("Hyperion", "active", 1250000, ""), ("Treecapitator", "sold", 900000, "Someone"),
                           ("Terminator", "expired", 2000000, "")])
         self.assertEqual(view["auctions"]["items"][0]["ends"], int(self.now) + 3600)
+        # what TPM's ledger knows about an auction: its cost, its age, its cuts and its next price
+        running, sold, expired = view["auctions"]["items"]
+        self.assertEqual((running["paid"], running["since"], running["cuts"], running["cut"], running["hold"], running["key"]),
+                         (1000000, int(self.now) - 7200, 1, 1212500, "", "dddd1111"))
+        self.assertEqual((sold["paid"], sold["cuts"], sold["cut"], sold["key"]), (None, 0, None, ""))     # only a running auction can be cut
+        self.assertEqual(expired["key"], "")
+        self.assertEqual(view["cuts"], {"afterHours": 24, "percent": 3, "maxCuts": 3, "allowLoss": False})
+        self.assertEqual(panel.cut_command(view, "dddd1111"), "/nt cut dddd1111")
+        self.assertEqual(panel.cut_command(view, ["dddd1111"]), "/nt cut dddd1111")
+        for nothing in ["eeee1111", "ffff1111", "", "dddd1111 /cofl x", None, 5, ["dddd1111", "eeee1111"], {"dddd1111": 1}]:
+            self.assertIsNone(panel.cut_command(view, nothing), nothing)
         self.assertEqual(view["totals"], {
             "purse": 87322384, "listed": 1250000, "listed_count": 1, "sold": 900000, "sold_count": 1,
             "expired": 2000000, "expired_count": 1, "inventory": 880000000, "inventory_count": 2, "unpriced": 1,
-            "auctions_known": True, "total": 87322384 + 1250000 + 900000 + 2000000 + 880000000})
+            "auctions_known": True, "total": 87322384 + 1250000 + 900000 + 2000000})                  # without the inventory
         # "unpriced" is about prices that are still being looked up; an item Coflnet has no price for is not waiting
         self.assertEqual([item["priced"] for item in view["inventory"]["items"]], [True, True, False, True])
         data = support.panel_data(at=self.now)
@@ -1170,7 +1181,9 @@ class PanelTests(unittest.TestCase):
         data["inventory"]["items"] = [hostile, "text", None, {"slot": 99, "name": "out of range"}, {"slot": 5, "name": "armour"},
                                       {"slot": 20, "name": ""}, {"slot": True, "name": "bool"},
                                       {"slot": 21, "name": "Fine", "tag": "HYPERION", "count": 2 ** 70, "value": 10 ** 20}]
-        data["auctions"]["items"] = [{"slot": 3, "name": "A", "status": "<b>", "price": float("1e30"), "ends": "soon", "buyer": 5, "bin": "?"},
+        data["cuts"] = {"afterHours": "soon", "percent": 3}
+        data["auctions"]["items"] = [{"slot": 3, "name": "A", "status": "<b>", "price": float("1e30"), "ends": "soon", "buyer": 5, "bin": "?",
+                                      "paid": -5, "since": "x", "cuts": 10 ** 9, "cut": "cheap", "hold": "x\x00" + "y" * 500, "uuid": "<img>"},
                                      {"slot": 4, "name": "B", "status": "expired", "price": 12.6, "ends": int(self.now) + 5}]
         data["cofl"]["settings"] = {"main": {"minProfit": 1, "<script>": 2, "nested": {"a": 1}, "list": [1], "nan": float("nan"),
                                              "long": "y" * 500, "ok key": False},
@@ -1189,6 +1202,8 @@ class PanelTests(unittest.TestCase):
         self.assertEqual((items[1]["count"], items[1]["value"], items[1]["icon"]), (1, None, "HYPERION"))
         first, second = view["auctions"]["items"]
         self.assertEqual((first["status"], first["price"], first["ends"], first["buyer"], first["bin"]), ("active", None, None, "", True))
+        self.assertEqual((first["paid"], first["since"], first["cuts"], first["cut"], first["key"], len(first["hold"])), (None, None, 0, None, "", 160))
+        self.assertIsNone(view["cuts"])
         self.assertEqual((second["status"], second["price"], second["ends"]), ("expired", 13, int(self.now) + 5))
         cofl = view["cofl"]
         self.assertEqual(sorted(cofl["main"]), ["long", "minProfit", "ok key"])
@@ -1243,17 +1258,18 @@ class WorthTests(unittest.TestCase):
         book = worth.History(self.path)
         start = 1_800_000_000.0
         self.assertTrue(book.add(self.TOTALS, start))
-        self.assertEqual(book.samples, [{"t": int(start), "total": 1000, "purse": 400, "auctions": 400, "inventory": 200}])
-        self.assertFalse(book.add(dict(self.TOTALS, total=5), start + 599))        # too soon
-        self.assertFalse(book.add(dict(self.TOTALS, total=5), start - 3600))       # the clock was set back
-        self.assertTrue(book.add(dict(self.TOTALS, total=1100), start + 600))
-        self.assertEqual([sample["total"] for sample in book.samples], [1000, 1100])
-        # nothing is written down without a sum
-        for broken in [{}, {"total": None}, {"total": "many"}, {"total": -5}, {"total": float("nan")}, {"total": True}]:
+        # purse plus everything on the auction house; the inventory is kept next to it, not in it
+        self.assertEqual(book.samples, [{"t": int(start), "total": 800, "purse": 400, "auctions": 400, "inventory": 200}])
+        self.assertFalse(book.add(dict(self.TOTALS, purse=5), start + 599))        # too soon
+        self.assertFalse(book.add(dict(self.TOTALS, purse=5), start - 3600))       # the clock was set back
+        self.assertTrue(book.add(dict(self.TOTALS, purse=500, total=5), start + 600))
+        self.assertEqual([sample["total"] for sample in book.samples], [800, 900])  # worked out, not taken on trust
+        # nothing is written down when nothing is known
+        for broken in [{}, {"purse": None}, {"purse": "many"}, {"purse": -5, "listed": float("nan")}, {"purse": True}, {"inventory": 500}]:
             self.assertFalse(book.add(broken, start + 99999), broken)
         # a missing part counts as nothing, not as an error
-        self.assertTrue(book.add({"total": 7, "purse": None}, start + 1200))
-        self.assertEqual(book.samples[-1], {"t": int(start) + 1200, "total": 7, "purse": 0, "auctions": 0, "inventory": 0})
+        self.assertTrue(book.add({"listed": 7, "purse": None}, start + 1200))
+        self.assertEqual(book.samples[-1], {"t": int(start) + 1200, "total": 7, "purse": 0, "auctions": 7, "inventory": 0})
         again = worth.History(self.path)
         self.assertEqual(again.samples, book.samples)
         self.assertEqual(again.view()["samples"], book.samples)
@@ -1285,8 +1301,10 @@ class WorthTests(unittest.TestCase):
             self.path.write_text(content)
             book = worth.History(self.path)
             if "samples\": [" in content:
+                # in order, complete, believable; and the sum is purse plus auctions whatever the file claims
+                # (older versions had the inventory in it)
                 self.assertEqual([(sample["t"], sample["total"]) for sample in book.samples],
-                                 [(1_800_000_000, 5), (1_800_001_200, 9)])           # in order, complete, believable
+                                 [(1_800_000_000, 3), (1_800_001_200, 3)])
             else:
                 self.assertEqual(book.samples, [], content)
         self.assertEqual(worth.History(None).samples, [])
@@ -1449,8 +1467,18 @@ class TpmSourceTests(unittest.TestCase):
 
     def test_dashboard_commands_exist_in_tpm(self):
         panel_js = (self.TPM / "TPM-bot" / "Panel.js").read_text(encoding="utf-8")
-        for action in ("refresh", "relist", "sell"):
+        for action in ("refresh", "relist", "sell", "cut"):
             self.assertIn("if (action === '%s') return await this." % action, panel_js)
+        # a price is only cut through the one calculation that knows the limits
+        self.assertEqual(panel_js.count("planCut("), 3)
+        ledger = (self.TPM / "TPM-bot" / "Ledger.js").read_text(encoding="utf-8")
+        for rule in ["if (price < 500) return { skip: 'it would be cheaper than 500 coins' };",
+                     "if (entry.paid === null || entry.paid === undefined) return { skip: 'what it cost is not known' };",
+                     "const left = collected(price) - listingFee(price) - entry.fees - entry.paid;",
+                     "if (!(percent > 0 && percent <= 50)) return { skip: 'the cut is not between 0 and 50 percent' };"]:
+            self.assertIn(rule, ledger, rule)
+        self.assertIn('"afterHours": 0,', (self.TPM / "config.js").read_text(encoding="utf-8"))      # off until asked for
+        self.assertIn("if (!back) {", panel_js)                                                       # nothing is listed that did not come back
         ahbot = (self.TPM / "TPM-bot" / "AhBot.js").read_text(encoding="utf-8")
         self.assertIn('case "/nt"://nijasc-tpm', ahbot)
         self.assertEqual(ahbot.count("new Panel(bot, bot.username || ign, state, relist, coflSocket, island)"), 1)

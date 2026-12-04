@@ -747,8 +747,8 @@
     const listedParts = [fmt.plural(money.listed_count, 'auction') + ' running'];
     if (money.sold_count) listedParts.push(fmt.coins(money.sold) + ' sold, to collect');
     if (money.expired_count) listedParts.push(fmt.plural(money.expired_count, 'auction') + ' expired');
-    const inventorySub = fmt.plural(money.inventory_count, 'item') + ' at Coflnet\'s price' + (money.unpriced ? ' \u00b7 ' + money.unpriced + ' not priced yet' : '');
-    const total = h('span', null, 'Purse, auctions and inventory, if everything sells as priced',
+    const inventorySub = fmt.plural(money.inventory_count, 'item') + ' at Coflnet\'s price, not part of the total' + (money.unpriced ? ' \u00b7 ' + money.unpriced + ' not priced yet' : '');
+    const total = h('span', null, 'Purse and auctions, if everything listed sells as priced',
       link ? [' \u00b7 ', h('a', { href: '#items', text: 'details', onclick: (event) => { event.preventDefault(); openTab('items'); } })] : null);
     return h('div', { class: 'grid cols-4' },
       statTile(accounts.length > 1 ? 'Purse (all accounts)' : 'Purse', 'wallet', coinsOrDash(money.purse), purseSub, money.purse === null ? null : fmt.int(money.purse) + ' coins'),
@@ -810,7 +810,7 @@
     }
     keyed(view, 'money', data.totals, () => moneyTiles(Object.assign({ per_account: data.accounts.map((account) => ({ name: account.name, purse: account.purse })) }, data.totals), false));
     for (const account of data.accounts) {
-      const node = keyed(view, 'account-' + account.name, [account.live, data.running, account.purse, account.slots, account.note,
+      const node = keyed(view, 'account-' + account.name, [account.live, data.running, account.purse, account.slots, account.note, account.cuts,
         account.inventory && account.inventory.items, account.auctions && account.auctions.items], () => accountSection(account, data.running));
       const asOf = node.querySelector('[data-asof]');
       if (asOf) asOf.dataset.since = account.at;
@@ -927,6 +927,22 @@
     if (sure) await itemsAction(account.name, 'relist');
   }
 
+  /* One auction, cheaper: ask first, with the new price and what it means. */
+  async function cutPrice(account, entry) {
+    if (!entry.cut) {
+      await confirmDialog({ title: 'The price of ' + entry.name + ' stays as it is', confirm: 'Close', single: true,
+        text: (entry.hold ? entry.hold.charAt(0).toUpperCase() + entry.hold.slice(1) + '.' : 'There is no lower price for it right now.')
+          + ' To cut regardless, set "allowLoss" under "priceCuts" in the TPM config.' });
+      return;
+    }
+    const lines = ['The bot takes the auction back and lists the item again for ' + fmt.int(entry.cut) + ' coins instead of ' + fmt.int(entry.price) + '.',
+      'Hypixel takes its listing fee once more.'];
+    if (typeof entry.paid === 'number') lines.push('It cost ' + fmt.int(entry.paid) + ' coins.');
+    else lines.push('What it cost is not known, so nothing checks whether this price still earns coins.');
+    const sure = await confirmDialog({ title: 'Cut the price of ' + entry.name + ' to ' + fmt.coins(entry.cut) + '?', text: lines.join(' '), confirm: 'Cut price' });
+    if (sure) await itemsAction(account.name, 'cut', entry.key);
+  }
+
   function auctionsCard(account, can) {
     const auctions = account.auctions;
     const totals = account.totals;
@@ -937,6 +953,11 @@
     if (account.slots) parts.push(account.slots.used + ' of ' + account.slots.max + ' auction slots in use');
     if (auctions && auctions.at) parts.push('looked at ' + fmt.time(auctions.at));
     if (account.slots && !account.slots.relist) parts.push('relisting is off');
+    if (account.cuts) {
+      parts.push(account.cuts.afterHours > 0
+        ? 'prices are cut by ' + account.cuts.percent + '% after ' + account.cuts.afterHours + ' h without a buyer, ' + account.cuts.maxCuts + ' times at most'
+        : 'prices are only cut when you press Cut');
+    }
     let content;
     if (!auctions) {
       content = h('div', { class: 'empty', text: 'The bot has not looked at its auctions yet. It does so after joining, every half hour, and when you press Refresh.' });
@@ -945,7 +966,9 @@
     } else {
       const rows = auctions.items.slice().sort((a, b) => (AUCTION_ORDER[a.status] - AUCTION_ORDER[b.status]) || ((a.ends || 0) - (b.ends || 0)));
       content = h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
-        h('thead', null, h('tr', null, h('th', { text: 'Item' }), h('th', { text: 'State' }), h('th', { class: 'num', text: 'Price' }), h('th', { class: 'num', text: 'Ends in' }))),
+        h('thead', null, h('tr', null, h('th', { text: 'Item' }), h('th', { text: 'State' }), h('th', { class: 'num', text: 'Price' }),
+          h('th', { class: 'num', text: 'Cost', title: 'What the bot paid for it, where it bought and listed the item itself' }),
+          h('th', { class: 'num', text: 'Ends in' }), h('th', { 'aria-label': 'Cut the price' }))),
         h('tbody', null, rows.map((entry) => {
           const [label, kind] = AUCTION_BADGES[entry.status] || AUCTION_BADGES.active;
           const ends = entry.status === 'active' && entry.ends
@@ -954,8 +977,11 @@
           return h('tr', null,
             h('td', { class: 'truncate' }, h('span', { class: 'item-line' }, itemIcon(entry.icon || entry.tag), itemName(entry.name + (entry.count > 1 ? ' \u00d7' + entry.count : ''), entry.tag, null))),
             h('td', null, badge(label, kind)),
-            h('td', { class: 'num nowrap', text: coinsOrDash(entry.price), title: entry.price === null ? null : fmt.int(entry.price) + ' coins' + (entry.bin ? '' : ' (bids)') }),
-            h('td', { class: 'num muted nowrap' }, ends));
+            h('td', { class: 'num nowrap', text: coinsOrDash(entry.price), title: entry.price === null ? null : fmt.int(entry.price) + ' coins' + (entry.bin ? '' : ' (bids)')
+              + (entry.cuts ? ', cut ' + fmt.plural(entry.cuts, 'time') : '') }),
+            h('td', { class: 'num muted nowrap', text: coinsOrDash(entry.paid), title: entry.paid === null ? 'Not known: the bot did not buy and list this item itself' : fmt.int(entry.paid) + ' coins' }),
+            h('td', { class: 'num muted nowrap' }, ends),
+            h('td', { class: 'num' }, entry.key ? button('Cut', { variant: 'ghost sm', disabled: !can, title: 'Take it back and list it cheaper', onclick: () => cutPrice(account, entry) }) : null));
         }))));
     }
     return card('Auction house', parts.join(' \u00b7 ') || null, content, { action: action });
@@ -1494,13 +1520,13 @@
     const part = (label, value) => h('div', { class: 'tip-row' }, h('span', { class: 'key' }), h('b', { text: fmt.coins(value) }), label);
     return lineChartCard({
       title: 'Worth over time', key: 'total', floor: 'auto', area: false, controls: controls,
-      help: 'Purse, auctions and inventory at Coflnet\'s prices, written down every ten minutes while the bot is online.',
+      help: 'The purse plus everything on the auction house at its asking price, written down every ten minutes while the bot is online.',
       empty: 'Nothing written down yet. The first point appears a few minutes after an account is online, the line with the second.',
       range: ' over the last ' + span[1],
       format: (value) => fmt.coins(value) + ' coins',
       tick: (value) => fmt.coins(value),
       clock: (stamp) => new Date(stamp * 1000).toLocaleString([], long ? { month: 'short', day: 'numeric' } : { weekday: 'short', hour: '2-digit', minute: '2-digit' }),
-      detail: (sample) => [part('purse', sample.purse), part('auctions', sample.auctions), part('inventory', sample.inventory)],
+      detail: (sample) => [part('purse', sample.purse), part('auctions', sample.auctions)],
     }, samples, long);
   }
 
@@ -1802,10 +1828,20 @@
     doNotRelist: ['Do not relist', 'What should stay in the inventory instead of being listed.'],
     autoRotate: ['Flip and rest rotation', 'Per account: hours of flipping and resting, e.g. 12f:12r. Planned restarts reset these timers.'],
     backend: ['Remote backend', 'Leave empty. A TPM backend (ws:// or wss:// address) is sent your webhook and can control the bot.'],
+    autoVerify: ['Verify with Coflnet by itself', 'Place the one small bid Coflnet asks for to verify a new account.'],
+    priceCuts: ['Price cuts', 'Auctions that do not sell are taken back and listed cheaper. afterHours 0 = only when you press Cut on the Items tab.'],
+    sellInventoryKeep: ['Never sell these tags', 'Item tags that "Sell" on the dashboard leaves alone, e.g. HYPERION.'],
+    panelRefreshMinutes: ['Look at own auctions every (minutes)', 'Keeps the Items tab up to date. Takes two seconds each time. 0 = only on Refresh.'],
+    recordMenus: ['Record menus', 'Write down every menu the bot opens, for TPM\'s own tests. Leave off.'],
+    afterHours: ['Cut after (hours)', 'How long an auction waits for a buyer before its price is cut. 0 = never by itself.'],
+    percent: ['Cut by (%)', 'How much cheaper each cut makes it.'],
+    maxCuts: ['Cuts per item at most', 'After this many cuts the price stays.'],
+    allowLoss: ['Allow a loss', 'Off: never cut to a price that loses coins after Hypixel\'s fees, and leave items of unknown cost alone.'],
   };
   const GROUPS = [
-    ['Flipping', ['useCookie', 'autoCookie', 'visitFriend', 'delay', 'waittime', 'clickDelay', 'bedSpam', 'angryCoopPrevention', 'blockUselessMessages', 'pingOnUpdate']],
-    ['Relisting', ['relist', 'percentOfTarget', 'listHours', 'roundTo', 'webhookFormat']],
+    ['Flipping', ['useCookie', 'autoCookie', 'visitFriend', 'delay', 'waittime', 'clickDelay', 'bedSpam', 'angryCoopPrevention', 'blockUselessMessages', 'pingOnUpdate', 'autoVerify']],
+    ['Relisting', ['relist', 'percentOfTarget', 'listHours', 'roundTo', 'sellInventoryKeep', 'webhookFormat']],
+    ['Dashboard', ['panelRefreshMinutes', 'recordMenus']],
   ];
 
   async function mountConfig(view) {

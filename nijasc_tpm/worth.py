@@ -1,7 +1,8 @@
 """What the accounts are worth, over time.
 
-The sum the Items tab shows (purse + auctions + inventory at Coflnet's prices) is
-written down every ten minutes while a bot is online. Two days are kept at that
+The total worth the dashboard shows (the purse plus everything on the auction house at
+its asking price) is written down every ten minutes while a bot is online. What lies
+in the inventory is kept next to it but is not part of the sum. Two days are kept at that
 resolution, after that one sample an hour for ninety days. The Overview draws them
 as a line: a bot that buys a lot and sells little shows up there long before the
 purse runs dry.
@@ -61,6 +62,9 @@ class History:
             if stamp is None or stamp <= last or stamp > 4 * 10 ** 9 or any(value is None for value in values.values()):
                 continue
             last = stamp
+            # The sum is purse plus auctions. Samples written by 2.5 and 2.6 had the
+            # inventory in it as well; working it out again keeps the line in one piece.
+            values["total"] = values["purse"] + values["auctions"]  # type: ignore[operator]
             self.samples.append({"t": stamp, **values})  # type: ignore[arg-type]
 
     def save(self) -> None:
@@ -74,11 +78,13 @@ class History:
         now = time.time() if now is None else now
         if self.samples and now - self.samples[-1]["t"] < EVERY:
             return False            # also when the clock was set back
-        auctions = sum(_coins(totals.get(key)) or 0 for key in ("listed", "sold", "expired"))
-        sample = {"t": int(now), "total": _coins(totals.get("total")), "purse": _coins(totals.get("purse")) or 0,
+        purse = _coins(totals.get("purse"))
+        parts = [_coins(totals.get(key)) for key in ("listed", "sold", "expired")]
+        if purse is None and all(part is None for part in parts):
+            return False            # nothing is known: no sample rather than a zero
+        auctions = sum(part or 0 for part in parts)
+        sample = {"t": int(now), "total": (purse or 0) + auctions, "purse": purse or 0,
                   "auctions": auctions, "inventory": _coins(totals.get("inventory")) or 0}
-        if sample["total"] is None:
-            return False
         self.samples.append(sample)  # type: ignore[arg-type]
         self._thin(now)
         self.save()

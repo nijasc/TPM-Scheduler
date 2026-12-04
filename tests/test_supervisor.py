@@ -475,7 +475,14 @@ class ItemsTests(Base):
             await wait_for(lambda: "got: Notch /nt sell 9:aaaa1111 12:cccc1111" in paths.console_log.read_text(), 5, "the sale")
             self.assertNotIn("logout", paths.console_log.read_text())
 
+            sup._panel_asked.clear()
+            self.assertEqual(sup.items_action("cut", "Notch", "dddd1111"), "Taking the auction back to list it cheaper")
+            await wait_for(lambda: "got: Notch /nt cut dddd1111" in paths.console_log.read_text(), 5, "the cut")
+
             for action, account, items, why in [
+                    ("cut", "Notch", "eeee1111", "not running any more"),          # sold: nothing to cut
+                    ("cut", "Notch", "dddd1111 /cofl logout", "not running any more"),
+                    ("cut", "Notch", None, "not running any more"),
                     ("format", "Notch", None, "Unknown action"),
                     ("refresh", "Evil", None, "no data for that account"),
                     ("refresh", "../Notch", None, "no data for that account"),
@@ -512,17 +519,15 @@ class ItemsTests(Base):
             sup = running.sup
             await running.state(sup_mod.ONLINE)
             self.assertFalse(sup.sample_worth())                                    # TPM wrote nothing yet
-            support.write_panel(paths, "Notch")                                     # one price is still being looked up
-            self.assertFalse(sup.sample_worth())
             data = support.panel_data()
-            data["inventory"]["items"][2].update(priced=True, value=1100000)
-            support.write_panel(paths, "Notch", inventory=data["inventory"])
+            support.write_panel(paths, "Notch")
             self.assertTrue(sup.sample_worth())
             total = sup.items_view()["totals"]["total"]
+            self.assertEqual(total, 87322384 + 1250000 + 900000 + 2000000)          # purse and auctions, not the inventory
             self.assertEqual(sup.worth.samples[-1]["total"], total)
             self.assertEqual(sup.worth.samples[-1]["purse"], 87322384)
             self.assertEqual(sup.worth.samples[-1]["auctions"], 1250000 + 900000 + 2000000)
-            self.assertEqual(sup.worth.samples[-1]["inventory"], 880000000 + 1100000)
+            self.assertEqual(sup.worth.samples[-1]["inventory"], 880000000)         # kept next to it
             self.assertFalse(sup.sample_worth())                                    # not again within ten minutes
             self.assertTrue(sup.sample_worth(time.time() + 601))
             self.assertEqual(len(json.loads((paths.runtime / "worth.json").read_text())["samples"]), 2)

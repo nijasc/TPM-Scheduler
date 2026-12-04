@@ -143,6 +143,25 @@ const defaultConfig = `{
     //two seconds, during which flips wait. 0 = only when you press Refresh on the dashboard.
     "panelRefreshMinutes": 30,
 
+    //Auctions that do not sell: take them back and list them again cheaper.
+    "priceCuts": {
+
+        //Hours an auction has to wait for a buyer before its price is cut. 0 = never (the price is only
+        //cut when you press "Cut price" on the dashboard)
+        "afterHours": 0,
+
+        //How much cheaper each cut makes it, in percent
+        "percent": 3,
+
+        //How many times the price of one item is cut at most
+        "maxCuts": 3,
+
+        //False = a price is never cut so far that the flip loses coins after Hypixel's fees, and items whose
+        //cost is not known are left alone. True = cut regardless. Every new listing costs Hypixel's fee again.
+        "allowLoss": false
+
+    },
+
     //Write down every menu the bot opens, into SavedData/menus. For people who work on TPM itself: the
     //recordings are what its checks run against. The same can be switched on and off with "/nt record on".
     "recordMenus": false,
@@ -166,6 +185,7 @@ if (!fs.existsSync('./config.json5')) {
 let config = { ...parsedDefaultConfig, ...JSON5.parse(fs.readFileSync('./config.json5', 'utf8')) };
 
 config.doNotRelist = { ...parsedDefaultConfig.doNotRelist, ...config.doNotRelist }
+config.priceCuts = { ...parsedDefaultConfig.priceCuts, ...(config.priceCuts && typeof config.priceCuts === 'object' ? config.priceCuts : {}) };
 config.skip = { ...parsedDefaultConfig.skip, ...config.skip };
 config.autoRotate = { ...parsedDefaultConfig.autoRotate, ...config.autoRotate };
 

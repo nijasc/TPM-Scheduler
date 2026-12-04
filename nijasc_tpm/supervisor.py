@@ -628,13 +628,10 @@ class Supervisor:
         return panel.cofl_brief(self._panel_overview())
 
     def sample_worth(self, now: Optional[float] = None) -> bool:
-        """Write down what the accounts are worth, if a sample is due and the number can be trusted."""
+        """Write down what the accounts are worth (purse plus auctions), if a sample is due."""
         view = self._panel_overview(fresh=True)
-        live = [account for account in view["accounts"] if account["live"]]
-        if not live:
+        if not any(account["live"] for account in view["accounts"]):
             return False            # nobody online: nothing changed that TPM could know of
-        if any(account["totals"]["unpriced"] for account in live):
-            return False            # prices are still being looked up: the sum would dip and jump back
         return self.worth.add(view["totals"], now)
 
     async def _worth_loop(self) -> None:
@@ -675,6 +672,11 @@ class Supervisor:
             if command is None:
                 raise Refused("None of the chosen items can be sold.")
             done = "Listing the chosen items"
+        elif action == "cut":
+            command = panel.cut_command(view, items)
+            if command is None:
+                raise Refused("That auction is not running any more. Press Refresh.")
+            done = "Taking the auction back to list it cheaper"
         else:
             raise Refused("Unknown action.")
         # The account's full name in front works with one account and with several.

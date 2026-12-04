@@ -1,7 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { debug } = require('../logger.js');
-const { stripItemName } = require('./Utils.js');
+const { stripItemName, noColorCodes } = require('./Utils.js');
 
 // nijasc-tpm: what each item on the auction house cost.
 //
@@ -11,7 +11,8 @@ const { stripItemName } = require('./Utils.js');
 // SavedData/ledger-<account>.json so that a sale after a restart is still matched:
 //
 //     uuid    the item's id ('' for items that have none)
-//     name    as chat names it, without stack size and punctuation, in lower case
+//     name    as chat names it, without stack size and punctuation, in lower case (for matching)
+//     title   the name as a person reads it
 //     tag     the item's tag
 //     paid    what it cost; null when TPM did not buy it itself
 //     fees    Hypixel's listing fees paid for it so far (every new listing costs again)
@@ -62,9 +63,43 @@ function breakEven(entry) {
     return price;
 }
 
+/* The next, lower price for a listed item that did not sell: { price }, or { skip: why }
+   when it gets none. settings: { percent, maxCuts, allowLoss }. round: how listing prices
+   are rounded (TPM's "roundTo").
+     - never more often than maxCuts, never by more than half, never below 500 coins
+       (TPM does not list cheaper than that);
+     - unless allowLoss is set, never to a price at which the flip loses coins once
+       Hypixel's fees for the new listing are paid, and never when the cost is not known. */
+function planCut(entry, settings, round = (price) => price) {
+    if (!entry || entry.price === null || entry.price === undefined) return { skip: 'it is not listed' };
+    const most = Number(settings.maxCuts);
+    if (!(entry.cuts < most)) return { skip: `its price was already cut ${entry.cuts} time${entry.cuts === 1 ? '' : 's'}` };
+    const percent = Number(settings.percent);
+    if (!(percent > 0 && percent <= 50)) return { skip: 'the cut is not between 0 and 50 percent' };
+    const exact = entry.price * (1 - percent / 100);
+    let price = Math.round(Number(round(exact)));
+    if (!Number.isFinite(price) || !(price < entry.price)) price = Math.floor(exact + 1e-6);    // rounding must not undo the cut
+    if (!(price < entry.price)) return { skip: 'it cannot get any cheaper' };
+    if (price < 500) return { skip: 'it would be cheaper than 500 coins' };
+    if (!settings.allowLoss) {
+        if (entry.paid === null || entry.paid === undefined) return { skip: 'what it cost is not known' };
+        const left = collected(price) - listingFee(price) - entry.fees - entry.paid;
+        if (left < 0) return { skip: `at ${price.toLocaleString('en-US')} coins it would lose ${(-left).toLocaleString('en-US')} coins`, floor: breakEven(entry) };
+    }
+    return { price: price };
+}
+
 function amount(value) {
     const number = Number(value);
     return value !== null && value !== undefined && value !== '' && Number.isFinite(number) && number >= 0 ? Math.round(number) : null;
+}
+
+function plainTitle(name) {
+    try {
+        return (noColorCodes(String(name || '')) || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+    } catch (e) {
+        return '';
+    }
 }
 
 function nameKey(name) {
@@ -96,6 +131,7 @@ class Ledger {
                 this.items.push({
                     uuid: typeof raw.uuid === 'string' && UUID.test(raw.uuid) ? raw.uuid : '',
                     name: typeof raw.name === 'string' ? raw.name.slice(0, 80) : '',
+                    title: typeof raw.title === 'string' ? raw.title.slice(0, 80) : '',
                     tag: typeof raw.tag === 'string' ? raw.tag.slice(0, 60) : '',
                     paid: amount(raw.paid),
                     finder: typeof raw.finder === 'string' ? raw.finder.slice(0, 24) : '',
@@ -139,7 +175,7 @@ class Ledger {
             if (!entry) {
                 entry = {
                     uuid: typeof info.uuid === 'string' && UUID.test(info.uuid) ? info.uuid : '',
-                    name: nameKey(info.name), tag: typeof info.tag === 'string' ? info.tag.slice(0, 60) : '',
+                    name: nameKey(info.name), title: plainTitle(info.name), tag: typeof info.tag === 'string' ? info.tag.slice(0, 60) : '',
                     paid: null, finder: '', bought: null, fees: 0, price: null, listed: null, cuts: 0
                 };
                 this.items.push(entry);
@@ -151,6 +187,7 @@ class Ledger {
                 entry.finder = typeof info.finder === 'string' && /^[A-Za-z0-9_]{1,24}$/.test(info.finder) ? info.finder : '';
             }
             if (!entry.name) entry.name = nameKey(info.name);
+            if (!entry.title) entry.title = plainTitle(info.name);
             if (!entry.tag && typeof info.tag === 'string') entry.tag = info.tag.slice(0, 60);
             entry.fees += listingFee(price);
             entry.price = price;
@@ -212,6 +249,17 @@ class Ledger {
         return entry;
     }
 
+    /* Its auction was taken back to list it cheaper: one more cut, and not listed for now. */
+    cut(uuid) {
+        const entry = this.find(uuid);
+        if (!entry) return null;
+        entry.cuts += 1;
+        entry.price = null;
+        entry.listed = null;
+        this.save();
+        return entry;
+    }
+
     /* Items listed for at least `age` ms whose price was lowered fewer than `maxCuts` times,
        the one listed longest first. Only items with a real id: a price cut has to find
        exactly that auction again. */
@@ -227,4 +275,4 @@ class Ledger {
     }
 }
 
-module.exports = { Ledger, listingFee, collected, realProfit, breakEven, nameKey };
+module.exports = { Ledger, listingFee, collected, realProfit, breakEven, planCut, nameKey };

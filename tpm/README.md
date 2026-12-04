@@ -51,6 +51,11 @@ Changes are made in ordinary commits with the scope `tpm` (`fix(tpm): …`), so
   minus Hypixel's fees minus the cost. A sale that happened while the bot was away is reported
   as `Flip collected` when its coins are collected on the next start. The ledger only counts;
   it never clicks.
+- **Price cuts for auctions that do not sell** (`priceCuts` in `config.json5`, and `/nt cut <id>`):
+  the auction is taken back and the item listed again cheaper. The next price comes from one
+  place, `planCut` in `TPM-bot/Ledger.js`, which never goes below 500 coins, never cuts more
+  often than `maxCuts`, and unless `allowLoss` is set never goes to a price at which the flip
+  loses coins once the fee for the new listing is paid. Off as delivered (`afterHours: 0`).
 - **Menus can be recorded** (`TPM-bot/Recorder.js`): `/nt record /ah` opens a menu with that
   command and writes it down exactly as the server sent it; `/nt record on` does so for every
   menu the bot opens. The files land in `SavedData/menus/` and, copied into
