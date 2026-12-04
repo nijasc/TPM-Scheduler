@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.10.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.9.0...v2.10.0) (2026-12-04)
+
+
+### Features
+
+* **dashboard:** worth over time with the purse and the auction items as lines to switch on ([23ea604](https://github.com/nijasc/TPM-Scheduler/commit/23ea6044899ba472b32afd825489c7e6e4c59c37))
+
+
+### Bug Fixes
+
+* **tpm:** build TPM again (one wrong figure in a check of the price cuts) ([389fca1](https://github.com/nijasc/TPM-Scheduler/commit/389fca10324a979464e92372adbc71ea42ec05f8))
+
 ## [2.9.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.8.0...v2.9.0) (2026-12-04)
 
 
