@@ -65,4 +65,67 @@ function startTelemetry(bot, ign) {
     return stop;
 }
 
-module.exports = { startTelemetry };
+// nijasc-tpm: and one line whenever the bot starts or stops being able to flip:
+//
+//     [TPM] Flipping <account> on
+//     [TPM] Flipping <account> off
+//
+// "on" means: where it flips (not on its way there, not still getting ready after a
+// start) and connected to Coflnet, where the flips come from. nijasc-tpm adds the time
+// between an "on" and the next "off" up to how long the account really flipped, so the
+// moments matter: a change of the bot's state is said the instant it happens (the state
+// tells, see StateManager.set), the connection to Coflnet is looked at once a second.
+// The first line comes right away, so that nijasc-tpm knows this TPM says it at all.
+
+const NOT_FLIPPING = ['moving', 'getting ready', 'DEAAAATHHH'];
+const SOCKET_OPEN = 1;      // WebSocket.OPEN
+const LOOK_EVERY = 1000;
+
+function canFlip(state, cofl) {
+    const now = state && typeof state.get === 'function' ? state.get() : 'moving';
+    if (NOT_FLIPPING.includes(now)) return false;
+    return Boolean(cofl && cofl.websocket && cofl.websocket.readyState === SOCKET_OPEN);
+}
+
+function trackFlipping(bot, ign, state, cofl, say = logmc) {
+    let on = null;
+    let over = false;
+
+    const look = () => {
+        if (over) return;
+        try {
+            const now = canFlip(state, cofl);
+            if (now === on) return;
+            on = now;
+            say(`§6[§bTPM§6] §8Flipping ${ign} ${now ? 'on' : 'off'}`);
+        } catch (e) {
+            // the time flipped is never worth a crash
+        }
+    };
+
+    const timer = setInterval(look, LOOK_EVERY);
+
+    const stop = () => {
+        if (over) return;
+        over = true;
+        clearInterval(timer);
+        try {
+            if (state && state.onChange === look) state.onChange = null;
+            if (on) say(`§6[§bTPM§6] §8Flipping ${ign} off`);
+        } catch (e) {
+            // see above
+        }
+        on = false;
+    };
+
+    try {
+        state.onChange = look;
+        bot.once('end', stop);
+    } catch (e) {
+        // without a state or a bot there is nothing to time
+    }
+    look();
+    return stop;
+}
+
+module.exports = { startTelemetry, trackFlipping, canFlip };

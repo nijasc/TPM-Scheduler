@@ -22,6 +22,11 @@ class StateManager {
     set(newState) {
         debug(`Set state to ${newState}`);
         this.state = newState;
+        // nijasc-tpm: whoever wants to know the moment the state changes (Telemetry.js times
+        // how long the bot is able to flip). A listener must never disturb the bot.
+        if (typeof this.onChange === 'function') {
+            try { this.onChange(newState); } catch (e) { /* not worth a crash */ }
+        }
     }
 
     get() {

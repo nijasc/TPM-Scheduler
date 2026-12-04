@@ -10,7 +10,7 @@ const MessageHandler = require('./MessageHandler.js');
 const AutoBuy = require('./AutoBuy.js');
 const RelistHandler = require('./RelistHandler.js');
 const BankHandler = require("./BankHandler.js");
-const { startTelemetry } = require('./Telemetry.js');
+const { startTelemetry, trackFlipping } = require('./Telemetry.js');
 const { CoflVerifier } = require('./Verify.js');
 const { Panel } = require('./Panel.js');
 const { Ledger } = require('./Ledger.js');
@@ -58,6 +58,12 @@ class AhBot {
 
         const coflSocket = new CoflWs(ign, bot);
         const ws = coflSocket.getWs();
+
+        try {//nijasc-tpm: says the moment the bot starts and stops being able to flip, for the time flipped
+            trackFlipping(bot, ign, state, coflSocket);
+        } catch (e) {
+            debug(`Could not start timing the flipping: ${e}`);
+        }
 
         const relist = new RelistHandler(bot, state, tpm, this.updateSold, coflSocket);
 

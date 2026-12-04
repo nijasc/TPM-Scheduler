@@ -1452,6 +1452,27 @@ class TpmSourceTests(unittest.TestCase):
         self.assertNotIn("process.exit", source)
         self.assertNotIn("throw ", source)
 
+    def test_flipping_line_is_the_one_the_scheduler_reads(self):
+        import re
+
+        from nijasc_tpm import flipclock
+
+        source = (self.TPM / "TPM-bot" / "Telemetry.js").read_text(encoding="utf-8")
+        template = re.search(r"say\(`([^`]*Flipping[^`]*)`\)", source).group(1)
+        self.assertEqual(template, "§6[§bTPM§6] §8Flipping ${ign} ${now ? 'on' : 'off'}")
+        for word, flipping in (("on", True), ("off", False)):
+            printed = re.sub("§.", "", template).replace("${ign}", "Notch").replace("${now ? 'on' : 'off'}", word)
+            self.assertEqual(flipclock.parse(detectors.clean_line(printed)), ("Notch", flipping), printed)
+        # the state machine tells the moment it changes, and the timing starts with every bot
+        manager = (self.TPM / "TPM-bot" / "StateManager.js").read_text(encoding="utf-8")
+        self.assertIn("try { this.onChange(newState); } catch (e) {", manager)
+        ahbot = (self.TPM / "TPM-bot" / "AhBot.js").read_text(encoding="utf-8")
+        self.assertEqual(ahbot.count("trackFlipping(bot, ign, state, coflSocket);"), 1)
+        self.assertLess(ahbot.index("const coflSocket = new CoflWs(ign, bot);"), ahbot.index("trackFlipping(bot, ign, state, coflSocket);"))
+        checks = (self.TPM / "test" / "telemetry.test.js").read_text(encoding="utf-8")
+        for needed in ("require('../TPM-bot/StateManager.js')", "trackFlipping(bot, 'Notch', state, cofl,", "'[TPM] Flipping Notch on'"):
+            self.assertIn(needed, checks, needed)
+
     def test_coflnet_verification_bid(self):
         verify = (self.TPM / "TPM-bot" / "Verify.js").read_text(encoding="utf-8")
         # it understands the same request the scheduler shows on the dashboard
