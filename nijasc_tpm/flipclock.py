@@ -120,6 +120,14 @@ class FlipClock:
         self.save(now)
         return True
 
+    def clear(self, now: Optional[float] = None) -> None:
+        """Forget the time that was counted. A clock that is running keeps running, from now."""
+        now = time.time() if now is None else now
+        self.spans = []
+        if self.since is not None:
+            self.since = now
+        self.save(now)
+
     def beat(self, now: Optional[float] = None) -> None:
         """Called every few seconds while running: write down that it still is, so that a
         scheduler that dies loses seconds and not the whole span."""

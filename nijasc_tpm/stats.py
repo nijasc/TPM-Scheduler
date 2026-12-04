@@ -305,6 +305,17 @@ class Stats:
         """A new TPM process: connection facts start over."""
         self.cofl.update(connected=False, linked=None, logins=[], verify=None)
 
+    def clear(self) -> None:
+        """Forget every flip that was counted: counting starts again from now. What is known
+        about Coflnet stays: that is the state of a connection, not something that was counted."""
+        self.days, self.profit = {}, {}
+        self.total, self.session = dict(_EMPTY), dict(_EMPTY)
+        self.recent.clear()
+        self.speeds.clear()
+        self._pending.clear()
+        self._dirty = True
+        self.save(force=True)
+
     def end_run(self) -> None:
         """The TPM process is gone, and with it its connection to Coflnet and the sign-in links
         that belonged to that connection. What is known about the account stays."""

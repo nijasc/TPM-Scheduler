@@ -38,6 +38,7 @@ from . import tpmconfig, worth as worth_mod
 from . import tunnel as tunnel_mod
 from .fsutil import atomic_write, mask_webhook
 from .httpd import BadRequest, EventStream, Request, Response
+from .instance import DATA_KINDS
 from .supervisor import Refused
 from .tunnel import load_secrets
 from .webhook import validate_webhook_url
@@ -415,6 +416,8 @@ class WebApp:
                 return Response.json(await self._change_accounts(body), headers=no_store)
             if path == "/api/screens":
                 return Response.json(await self._screens(body), headers=no_store)
+            if path == "/api/reset":
+                return await self._reset(request, body)
             if path == "/api/tunnel":
                 return Response.json(await self._save_tunnel(body), headers=no_store)
             if path == "/api/update":
@@ -437,12 +440,11 @@ class WebApp:
 
     # -- login ----------------------------------------------------------
 
-    async def _login(self, request: Request) -> Response:
+    async def _wrong_password(self, request: Request, password: str, wrong: int = 401) -> Optional[Response]:
+        """Check the dashboard password. None if it is right, otherwise the answer that says what
+        is wrong. Wrong ones are counted per visitor, and too many of them lock that visitor out
+        for a while: the same count for the login and for anything else that asks for it."""
         no_store = [("Cache-Control", "no-store")]
-        body = self._body(request)
-        password = body.get("password")
-        if not isinstance(password, str) or not password or len(password) > 200:
-            return Response.json({"error": "Type the dashboard password."}, 400, no_store)
         visitor = self._visitor(request)
         async with self._verify_lock:
             locked = self._locked_for(visitor)
@@ -462,9 +464,21 @@ class WebApp:
             if not valid:
                 self._failures.append((time.monotonic(), visitor))
                 await asyncio.sleep(0.4)
-                return Response.json({"error": "Wrong password."}, 401, no_store)
+                return Response.json({"error": "Wrong password."}, wrong, no_store)
         self._failures = collections.deque(
             (item for item in self._failures if item[1] != visitor), maxlen=400)
+        return None
+
+    async def _login(self, request: Request) -> Response:
+        no_store = [("Cache-Control", "no-store")]
+        body = self._body(request)
+        password = body.get("password")
+        if not isinstance(password, str) or not password or len(password) > 200:
+            return Response.json({"error": "Type the dashboard password."}, 400, no_store)
+        refused = await self._wrong_password(request, password)
+        if refused is not None:
+            return refused
+        stored = self._password_hash()
         now = time.time()
         for key in [key for key, (expires, _tag) in self._sessions.items() if expires < now]:
             del self._sessions[key]
@@ -897,6 +911,34 @@ class WebApp:
         except Refused as exc:
             raise BadRequest(409, str(exc)) from None
         return {"ok": True, "message": done}
+
+    # -- forgetting what was collected (Settings > Danger zone) ---------------
+
+    async def _reset(self, request: Request, body: Dict[str, Any]) -> Response:
+        """Forget collected data: one kind of it of one account (or of every account), or with
+        "all" everything of every account, which needs the password typed again. Settings,
+        accounts, sign-ins and log files are never touched from here."""
+        no_store = [("Cache-Control", "no-store")]
+        what = body.get("what")
+        if what == "all":
+            password = body.get("password")
+            if not isinstance(password, str) or not password or len(password) > 200:
+                return Response.json({"error": "Type the dashboard password to reset everything."}, 400, no_store)
+            # A wrong one answers 403, not 401: the page takes a 401 for "signed out".
+            refused = await self._wrong_password(request, password, wrong=403)
+            if refused is not None:
+                return refused
+            targets, kinds = list(self.sup.instances.values()), DATA_KINDS
+        elif what in DATA_KINDS:
+            wanted = body.get("instance")
+            targets = list(self.sup.instances.values()) if wanted == "all" else [self._pick(wanted)]
+            kinds = (what,)
+        else:
+            raise BadRequest(400, "Unknown kind of data.")
+        for instance in targets:
+            instance.reset_data(kinds)
+        return Response.json({"ok": True, "reset": list(kinds), "instances": [instance.id for instance in targets]},
+                             headers=no_store)
 
     # -- pictures of what the bot sees --------------------------------------
 

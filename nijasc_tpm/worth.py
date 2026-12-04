@@ -135,6 +135,11 @@ class History:
         self.save()
         return True
 
+    def clear(self) -> None:
+        """Forget what was written down: the next sample is where the line starts."""
+        self.samples = []
+        self.save()
+
     def _thin(self, now: float) -> None:
         kept: List[Dict[str, int]] = []
         hour = None

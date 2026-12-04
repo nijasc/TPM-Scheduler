@@ -348,6 +348,14 @@ class Monitor:
                 self._cofl_delay = 0.0
         return ""
 
+    def clear(self) -> None:
+        """Forget what was measured."""
+        self.recent.clear()
+        self.buckets.clear()
+        self._bucket = []
+        self.errors = {"hypixel": "", "cofl": ""}
+        self.save()
+
     def reset_run(self) -> None:
         """TPM was restarted: what Coflnet said about the old connection no longer holds."""
         self._cofl_ping = None

@@ -41,7 +41,7 @@ import sys
 import termios
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Awaitable, Callable, Deque, Dict, List, Optional, Set, Tuple
+from typing import TYPE_CHECKING, Any, Awaitable, Callable, Deque, Dict, List, Optional, Sequence, Set, Tuple
 
 from . import APP_NAME, accounts, detectors, flipclock, messages, netstat, panel, screens, tpmconfig, updater, worth
 from .durations import format_duration
@@ -109,6 +109,11 @@ class RunEnd:
         if self.exit_code in (126, 127):
             return "could not be started (code %d)" % self.exit_code
         return "exited with code %s" % self.exit_code
+
+
+# What the dashboard can reset on its own (Settings > Danger zone): the flips that were counted,
+# the worth over time with the flipping time, the network measurements, the screenshots.
+DATA_KINDS = ("stats", "worth", "network", "screens")
 
 
 class Refused(Exception):
@@ -664,6 +669,32 @@ class Instance:
                     last = time.time()
             except Exception:
                 self.log.exception("could not keep a picture of the screen")
+
+    # -- forgetting what was collected ----------------------------------------
+
+    def reset_data(self, kinds: Sequence[str]) -> List[str]:
+        """Forget what was collected about this account, of the kinds named (see DATA_KINDS).
+        The bot goes on as it is; counting and measuring start again from this moment.
+        Returns the kinds that were reset."""
+        done = []
+        for kind in DATA_KINDS:
+            if kind not in kinds:
+                continue
+            if kind == "stats":
+                self.flips.clear()
+            elif kind == "worth":
+                # The worth over time and the flipping time belong together: profit per hour is
+                # one divided by the other. The next sample of the worth is the new start.
+                self.worth.clear()
+                self.clock.clear()
+            elif kind == "network":
+                self.net.clear()
+            elif kind == "screens":
+                self.shots.clear()
+            done.append(kind)
+        if done:
+            self.log.warning("reset from the dashboard: %s", ", ".join(done))
+        return done
 
     def request_cofl_login(self) -> bool:
         """Ask Coflnet (through TPM's console) for a fresh sign-in link."""

@@ -221,6 +221,14 @@ class Library:
             return False
         return True
 
+    def clear(self) -> int:
+        """Delete every picture. Returns how many there were."""
+        names = self._names()
+        for ident in names:
+            with contextlib.suppress(OSError):
+                (self.folder / (ident + ".json")).unlink()
+        return len(names)
+
     def _forget(self) -> None:
         names = self._names()
         for ident in names[: max(0, len(names) - KEEP)]:
