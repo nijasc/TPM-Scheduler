@@ -145,29 +145,34 @@ On a system-wide install, run them with `sudo`.
 
 Turn it on during setup or later with `nijasc-tpm web enable`.
 
+The top row has five places; what belongs together shares one of them and is reached through a
+small row below it.
+
 - **Overview**: only what you look at every time. State, account and uptime with the buttons
-  for restart, pause and **Update**; the purse, what is on the auction house, what the inventory
-  is worth and the sum; the **inventory** itself, laid out as in the game, with the buttons to
-  sell from it; the latest flips with picture, target price, profit and a link to the auction on
-  Coflnet; and today in five lines (bought, sold, profit, buy speed, Coflnet).
+  for pause, restart and **Update**; three numbers (purse, on auction, total); today in one
+  line; the **inventory**, laid out as in the game, where pressing items chooses them for
+  selling; and the latest flips with picture, price and profit (estimated when bought, real
+  once sold), each linked to its auction on Coflnet.
 - **Items**: per account, the inventory and the account's own auctions (running, sold, expired),
-  with buttons to sell items and to list expired auctions again. See
-  [the Items tab](#the-items-tab).
-- **Statistics**: bought and sold today, buy speed, crashes and kicks; worth over the last 2, 30
-  or 90 days; what sales really earned today, in the last 7 and 30 days and per finder (see
-  [how profit is counted](#how-profit-is-counted)); a 14-day chart; Coflnet plan, connection
-  and the flip settings it uses; how the dashboard is reached, and links.
-- **Network**: how fast everything between a flip and a purchase is, and which part holds the
-  bot back. Four tiles (connection to Hypixel, Hypixel's server, this machine, Coflnet), each
-  rated good, fair or slow with the bottleneck marked, and a chart per measure for the last two
-  hours or the last day: ping to Hypixel, server speed (TPS), connection to Coflnet, TPM's timer
-  lag and CPU use, and buy speed. See [what is measured](#what-the-network-tab-measures).
+  with buttons to sell items, to cut the price of an auction and to list expired auctions again.
+  See [the Items tab](#the-items-tab).
+- **Statistics**
+  - *Flips*: bought and sold today, buy speed, crashes and kicks; worth over the last 2, 30 or
+    90 days; what sales really earned today, in the last 7 and 30 days and per finder (see
+    [how profit is counted](#how-profit-is-counted)); a 14-day chart; every recent flip with
+    its target price.
+  - *Network*: how fast everything between a flip and a purchase is, and which part holds the
+    bot back. Four tiles (connection to Hypixel, Hypixel's server, this machine, Coflnet), each
+    rated good, fair or slow with the bottleneck marked, and a chart per measure for the last
+    two hours or the last day. See [what is measured](#what-the-network-tab-measures).
 - **Console**: TPM's live output with colours, and a box to type commands.
-- **Accounts**: add or remove Minecraft accounts, Discord ID and webhooks, and the Coflnet
-  session (replace it to reuse a linked account, or reset it).
-- **TPM config**: every TPM setting as a form, or the whole file as text.
-- **Settings**: restart schedule, alerts, the watchdog timings, the tunnel, and the installed
-  version of nijasc-tpm.
+- **Settings**
+  - *General*: restart schedule, alerts, the watchdog timings, the tunnel, the installed
+    version of nijasc-tpm with **Update everything**, and links.
+  - *Accounts*: add or remove Minecraft accounts, Discord ID and webhooks, and the Coflnet
+    session (replace it to reuse a linked account, or reset it).
+  - *TPM config*: every TPM setting as a form, or the whole file as text.
+  - *Coflnet*: connection, plan, and the flip settings Coflnet uses.
 - Buttons for **restart**, **pause** and **resume**, and the Microsoft sign-in code when one is
   needed. **Update** does what `update.sh` does: it installs the newest nijasc-tpm if there is
   one and the newest TPM, and keeps every setting. Where the dashboard is not allowed to replace
@@ -184,6 +189,15 @@ Turn it on during setup or later with `nijasc-tpm web enable`.
 The look follows [shadcn/ui](https://ui.shadcn.com) (same design tokens and component shapes,
 light and dark). It is plain HTML, CSS and JavaScript served by nijasc-tpm itself, so there is no
 Node, no build step and nothing loaded from a CDN.
+
+**On a phone** the pages move to a bar at the bottom edge and the numbers and tables shrink to
+fit. The dashboard can be **installed as an app**: in Chrome or Edge through *Install as app*
+under Settings (or the browser's own install button), on an iPhone through *Share → Add to Home
+Screen*. Installed, it opens without the browser's bars. A small service worker keeps a copy of
+the page itself (HTML, script, stylesheet, icons) so that it opens at once and says so when the
+server cannot be reached; it never stores anything the dashboard shows, and requests for data
+bypass it entirely. Installing needs the page to be served over HTTPS, which the Cloudflare
+Tunnel does.
 
 ### The Items tab
 

@@ -353,10 +353,15 @@
 
   // -------------------------------------------------------------------- shell
 
+  /* Every page there is: id, name, icon. */
   const TABS = [
     ['overview', 'Overview', 'grid'], ['items', 'Items', 'box'], ['stats', 'Statistics', 'chart'], ['network', 'Network', 'activity'], ['console', 'Console', 'terminal'],
-    ['accounts', 'Accounts', 'user'], ['config', 'TPM config', 'file'], ['settings', 'Settings', 'sliders'],
+    ['settings', 'Settings', 'sliders'], ['accounts', 'Accounts', 'user'], ['config', 'TPM config', 'file'], ['coflnet', 'Coflnet', 'coins'],
   ];
+  /* What the row at the top shows: a page, or several pages that share one place there (the
+     first one names it; the others are reached through the small row below it). */
+  const NAV = [['overview'], ['items'], ['stats', 'network'], ['console'], ['settings', 'accounts', 'config', 'coflnet']];
+  const SUB_NAMES = { stats: 'Flips', settings: 'General' };       // a page's name inside its group, where it differs
 
   function renderShell() {
     if (!S.data) return;
@@ -375,14 +380,21 @@
     if (S.data.setup_needed || wizardActive()) { renderSetup(main); return; }
     const fromHash = location.hash.replace('#', '');
     if (TABS.some(([id]) => id === fromHash)) S.tab = fromHash;
-    const tabs = h('div', { class: 'tabs-list', role: 'tablist' }, TABS.map(([id, label, iconName]) =>
-      h('button', { class: 'tab', role: 'tab', 'aria-selected': String(S.tab === id), onclick: () => { S.tab = id; history.replaceState(null, '', '#' + id); renderShell(); } }, icon(iconName), label)));
+    const page = (id) => TABS.find((entry) => entry[0] === id);
+    const group = NAV.find((members) => members.indexOf(S.tab) !== -1) || NAV[0];
+    const tabs = h('nav', { class: 'tabs-list', 'aria-label': 'Pages' }, NAV.map((members) => {
+      const [id, label, iconName] = page(members[0]);
+      const here = members === group;
+      return h('button', { type: 'button', class: 'tab', 'aria-current': here ? 'page' : null, 'aria-selected': String(here), onclick: () => openTab(id) }, icon(iconName), h('span', { text: label }));
+    }));
+    const sub = group.length > 1 ? h('div', { class: 'subtabs', role: 'tablist', 'aria-label': page(group[0])[1] }, group.map((id) =>
+      h('button', { type: 'button', class: 'subtab', role: 'tab', 'aria-selected': String(S.tab === id), onclick: () => openTab(id), text: SUB_NAMES[id] || page(id)[1] }))) : null;
     const view = h('div', { id: 'view', class: 'stack' });
     const banner = h('div', { id: 'update-banner' });
-    main.append(h('div', { class: 'stack' }, banner, tabs, view));
+    main.append(h('div', { class: 'stack' }, banner, tabs, sub, view));
     renderUpdateBanner(banner);
     S.forms = {};
-    ({ overview: mountOverview, items: mountItems, stats: mountStats, network: mountNetwork, console: mountConsole, accounts: mountAccounts, config: mountConfig, settings: mountSettings })[S.tab](view);
+    ({ overview: mountOverview, items: mountItems, stats: mountStats, network: mountNetwork, console: mountConsole, accounts: mountAccounts, config: mountConfig, settings: mountSettings, coflnet: mountCoflnet })[S.tab](view);
   }
 
   function openTab(id) {
@@ -396,6 +408,7 @@
     const view = document.getElementById('view');
     if (view && S.tab === 'overview') mountOverview(view);
     if (view && S.tab === 'stats') mountStats(view);
+    if (view && S.tab === 'coflnet') mountCoflnet(view);
     if (view && S.tab === 'network' && Date.now() - S.net.at > 15000) loadNetwork();
     if (view && S.tab === 'items' && Date.now() - S.items.at > 10000) loadItems();
     const banner = document.getElementById('update-banner');
@@ -512,50 +525,44 @@
     });
 
     // stat tiles
-    // purse and worth (TPM writes these down; absent with a TPM that does not)
-    keyed(view, 'money', st.money ? [st.money.purse, st.money.listed, st.money.listed_count, st.money.sold, st.money.expired, st.money.inventory, st.money.unpriced, st.money.total, st.money.per_account] : null,
-      () => (st.money ? moneyTiles(st.money, true) : h('div', { hidden: true })));
+    // three numbers, and today in one line
+    keyed(view, 'money', st.money ? [st.money.purse, st.money.listed, st.money.listed_count, st.money.sold, st.money.expired_count, st.money.total, st.money.per_account] : null,
+      () => (st.money ? moneyTiles(st.money) : h('div', { hidden: true })));
+    keyed(view, 'today', [stats.today, stats.profit && stats.profit.today], () => todayLine(stats));
 
-    // the inventory, the latest flips, and today in a few lines; everything else is on the Statistics tab
+    // the inventory and the latest flips; everything else has its own page
     if (Date.now() - S.items.at > 10000) loadItems();
-    const columns = keyed(view, 'columns', 0, () => h('div', { class: 'grid main-side' }, h('div', { class: 'stack', dataset: { key: 'left' } }), h('div', { class: 'stack', dataset: { key: 'right' } })));
+    const columns = keyed(view, 'columns', 0, () => h('div', { class: 'grid cols-2 halves' }, h('div', { class: 'stack', dataset: { key: 'left' } }), h('div', { class: 'stack', dataset: { key: 'right' } })));
     const [left, right] = columns.children;
     const accounts = S.items.data ? S.items.data.accounts : [];
     const running = Boolean(S.items.data && S.items.data.running);
     keyed(left, 'inventory', [accounts.map((account) => [account.name, account.live, account.inventory && account.inventory.items]), running, Boolean(S.items.data)],
       () => overviewInventory(accounts, running));
-    keyed(left, 'recent', stats.recent, () => recentCard(stats.recent));
-    keyed(right, 'today', [stats.today, stats.buy_speed, stats.profit && stats.profit.today, stats.cofl.connected, stats.cofl.tier], () => todayCard(stats));
+    keyed(right, 'recent', stats.recent, () => recentCard(stats.recent, false));
   }
 
   /* The inventory of every account, right on the first page. */
   function overviewInventory(accounts, running) {
     if (!accounts.length) {
       return card('Inventory', null, h('div', { class: 'empty', text: S.items.data
-        ? 'Shown once an account has joined SkyBlock, about a minute after it logged in. It needs a TPM newer than 2.3.0.'
+        ? 'Shown once an account has joined SkyBlock, about a minute after it logged in.'
         : 'Loading\u2026' }));
     }
     return h('div', { class: 'stack' }, accounts.map((account) => inventoryCard(account, Boolean(account.live && running), accounts.length > 1)));
   }
 
-  /* Today in a few lines. */
-  function todayCard(stats) {
+  /* Today in one line. */
+  function todayLine(stats) {
     const profit = stats.profit ? stats.profit.today : null;
-    const cofl = stats.cofl;
-    return card('Today', null, h('dl', { class: 'kv' },
-      h('dt', { text: 'Bought' }), h('dd', { text: fmt.int(stats.today.bought) + ' for ' + fmt.coins(stats.today.spent) }),
-      h('dt', { text: 'Sold' }), h('dd', { text: fmt.int(stats.today.sold) + ' for ' + fmt.coins(stats.today.earned) }),
-      h('dt', { text: 'Profit' }), h('dd', { text: profit && profit.sold ? signedCoins(profit.profit) + ' from ' + fmt.plural(profit.sold, 'sale') : '\u2013',
-        title: 'What today\'s sales earned after fees and cost' }),
-      h('dt', { text: 'Buy speed' }), h('dd', { text: stats.buy_speed === null ? '\u2013' : stats.buy_speed + ' ms' }),
-      h('dt', { text: 'Coflnet' }), h('dd', null, badge(cofl.connected ? (cofl.tier || 'Connected') : 'Not connected', cofl.connected ? 'ok' : 'warn', true))),
-      { footer: [button('Statistics', { variant: 'outline sm', icon: 'chart', onclick: () => openTab('stats') }),
-        button('Auctions', { variant: 'ghost sm', icon: 'tag', onclick: () => openTab('items') })] });
+    const parts = ['Today: bought ' + fmt.int(stats.today.bought) + ' for ' + fmt.coins(stats.today.spent), 'sold ' + fmt.int(stats.today.sold) + ' for ' + fmt.coins(stats.today.earned)];
+    if (profit && profit.sold) parts.push('profit ' + signedCoins(profit.profit));
+    return h('p', { class: 'muted small today' }, parts.join(' \u00b7 '), ' \u00b7 ',
+      h('a', { href: '#stats', text: 'more', onclick: (event) => { event.preventDefault(); openTab('stats'); } }));
   }
 
   // --------------------------------------------------------------- statistics
 
-  /* Everything that is a number over time: counts, worth, profit, and what the bot is connected to. */
+  /* Everything that is a number over time: counts, worth, profit, and every recent flip. */
   function mountStats(view) {
     const d = S.data, st = d.status, stats = d.stats;
     if (view.dataset.kind !== 'stats') { fill(view); view.dataset.kind = 'stats'; }
@@ -570,17 +577,23 @@
             h('span', { dataset: { since: st.started_at }, text: fmt.dur(now() - st.started_at) }))));
     });
 
-    const columns = keyed(view, 'columns', 0, () => h('div', { class: 'grid main-side' }, h('div', { class: 'stack', dataset: { key: 'left' } }), h('div', { class: 'stack', dataset: { key: 'right' } })));
-    const [left, right] = columns.children;
     if (st.money && Date.now() - S.worth.at > 300000) loadWorth();
-    keyed(left, 'worth', st.money ? [S.worth.at, S.worth.span] : null, () => (st.money ? worthCard() : h('div', { hidden: true })));
-    keyed(left, 'profit', stats.profit, () => (stats.profit && (stats.profit.month.sold || st.money) ? profitCard(stats.profit) : h('div', { hidden: true })));
-    keyed(left, 'chart', [stats.days, S.chartAsTable], () => chartCard(stats.days));
-    keyed(right, 'cofl', [stats.cofl, st.state], () => coflCard(stats.cofl));
+    keyed(view, 'worth', st.money ? [S.worth.at, S.worth.span] : null, () => (st.money ? worthCard() : h('div', { hidden: true })));
+    keyed(view, 'profit', stats.profit, () => (stats.profit && (stats.profit.month.sold || st.money) ? profitCard(stats.profit) : h('div', { hidden: true })));
+    keyed(view, 'chart', [stats.days, S.chartAsTable], () => chartCard(stats.days));
+    keyed(view, 'recent', stats.recent, () => recentCard(stats.recent, true));
+  }
+
+  /* Coflnet: the connection, the plan, and the flip settings it uses. */
+  function mountCoflnet(view) {
+    const st = S.data.status, stats = S.data.stats;
+    if (view.dataset.kind !== 'coflnet') { fill(view); view.dataset.kind = 'coflnet'; }
+    const columns = keyed(view, 'columns', 0, () => h('div', { class: 'grid cols-2 halves' }, h('div', { class: 'stack', dataset: { key: 'left' } }), h('div', { class: 'stack', dataset: { key: 'right' } })));
+    const [left, right] = columns.children;
+    keyed(left, 'cofl', [stats.cofl, st.state], () => coflCard(stats.cofl));
     keyed(right, 'flipsettings', st.cofl_settings ? [st.cofl_settings.main, st.cofl_settings.whitelist, st.cofl_settings.blacklist, st.cofl_settings.account] : null,
-      () => (st.cofl_settings ? coflSettingsCard(st.cofl_settings) : h('div', { hidden: true })));
-    keyed(right, 'access', [d.tunnel, st.web], () => accessCard(d.tunnel, st.web));
-    keyed(right, 'links', d.links, () => linksCard(d.links));
+      () => (st.cofl_settings ? coflSettingsCard(st.cofl_settings)
+        : card('Flip settings', null, h('div', { class: 'empty', text: 'Coflnet sends them once an account is connected.' }))));
   }
 
   function chartCard(days) {
@@ -629,14 +642,14 @@
       action: h('div', { class: 'row' }, total && !S.chartAsTable ? h('div', { class: 'legend hide-sm' }, h('span', null, h('i', { class: 's1' }), 'Bought'), h('span', null, h('i', { class: 's2' }), 'Sold')) : null, toggle) });
   }
 
-  function recentCard(recent) {
+  /* The latest flips. full: every column and more rows (the Statistics page); otherwise the
+     short form for the Overview. Profit is what Coflnet estimated when the item was bought;
+     for a sale whose cost is known it is what the sale really earned, in bold. */
+  function recentCard(recent, full) {
     if (!recent.length) return card('Recent flips', null, h('div', { class: 'empty', text: 'Nothing yet.' }));
-    const shown = recent.slice(0, 12);
+    const shown = recent.slice(0, full ? 25 : 7);
     const pictures = shown.some((entry) => entry.tag);
-    const targets = shown.some((entry) => typeof entry.target === 'number');
-    const profits = shown.some((entry) => typeof entry.profit === 'number' || typeof entry.real === 'number');
-    // Target: what Coflnet expects the item to sell for. Profit: for a sale whose cost is known, what it
-    // really earned (price minus fees minus cost); otherwise, marked with "about", what was expected when it was bought.
+    const targets = full && shown.some((entry) => typeof entry.target === 'number');
     const gain = (entry) => {
       if (typeof entry.real === 'number') {
         return h('td', { class: 'num nowrap strong', text: signedCoins(entry.real),
@@ -644,25 +657,28 @@
             + (typeof entry.held === 'number' ? ', sold after ' + fmt.dur(entry.held) : '') });
       }
       if (typeof entry.profit === 'number') {
-        return h('td', { class: 'num nowrap muted', text: '\u2248 ' + signedCoins(entry.profit), title: 'Expected when it was bought: ' + fmt.int(entry.profit) + ' coins' });
+        return h('td', { class: 'num nowrap muted', text: signedCoins(entry.profit), title: 'Estimated when it was bought: ' + fmt.int(entry.profit) + ' coins'
+          + (typeof entry.target === 'number' ? ' (target ' + fmt.int(entry.target) + ')' : '') });
       }
-      return h('td', { class: 'num' });
+      return h('td', { class: 'num muted', text: '\u2013' });
     };
-    const head = targets || profits ? h('thead', null, h('tr', null,
-      h('th', { 'aria-label': 'Bought or sold' }), h('th', { text: 'Item' }), h('th', { class: 'num', text: 'Price' }),
+    const head = h('thead', null, h('tr', null,
+      h('th', { text: 'Item' }), h('th', { class: 'num', text: 'Price' }),
       targets ? h('th', { class: 'num', text: 'Target', title: 'What Coflnet expects it to sell for' }) : null,
-      profits ? h('th', { class: 'num', text: 'Profit', title: 'Bold: what the sale really earned. With \u2248: what was expected when it was bought' }) : null,
-      h('th', { class: 'num', text: 'Time' }))) : null;
-    return card('Recent flips', pictures ? 'What the bot bought and sold most recently. A name opens the auction on Coflnet.' : 'What the bot bought and sold most recently.',
+      h('th', { class: 'num', text: 'Profit', title: 'Estimated when bought. In bold: what a sale really earned' }),
+      h('th', { class: 'num hide-sm', text: 'Time' })));
+    const more = full ? null : button('All flips', { variant: 'ghost sm', onclick: () => openTab('stats') });
+    return card('Recent flips', full ? 'Profit is estimated when an item is bought. In bold: what a sale really earned after fees and cost.' : null,
       h('div', { class: 'table-wrap' }, h('table', { class: 'table' }, head,
         h('tbody', null, shown.map((entry) => h('tr', null,
-          h('td', null, badge(entry.kind === 'bought' ? 'Bought' : 'Sold', entry.kind === 'bought' ? 'info' : 'ok')),
-          h('td', { class: 'truncate' }, h('span', { class: 'item-line' }, pictures ? itemIcon(entry.tag) : null, itemName(entry.item, entry.tag, entry.auction))),
+          h('td', { class: 'truncate' }, h('span', { class: 'item-line' },
+            h('span', { class: 'flip-kind ' + entry.kind, title: entry.kind === 'bought' ? 'Bought' : 'Sold', text: entry.kind === 'bought' ? 'B' : 'S' }),
+            pictures ? itemIcon(entry.tag) : null, itemName(entry.item, entry.tag, entry.auction))),
           h('td', { class: 'num nowrap', text: fmt.coins(entry.price), title: fmt.int(entry.price) + ' coins' }),
           targets ? h('td', { class: 'num muted nowrap', text: typeof entry.target === 'number' ? fmt.coins(entry.target) : '',
             title: typeof entry.target === 'number' ? fmt.int(entry.target) + ' coins' : null }) : null,
-          profits ? gain(entry) : null,
-          h('td', { class: 'num muted nowrap', text: fmt.time(entry.t) })))))));
+          gain(entry),
+          h('td', { class: 'num muted nowrap hide-sm', text: fmt.time(entry.t) })))))), { action: more });
   }
 
   // ---------------------------------------------------------------- profit
@@ -740,21 +756,17 @@
     return value === null || value === undefined ? '\u2013' : fmt.coins(value);
   }
 
-  /* Purse, auctions, inventory and their sum. */
-  function moneyTiles(money, link) {
+  /* Purse, auctions and their sum. The inventory has its own card and is not part of the sum. */
+  function moneyTiles(money) {
     const accounts = money.per_account || [];
-    const purseSub = accounts.length > 1 ? accounts.map((entry) => entry.name + ' ' + coinsOrDash(entry.purse)).join(' \u00b7 ') : 'Coins in the purse right now';
-    const listedParts = [fmt.plural(money.listed_count, 'auction') + ' running'];
-    if (money.sold_count) listedParts.push(fmt.coins(money.sold) + ' sold, to collect');
-    if (money.expired_count) listedParts.push(fmt.plural(money.expired_count, 'auction') + ' expired');
-    const inventorySub = fmt.plural(money.inventory_count, 'item') + ' at Coflnet\'s price, not part of the total' + (money.unpriced ? ' \u00b7 ' + money.unpriced + ' not priced yet' : '');
-    const total = h('span', null, 'Purse and auctions, if everything listed sells as priced',
-      link ? [' \u00b7 ', h('a', { href: '#items', text: 'details', onclick: (event) => { event.preventDefault(); openTab('items'); } })] : null);
-    return h('div', { class: 'grid cols-4' },
-      statTile(accounts.length > 1 ? 'Purse (all accounts)' : 'Purse', 'wallet', coinsOrDash(money.purse), purseSub, money.purse === null ? null : fmt.int(money.purse) + ' coins'),
-      statTile('On the auction house', 'tag', fmt.coins(money.listed), listedParts.join(' \u00b7 '), fmt.int(money.listed) + ' coins asked'),
-      statTile('Inventory', 'box', fmt.coins(money.inventory), inventorySub, fmt.int(money.inventory) + ' coins'),
-      statTile('Total worth', 'coins', fmt.coins(money.total), total, fmt.int(money.total) + ' coins'));
+    const purseSub = accounts.length > 1 ? accounts.map((entry) => entry.name + ' ' + coinsOrDash(entry.purse)).join(' \u00b7 ') : 'in the purse';
+    const listed = [fmt.plural(money.listed_count, 'auction')];
+    if (money.sold_count) listed.push(fmt.coins(money.sold) + ' to collect');
+    if (money.expired_count) listed.push(money.expired_count + ' expired');
+    return h('div', { class: 'grid cols-3 tight' },
+      statTile('Purse', 'wallet', coinsOrDash(money.purse), purseSub, money.purse === null ? null : fmt.int(money.purse) + ' coins'),
+      statTile('On auction', 'tag', fmt.coins(money.listed + money.sold + money.expired), listed.join(' \u00b7 '), fmt.int(money.listed + money.sold + money.expired) + ' coins asked'),
+      statTile('Total', 'coins', fmt.coins(money.total), 'purse + auctions', fmt.int(money.total) + ' coins, if everything on the auction house sells as priced'));
   }
 
   async function loadItems() {
@@ -808,7 +820,7 @@
         h('p', { class: 'muted', text: 'It needs a TPM newer than 2.3.0. If yours is older, press Update on the Overview.' }))));
       return;
     }
-    keyed(view, 'money', data.totals, () => moneyTiles(Object.assign({ per_account: data.accounts.map((account) => ({ name: account.name, purse: account.purse })) }, data.totals), false));
+    keyed(view, 'money', data.totals, () => moneyTiles(Object.assign({ per_account: data.accounts.map((account) => ({ name: account.name, purse: account.purse })) }, data.totals)));
     for (const account of data.accounts) {
       const node = keyed(view, 'account-' + account.name, [account.live, data.running, account.purse, account.slots, account.note, account.cuts,
         account.inventory && account.inventory.items, account.auctions && account.auctions.items], () => accountSection(account, data.running));
@@ -861,14 +873,15 @@
     const sellable = inventory.items.filter((item) => !item.keep && item.key);
     const selected = S.items.selected[account.name] || (S.items.selected[account.name] = new Set());
     for (const key of Array.from(selected)) if (!sellable.some((item) => item.key === key)) selected.delete(key);
-    const hint = 'Point at an item to see what it is.' + (sellable.length ? ' Press one to choose it for selling.' : '');
-    const detail = h('div', { class: 'inv-detail muted small', text: hint, role: 'status' });
+    // What an item is appears below the grid once one is pointed at or pressed; until then the line is not there.
+    const detail = h('div', { class: 'inv-detail muted small', role: 'status', hidden: true });
     const sellChosen = button('', { variant: 'sm', icon: 'tag', onclick: () => sellItems(account, sellable.filter((item) => selected.has(item.key))) });
     const label = h('span');
     sellChosen.append(label);
     const sync = () => {
-      label.textContent = 'Sell chosen (' + selected.size + ')';
-      sellChosen.disabled = !can || !selected.size;
+      label.textContent = 'Sell ' + selected.size + ' chosen';
+      sellChosen.disabled = !can;
+      sellChosen.hidden = !selected.size;       // the button is only there when there is something to sell with it
     };
     sync();
     const cell = (slot) => {
@@ -878,7 +891,7 @@
       const el = h('button', { type: 'button', class: 'inv-cell' + (item.color ? ' rarity-' + item.color : '') + (free ? '' : ' kept') + (free && selected.has(item.key) ? ' chosen' : ''),
         'aria-label': describeItem(item), 'aria-pressed': free ? String(selected.has(item.key)) : null, title: describeItem(item) },
         itemIcon(item.icon || item.tag, 'fill'), item.count > 1 ? h('span', { class: 'count', text: item.count }) : null);
-      const show = () => { detail.textContent = describeItem(item); };
+      const show = () => { detail.textContent = describeItem(item); detail.hidden = false; };
       el.addEventListener('mouseenter', show);
       el.addEventListener('focus', show);
       el.addEventListener('click', () => {
@@ -896,13 +909,12 @@
     cells.push(h('div', { class: 'inv-gap' }));
     for (let slot = 36; slot <= 44; slot++) cells.push(cell(slot));
     const worth = account.totals.inventory;
-    const description = sellable.length
-      ? fmt.plural(sellable.length, 'item') + ' can be sold' + (worth ? ', worth about ' + fmt.coins(worth) + ' coins at Coflnet\'s price' : '') + '.'
-      : (inventory.items.length ? 'Nothing in here can be sold from the dashboard.' : 'The inventory is empty.');
-    const footer = [sellChosen,
-      button('Sell everything (' + sellable.length + ')', { variant: 'outline sm', disabled: !can || !sellable.length, onclick: () => sellItems(account, sellable) })];
-    return card(heading, description + (account.live ? '' : ' The account is not online: this is what it had when it was last seen.'),
-      h('div', { class: 'stack' }, h('div', { class: 'inv', role: 'group', 'aria-label': 'Inventory of ' + account.name }, cells), detail), { footer });
+    const about = worth ? h('span', { class: 'muted small nowrap', text: 'about ' + fmt.coins(worth), title: fmt.int(worth) + ' coins at Coflnet\'s prices, for the items that can be sold' }) : null;
+    const footer = sellable.length ? [sellChosen,
+      button('Sell all ' + sellable.length, { variant: 'ghost sm', disabled: !can, onclick: () => sellItems(account, sellable) })] : null;
+    const note = account.live ? null : h('p', { class: 'muted small', text: 'Not online: this is what it had when it was last seen.' });
+    return card(heading, null, h('div', { class: 'stack' }, h('div', { class: 'inv', role: 'group', 'aria-label': 'Inventory of ' + account.name }, cells), detail, note),
+      { footer: footer, action: about });
   }
 
   async function sellItems(account, items) {
@@ -1116,16 +1128,6 @@
     rows.push(h('dt', { text: 'Cloudflare Tunnel' }), h('dd', null, badge(modeName + (tunnel.mode === 'off' ? '' : ' · ' + stateBadge[0]), tunnel.mode === 'off' ? 'outline' : stateBadge[1], tunnel.mode !== 'off')));
     if (tunnel.url && /^https:\/\//.test(tunnel.url)) rows.push(h('dt', { text: 'Public address' }), h('dd', null, h('a', { href: tunnel.url, target: '_blank', rel: 'noopener noreferrer', text: tunnel.url.replace('https://', '') })));
     return rows;
-  }
-
-  function accessCard(tunnel, web) {
-    const rows = tunnelRows(tunnel);
-    rows.push(h('dt', { text: 'On the server' }), h('dd', { class: 'mono', text: 'http://' + web.bind + ':' + web.port }));
-    const body = h('div', { class: 'stack' }, h('dl', { class: 'kv' }, rows),
-      tunnel.error ? h('p', { class: 'error-text', text: tunnel.error }) : null,
-      tunnel.mode === 'quick' ? h('p', { class: 'help', text: 'A quick link changes whenever the tunnel restarts. Use your own domain for a fixed address.' }) : null,
-      web.bind !== '127.0.0.1' ? h('p', { class: 'error-text', text: 'The dashboard is reachable from the network without encryption.' }) : null);
-    return card('Dashboard access', 'How this page is reachable.', body, { footer: button('Change', { variant: 'outline sm', icon: 'globe', onclick: () => openTab('settings') }) });
   }
 
   function outdatedAlert(st) {
@@ -2056,7 +2058,9 @@
           button('Look for updates now', { variant: 'outline sm', icon: 'refresh', onclick: async () => {
           const result = await run(api('/api/update', { action: 'check' }));
           if (result) toast(result.status.available ? 'nijasc-tpm ' + result.status.latest + ' is available.' : 'You have the newest version.');
-        } }), button('Release notes', { variant: 'ghost sm', onclick: () => showChangelog((S.data.status.update || {}).available ? 'pending' : 'recent') })] }),
+        } }), button('Release notes', { variant: 'ghost sm', onclick: () => showChangelog((S.data.status.update || {}).available ? 'pending' : 'recent') }),
+          installButton()] }),
+      linksCard(S.data.links),
       card('Only on the command line', 'For safety these cannot be changed from the browser.', h('dl', { class: 'kv' },
         h('dt', { text: 'Dashboard password' }), h('dd', null, h('code', { text: 'nijasc-tpm web password' })),
         h('dt', { text: 'Port and listen address' }), h('dd', null, h('code', { text: 'nijasc-tpm web enable --port 8717' })),
@@ -2298,6 +2302,53 @@
     main.style.display = 'grid';
     main.style.placeItems = 'start center';
     drawWizard();
+  }
+
+  // ------------------------------------------------------------ as an app
+
+  /* The page can be put on a phone's home screen or installed on a computer. The service
+     worker (sw.js) keeps a copy of the page itself so that it opens at once; it never
+     stores anything the dashboard shows. */
+  let installPrompt = null;       // handed out by browsers that offer to install the page
+
+  /* "Install as app": only there while the browser offers it. On an iPhone the way is
+     Share, then "Add to Home Screen"; there is nothing a page can do about that. */
+  function installButton() {
+    const el = button('Install as app', { variant: 'ghost sm', icon: 'download', onclick: installApp });
+    el.dataset.install = '1';
+    el.hidden = !installPrompt;
+    return el;
+  }
+
+  function showInstallButtons() {
+    for (const el of document.querySelectorAll('[data-install]')) el.hidden = !installPrompt;
+  }
+
+  window.addEventListener('beforeinstallprompt', (event) => {
+    event.preventDefault();
+    installPrompt = event;
+    showInstallButtons();
+  });
+  window.addEventListener('appinstalled', () => {
+    installPrompt = null;
+    showInstallButtons();
+  });
+
+  async function installApp() {
+    if (!installPrompt) return;
+    const prompt = installPrompt;
+    installPrompt = null;
+    showInstallButtons();
+    try {
+      prompt.prompt();
+      await prompt.userChoice;
+    } catch (_) { /* dismissed: nothing to do */ }
+  }
+
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js').catch(() => { /* the page works without it */ });
+    });
   }
 
   boot();

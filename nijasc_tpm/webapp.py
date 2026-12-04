@@ -59,6 +59,13 @@ _STATIC = {
     "/app.css": ("app.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/favicon.svg": ("favicon.svg", "image/svg+xml"),
+    # what makes the page installable as an app (see web/sw.js for what is and is not cached)
+    "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+    "/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
+    "/icon-192.png": ("icon-192.png", "image/png"),
+    "/icon-512.png": ("icon-512.png", "image/png"),
+    "/icon-maskable-512.png": ("icon-maskable-512.png", "image/png"),
+    "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
 }
 
 SECURITY_HEADERS: List[Tuple[str, str]] = [
@@ -71,7 +78,7 @@ SECURITY_HEADERS: List[Tuple[str, str]] = [
     ("Content-Security-Policy",
      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: "
      "https://mc-heads.net https://sky.coflnet.com; connect-src 'self'; font-src 'self'; base-uri 'none'; "
-     "form-action 'self'; frame-ancestors 'none'"),
+     "form-action 'self'; frame-ancestors 'none'; manifest-src 'self'; worker-src 'self'"),
 ]
 
 

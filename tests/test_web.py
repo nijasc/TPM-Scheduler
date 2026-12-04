@@ -4,6 +4,7 @@ import asyncio
 import http.client
 import json
 import os
+import re
 import socket
 import sys
 import time
@@ -209,11 +210,15 @@ class CrossSiteTests(WebBase):
         self.assertEqual((await self.call("GET", "/api/session"))[2]["Cache-Control"], "no-store")
 
     async def test_static_files_and_nothing_else(self):
-        for path, kind in [("/", "text/html"), ("/app.css", "text/css"), ("/app.js", "text/javascript"), ("/favicon.svg", "image/svg+xml")]:
+        for path, kind in [("/", "text/html"), ("/app.css", "text/css"), ("/app.js", "text/javascript"), ("/favicon.svg", "image/svg+xml"),
+                           # what makes the page installable as an app
+                           ("/manifest.webmanifest", "application/manifest+json"), ("/sw.js", "text/javascript"),
+                           ("/icon-192.png", "image/png"), ("/icon-512.png", "image/png"), ("/icon-maskable-512.png", "image/png"),
+                           ("/apple-touch-icon.png", "image/png")]:
             status, body, headers = await self.call("GET", path)
             self.assertEqual(status, 200, path)
-            self.assertTrue(headers["Content-Type"].startswith(kind))
-            self.assertGreater(len(body), 100)
+            self.assertTrue(headers["Content-Type"].startswith(kind), path)
+            self.assertGreater(len(body if isinstance(body, bytes) else json.dumps(body)), 100, path)   # the manifest arrives parsed
         for path in ["/../webapp.py", "/..%2f..%2fetc/passwd", "/%2e%2e/%2e%2e/etc/passwd", "/app.js/../../cli.py",
                      "/web/app.js", "/.git/config", "/nijasc-tpm.json", "//etc/passwd", "/app.js%00.html"]:
             status, body, _ = await self.call("GET", path)
@@ -607,7 +612,12 @@ class StaticFileTests(unittest.TestCase):
 
         text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
         tabs = re.findall(r"\['(\w+)', '[^']+', '\w+'\]", text[text.index("const TABS = ["):text.index("function renderShell")])
-        self.assertEqual(tabs, ["overview", "items", "stats", "network", "console", "accounts", "config", "settings"])
+        self.assertEqual(tabs, ["overview", "items", "stats", "network", "console", "settings", "accounts", "config", "coflnet"])
+        # the top row shows five places; every page is in exactly one of them
+        nav = re.search(r"const NAV = (\[\[.*?\]\]);", text).group(1)
+        groups = [re.findall(r"'(\w+)'", group) for group in re.findall(r"\[([^\[\]]+)\]", nav)]
+        self.assertEqual([group[0] for group in groups], ["overview", "items", "stats", "console", "settings"])
+        self.assertEqual(sorted(page for group in groups for page in group), sorted(tabs))
         for tab in tabs:
             self.assertRegex(text, r"\b%s: mount\w+" % tab)                    # opening it calls something
         for function in re.findall(r": (mount\w+)", text):
@@ -648,18 +658,25 @@ class StaticFileTests(unittest.TestCase):
     def test_overview_shows_what_matters_and_always_the_inventory(self):
         text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
         overview = text[text.index("function mountOverview(view)"):text.index("function overviewInventory(")]
-        for needed in ["keyed(view, 'alerts',", "keyed(view, 'hero',", "keyed(view, 'money',", "keyed(left, 'inventory',",
-                       "keyed(left, 'recent',", "keyed(right, 'today',", "if (Date.now() - S.items.at > 10000) loadItems();"]:
-            self.assertIn(needed, overview, needed)
-        moved = ["chartCard(", "worthCard(", "profitCard(", "accessCard(", "linksCard(", "coflSettingsCard(", "coflCard("]
-        for elsewhere in moved + ["'peek'", "keyed(view, 'tiles',"]:
+        # state and account, three numbers, today in a line, the inventory, the latest flips: nothing else
+        self.assertEqual(re.findall(r"keyed\((?:view|left|right), '(\w+)'", overview),
+                         ["alerts", "hero", "money", "today", "columns", "inventory", "recent"])
+        self.assertIn("if (Date.now() - S.items.at > 10000) loadItems();", overview)
+        for elsewhere in ["chartCard(", "worthCard(", "profitCard(", "linksCard(", "coflSettingsCard(", "coflCard(", "'peek'", "statTile("]:
             self.assertNotIn(elsewhere, overview, elsewhere)
-        statistics = text[text.index("function mountStats(view)"):text.index("function chartCard(days)")]
-        for here in moved + ["keyed(view, 'tiles',"]:
-            self.assertIn(here, statistics, here)
+        statistics = text[text.index("function mountStats(view)"):text.index("function mountCoflnet(view)")]
+        self.assertEqual(re.findall(r"keyed\(view, '(\w+)'", statistics), ["tiles", "worth", "profit", "chart", "recent"])
+        coflnet = text[text.index("function mountCoflnet(view)"):text.index("function chartCard(days)")]
+        for here in ("coflCard(", "coflSettingsCard("):
+            self.assertIn(here, coflnet, here)
+        # three numbers, and the inventory is not one of them
+        tiles = text[text.index("function moneyTiles(money)"):text.index("async function loadItems()")]
+        self.assertEqual(tiles.count("statTile("), 3)
+        self.assertNotIn("money.inventory", tiles)
         # the inventory is drawn for every account, and loading the items redraws the page it is on
         self.assertIn("accounts.map((account) => inventoryCard(account, Boolean(account.live && running), accounts.length > 1))", text)
         self.assertIn("if (view && S.tab === 'overview') mountOverview(view);\n  }\n\n  function mountItems(view) {", text)
+        self.assertNotIn("function accessCard(", text)
 
     def test_update_everything_is_one_button(self):
         text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
@@ -692,6 +709,71 @@ class StaticFileTests(unittest.TestCase):
         for key in ("afterHours", "percent", "maxCuts", "allowLoss", "priceCuts"):
             self.assertIn("    %s: ['" % key, text, key)
 
+    def test_installable_as_an_app(self):
+        import struct
+
+        manifest = json.loads((webapp.WEB_ROOT / "manifest.webmanifest").read_text(encoding="utf-8"))
+        self.assertEqual((manifest["start_url"], manifest["scope"], manifest["display"]), ("/", "/", "standalone"))
+        sizes = {}
+        for entry in manifest["icons"]:
+            self.assertIn(entry["src"], webapp._STATIC, entry)                 # every icon it names is served
+            if entry["type"] == "image/png":
+                data = (webapp.WEB_ROOT / webapp._STATIC[entry["src"]][0]).read_bytes()
+                self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
+                width, height = struct.unpack(">II", data[16:24])
+                self.assertEqual("%dx%d" % (width, height), entry["sizes"], entry)
+                sizes[entry["purpose"]] = sizes.get(entry["purpose"], []) + [width]
+        self.assertEqual((sorted(sizes["any"]), sizes["maskable"]), ([192, 512], [512]))
+        page = (webapp.WEB_ROOT / "index.html").read_text(encoding="utf-8")
+        for needle in ['<link rel="manifest" href="/manifest.webmanifest">', '<link rel="apple-touch-icon" href="/apple-touch-icon.png">',
+                       'viewport-fit=cover', '<meta name="theme-color"', '<meta name="apple-mobile-web-app-capable" content="yes">']:
+            self.assertIn(needle, page, needle)
+        policy = dict(webapp.SECURITY_HEADERS)["Content-Security-Policy"]
+        for directive in ("manifest-src 'self'", "worker-src 'self'", "default-src 'none'"):
+            self.assertIn(directive, policy)
+        script = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
+        self.assertIn("navigator.serviceWorker.register('/sw.js')", script)
+        self.assertIn("window.addEventListener('beforeinstallprompt',", script)
+
+    def test_service_worker_keeps_the_page_and_nothing_the_page_shows(self):
+        worker = (webapp.WEB_ROOT / "sw.js").read_text(encoding="utf-8")
+        jscheck.check(worker)
+        # requests for data are left alone before anything else happens with them
+        self.assertIn("if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;", worker)
+        self.assertLess(worker.index("url.pathname.startsWith('/api/')) return;"), worker.index("event.respondWith("))
+        # only the page's own files are ever stored, and each of them is something the server serves
+        kept = re.search(r"const PAGE = \[(.*?)\];", worker).group(1)
+        files = re.findall(r"'([^']+)'", kept)
+        self.assertEqual(files, ["/", "/app.css", "/app.js", "/favicon.svg", "/manifest.webmanifest", "/icon-192.png"])
+        for name in files:
+            self.assertIn(name, webapp._STATIC)
+            self.assertFalse(name.startswith("/api"))
+        self.assertIn("if (response.ok && PAGE.indexOf(url.pathname) !== -1) {", worker)
+        # the network comes first: the stored copy is only for when it fails
+        self.assertLess(worker.index("fetch(request)"), worker.index("caches.match(url.pathname)"))
+
+    def test_icons_are_the_ones_the_generator_draws(self):
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("make_icons", str(support.REPO / "tools" / "make_icons.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self.assertEqual(sorted(module.ICONS), ["apple-touch-icon.png", "icon-192.png", "icon-512.png", "icon-maskable-512.png"])
+        for name in module.ICONS:
+            self.assertTrue((webapp.WEB_ROOT / name).exists(), name)
+        # drawing the small one again gives the committed file, byte for byte
+        self.assertEqual(module.render(**module.ICONS["apple-touch-icon.png"]), (webapp.WEB_ROOT / "apple-touch-icon.png").read_bytes())
+
+    def test_phones_get_their_own_layout(self):
+        styles = (webapp.WEB_ROOT / "app.css").read_text(encoding="utf-8")
+        self.assertEqual(styles.count("{"), styles.count("}"))
+        phone = styles[styles.index("/* The pages move to the bottom edge"):styles.index("/* fingers need more room")]
+        for needle in ["position: fixed; left: 0; right: 0; bottom: 0;", "env(safe-area-inset-bottom)", ".input, .textarea, .select, .console-input input { font-size: 16px; }",
+                       ".main { padding-bottom: calc(76px + env(safe-area-inset-bottom)); }"]:
+            self.assertIn(needle, phone, needle)
+        self.assertIn("@media (pointer: coarse) {", styles)
+        self.assertIn(".grid.cols-3.tight { grid-template-columns: repeat(3, minmax(0, 1fr)); }", styles)
+
     def test_version_is_shown_in_the_header(self):
         text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
         shell = text[text.index("function renderShell()"):text.index("function openTab(")]
@@ -701,15 +783,19 @@ class StaticFileTests(unittest.TestCase):
 
     def test_recent_flips_show_target_and_profit(self):
         text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
-        recent = text[text.index("function recentCard(recent)"):text.index("const COFL_ICON")]
+        recent = text[text.index("function recentCard(recent, full)"):text.index("const COFL_ICON")]
         for needle in ["h('th', { class: 'num', text: 'Target',", "h('th', { class: 'num', text: 'Profit',",
                        "typeof entry.target === 'number' ? fmt.coins(entry.target) : ''",
                        "itemName(entry.item, entry.tag, entry.auction)",
-                       # what a sale really earned comes first; what was expected is marked as such
-                       "if (typeof entry.real === 'number') {", "text: signedCoins(entry.real),",
-                       "text: '\\u2248 ' + signedCoins(entry.profit)"]:
+                       # what a sale really earned comes first (in bold); otherwise the estimate from when it was bought
+                       "if (typeof entry.real === 'number') {", "class: 'num nowrap strong', text: signedCoins(entry.real),",
+                       "class: 'num nowrap muted', text: signedCoins(entry.profit), title: 'Estimated when it was bought: '"]:
             self.assertIn(needle, recent, needle)
-        self.assertLess(recent.index("typeof entry.real === 'number'"), recent.index("'\\u2248 ' + signedCoins(entry.profit)"))
+        self.assertLess(recent.index("typeof entry.real === 'number'"), recent.index("text: signedCoins(entry.profit)"))
+        # the profit column is always there; the target only on the Statistics page
+        self.assertIn("const targets = full && shown.some(", recent)
+        self.assertEqual(text.count("recentCard(stats.recent, false)"), 1)
+        self.assertEqual(text.count("recentCard(stats.recent, true)"), 1)
 
     def test_profit_card_shows_what_the_server_counts(self):
         from nijasc_tpm import stats
@@ -722,9 +808,9 @@ class StaticFileTests(unittest.TestCase):
             self.assertIn(field, card, field)
         for field in ("row.finder", "row.sold", "row.profit", "row.held"):
             self.assertIn(field, card, field)
-        self.assertIn("keyed(left, 'profit', stats.profit,", text)
+        self.assertIn("keyed(view, 'profit', stats.profit,", text)
         # and per day, in the chart's table and its tooltip
-        chart = text[text.index("function chartCard(days)"):text.index("function recentCard(recent)")]
+        chart = text[text.index("function chartCard(days)"):text.index("function recentCard(recent, full)")]
         self.assertEqual(chart.count("day.joined ?"), 3)
 
     def test_worth_chart_reads_what_the_server_sends(self):

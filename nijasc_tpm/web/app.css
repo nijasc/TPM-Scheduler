@@ -616,6 +616,92 @@ button.inv-cell:focus-visible { outline: 2px solid hsl(var(--ring)); outline-off
 .rarity-b { --rarity: #26b8d6; }
 .rarity-c, .rarity-4 { --rarity: #e5484d; }
 
+/* ------------------------------------------------- navigation and phones */
+
+/* the small row under the top row, for the pages that share one place there */
+.subtabs { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; margin-top: -4px; }
+.subtabs::-webkit-scrollbar { display: none; }
+.subtab {
+  height: 30px; padding: 0 12px; border: 1px solid transparent; border-radius: 999px; background: transparent;
+  color: hsl(var(--muted-foreground)); font: inherit; font-size: 13px; font-weight: 500; white-space: nowrap; cursor: pointer;
+}
+.subtab:hover { color: hsl(var(--foreground)); }
+.subtab[aria-selected="true"] { background: hsl(var(--secondary)); color: hsl(var(--foreground)); }
+
+.grid.halves { align-items: start; }
+.today { margin-top: -6px; }
+.today a { text-underline-offset: 3px; }
+
+/* bought or sold, as a letter: the row says the rest */
+.flip-kind {
+  flex: none; width: 18px; height: 18px; border-radius: 5px; display: inline-grid; place-items: center;
+  font-size: 10px; font-weight: 700; background: hsl(var(--secondary)); color: hsl(var(--muted-foreground));
+}
+.flip-kind.sold { background: hsl(var(--ok-soft)); color: hsl(var(--ok)); }
+
+/* three numbers stay next to each other on every screen */
+.grid.cols-3.tight { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.tight .stat-value { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+@media (max-width: 960px) {
+  .grid.halves { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 640px) {
+  /* The pages move to the bottom edge, where a thumb reaches them, as in an app. */
+  .tabs-list {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: flex; justify-content: space-around; gap: 0;
+    padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); border-radius: 0; border-top: 1px solid hsl(var(--border));
+    background: hsl(var(--background) / 0.92); backdrop-filter: blur(10px); overflow: visible;
+  }
+  .tab { flex: 1; min-width: 0; height: 48px; padding: 0 2px; flex-direction: column; justify-content: center; gap: 3px; font-size: 10.5px; }
+  .tab span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  .tab svg.icon { width: 20px; height: 20px; }
+  .tab[aria-selected="true"] { background: transparent; box-shadow: none; color: hsl(var(--foreground)); }
+  .tab[aria-selected="true"] svg.icon { stroke-width: 2.4; }
+  .main { padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
+  .shell > .main.muted { display: none; }                     /* the version is in the top bar */
+  #toasts { bottom: calc(72px + env(safe-area-inset-bottom)); }
+  .sticky-actions { bottom: calc(60px + env(safe-area-inset-bottom)); }
+
+  .topbar-inner { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); gap: 8px; }
+  .subtabs { margin-top: 0; }
+
+  .tight { gap: 8px; }
+  .tight .stat { padding: 12px; }
+  .tight .stat-label svg { display: none; }
+  .tight .stat-label { font-size: 12px; }
+  .tight .stat-value { font-size: 20px; }
+  .tight .stat-sub { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .hero { gap: 12px; }
+  .hero-text { min-width: 0; }
+  .hero-actions { width: 100%; }
+  .hero-actions .btn { flex: 1; padding: 0 8px; }
+
+  .inv { max-width: none; gap: 3px; }
+  .inv-cell { padding: 2px; border-radius: 5px; }
+  .table td.truncate { width: auto; }
+  .table td, .table th { padding-right: 8px; }
+  .dialog { padding: 18px; }
+  .dialog .actions .btn { flex: 1; }
+  /* below 16px, phones zoom into a field when it is tapped */
+  .input, .textarea, .select, .console-input input { font-size: 16px; }
+}
+
+/* fingers need more room than a mouse pointer */
+@media (pointer: coarse) {
+  .btn { height: 40px; }
+  .btn.sm { height: 36px; }
+  .btn.icon-only { width: 40px; }
+  .subtab { height: 34px; }
+}
+
+/* installed as an app there is no browser bar: keep clear of the notch */
+@media (display-mode: standalone) {
+  .topbar { padding-top: env(safe-area-inset-top); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
