@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.12.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.11.0...v2.12.0) (2026-12-04)
+
+
+### Features
+
+* **dashboard:** several accounts, each with its skin, and all of them together ([ee24c44](https://github.com/nijasc/TPM-Scheduler/commit/ee24c44b909b7e0e3b45a1809655ab8674ca877a))
+
+
+### Bug Fixes
+
+* **tpm:** two TPMs starting in one folder no longer trip over the logs folder ([f183184](https://github.com/nijasc/TPM-Scheduler/commit/f1831844032b6abc1cd0e171b0467c3880fe635a))
+
 ## [2.11.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.10.2...v2.11.0) (2026-12-04)
 
 
