@@ -727,6 +727,66 @@ class ReleaseToolingTests(unittest.TestCase):
         self.assertIn("tools/check_commit.py", hook.read_text())
 
 
+class TpmSourceTests(unittest.TestCase):
+    """TPM's own source (tpm/). There is no JavaScript engine here to run it, so this
+    checks what can be checked from the text."""
+    TPM = support.REPO / "tpm"
+
+    def sources(self):
+        return sorted(self.TPM.rglob("*.js"))
+
+    def text(self):
+        return "\n".join(path.read_text(encoding="utf-8") for path in self.sources())
+
+    def test_sources_are_well_formed(self):
+        sys.path.insert(0, str(support.REPO / "tests"))
+        import jscheck
+
+        self.assertGreaterEqual(len(self.sources()), 16)
+        for path in self.sources():
+            self.assertNotIn("node_modules", path.parts)
+            try:
+                jscheck.check(path.read_text(encoding="utf-8"))
+            except jscheck.JsError as exc:
+                self.fail("%s: %s" % (path.relative_to(support.REPO), exc))
+
+    def test_it_prints_the_lines_the_scheduler_reads(self):
+        # detectors.py and stats.py understand TPM only through what it prints. These are
+        # the pieces of those lines as they are written in TPM's source.
+        text = self.text()
+        for piece in ["Trying to log into ${safeIgn}", "${ign} logged in!", "${ign} kicked because ${reason} :(",
+                      "What's your minecraft name", "error('There was an error:', e)",
+                      "Started cofl connection!", "Cofl connection stopped", "Auction bought in ${buyspeed}ms",
+                      "You purchased (.+?) for ([\\d,]+) coins!",
+                      "Until you do you are using the free version", "You use the FREE version of the flip finder"]:
+            self.assertIn(piece, text, piece)
+        for line in ["Trying to log into Notch", "Notch logged in!", "[TPM] Notch kicked because Server closed :(",
+                     "What's your minecraft name (caps matter): ", "There was an error: TypeError: x"]:
+            self.assertIsNotNone(detectors.detect(line), line)
+
+    def test_remote_backend_is_off_unless_configured(self):
+        socket = (self.TPM / "TpmSocket.js").read_text(encoding="utf-8")
+        text = self.text()
+        self.assertNotRegex(text, r"wss?://\d+\.\d+\.\d+\.\d+")           # no address is built in
+        self.assertNotIn("104.245.104.234", text)
+        self.assertIn("const link = backendAddress();\n        if (!link) return;", socket)
+        self.assertEqual(socket.count("new WebSocket("), 1)
+        self.assertLess(socket.index("if (!link) return;"), socket.index("new WebSocket("))
+        self.assertIn("} else if (batch && backendAddress()) {", socket)      # nothing is queued without one
+        self.assertIn('"backend": "",', (self.TPM / "config.js").read_text(encoding="utf-8"))
+
+    def test_folder_is_what_gets_built(self):
+        package = json.loads((self.TPM / "package.json").read_text())
+        self.assertEqual((package["bin"], package["pkg"]["targets"]), ("index.js", ["node22-linux-x64"]))
+        lock = json.loads((self.TPM / "package-lock.json").read_text())
+        self.assertEqual(lock["packages"][""]["dependencies"], package["dependencies"])   # `npm ci` needs them in step
+        self.assertIn("GNU AFFERO GENERAL PUBLIC LICENSE", (self.TPM / "LICENSE").read_text()[:200])
+        self.assertFalse((self.TPM / "node_modules").exists())
+        ignore = (self.TPM / ".gitignore").read_text()
+        for name in ("node_modules/", "config.json5", "SavedData/"):
+            self.assertIn(name, ignore)
+
+
 class TunnelUnitTests(unittest.TestCase):
     UUID = "0a1b2c3d-1111-2222-3333-444455556666"
 

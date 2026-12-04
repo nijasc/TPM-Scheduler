@@ -131,6 +131,11 @@ const defaultConfig = `{
 
     },
     
+    //Remote control through a TPM backend (the Discord bot of the original TPM). Leave this empty:
+    //whoever runs the server you put here is sent your webhook and can control this bot.
+    //Example: "wss://example.com:1241"
+    "backend": "",
+
     //Cofl account password. DO NOT SHARE
     "session": ""
 

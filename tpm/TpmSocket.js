@@ -12,6 +12,12 @@ if (allowedIDs) {
 
 const WebSocket = require('ws');
 
+// nijasc-tpm: the address of a TPM backend, or '' when none is configured (the default).
+function backendAddress() {
+    const address = typeof config.backend === 'string' ? config.backend.trim() : '';
+    return /^wss?:\/\/\S+$/.test(address) ? address : '';
+}
+
 class TpmSocket {
 
     constructor(bots, destroyBot, startBot) {
@@ -25,10 +31,15 @@ class TpmSocket {
     }
 
     makeWebsocket() {
+        // nijasc-tpm: whoever answers on this connection is sent the Discord webhook and can
+        // control the bot (start and stop it, buy any auction, type into its chat). The original
+        // always connected, unencrypted, to a rented server. Here that only happens when
+        // "backend" in config.json5 names a server.
+        const link = backendAddress();
+        if (!link) return;
         try {
             debug(`Making new TPM socket`);
-            const link = 'ws://104.245.104.234:1241'
-            this.ws = new WebSocket(link);//random VPS
+            this.ws = new WebSocket(link);
 
             this.ws.on('open', async () => {
                 this.sentFailureMessage = false;
@@ -90,8 +101,10 @@ class TpmSocket {
         if (this.ws && this.ws.readyState === WebSocket.OPEN) {
             debug(`Sending ${message}`);
             this.ws.send(message);
-        } else if (batch) {
+        } else if (batch && backendAddress()) {
             this.storedMessages.push(message);
+            //nijasc-tpm: a backend that stays away must not fill the memory
+            if (this.storedMessages.length > 1000) this.storedMessages.shift();
             debug(`Not currently connected`)
         }
     }

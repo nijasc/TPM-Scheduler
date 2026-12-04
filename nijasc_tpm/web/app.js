@@ -1042,6 +1042,7 @@
     skip: ['Skip the confirm screen', 'When to skip the confirmation click. Faster, but riskier.'],
     doNotRelist: ['Do not relist', 'What should stay in the inventory instead of being listed.'],
     autoRotate: ['Flip and rest rotation', 'Per account: hours of flipping and resting, e.g. 12f:12r. Planned restarts reset these timers.'],
+    backend: ['Remote backend', 'Leave empty. A TPM backend (ws:// or wss:// address) is sent your webhook and can control the bot.'],
   };
   const GROUPS = [
     ['Flipping', ['useCookie', 'autoCookie', 'visitFriend', 'delay', 'waittime', 'clickDelay', 'bedSpam', 'angryCoopPrevention', 'blockUselessMessages', 'pingOnUpdate']],

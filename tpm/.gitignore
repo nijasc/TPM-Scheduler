@@ -1,0 +1,14 @@
+# Dependencies are installed from package-lock.json
+node_modules/
+
+# Whatever TPM writes when it is run from here
+config.json5
+logs/
+SavedData/
+TPM-bot/SavedData/
+
+# Built programs
+TPM-rewrite-linux
+TPM-rewrite-macos
+TPM-rewrite-win.exe
+*.exe
