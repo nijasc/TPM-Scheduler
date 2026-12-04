@@ -146,7 +146,7 @@ class LicensesApiTests(WebBase):
                          [(1, "Notch", "Premium Plus", False), (None, "Alex", "Premium", True)])
         self.assertEqual(data["default"], "Notch")
         self.assertNotIn("Someone", " ".join(data["said"]))                    # the game's chat is not Coflnet's answer
-        self.assertTrue(any("got: Notch /cofl licenses list" in line for line in self.sup.recent_lines()))
+        self.assertTrue(any("got: /cofl licenses list" in line for line in self.sup.recent_lines()))
         # the slots, and whose they are: an id becomes the name of the account here that has it
         status, data, _ = await self.ask(do="slots")
         self.assertEqual([(slot["id"], slot["tier"], slot["name"], slot["free"], slot["own"]) for slot in data["slots"]],

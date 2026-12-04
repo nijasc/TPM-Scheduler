@@ -732,7 +732,7 @@ class Instance:
             raise Refused("Coflnet is still answering the last question.")
         self._cofl_heard = []
         try:
-            if not self.write_input("%s %s" % (account, command)):
+            if not self.write_input(self._for_account(account, command)):
                 raise Refused("%s is not running right now." % self.label)
             started = time.monotonic()
             while time.monotonic() - started < self.cofl_answer["longest"]:
@@ -746,6 +746,15 @@ class Instance:
         if not lines:
             raise Refused("Coflnet did not answer. Try again in a moment.")
         return lines
+
+    def _for_account(self, name: str, command: str) -> str:
+        """``command`` as it is typed into TPM's console. A TPM that runs one account takes it
+        as it is, whatever that account is called there (one that signs in with a token has no
+        name in the config). With several accounts the name goes in front, so that TPM knows
+        whom it is for."""
+        if len(self.expected) > 1 and panel._NAME.match(name or ""):
+            return "%s %s" % (name, command)
+        return command
 
     def cofl_link_opened(self) -> bool:
         """The sign-in link was opened on the dashboard: somebody is signing in right now, so
@@ -777,9 +786,8 @@ class Instance:
             return []                           # not yet, or nobody there to ask: as soon as there is
         typed = []
         for name in dict.fromkeys(waiting or [self._cofl_who]):
-            # With the account's name in front TPM knows whom it is for, with one account and with several.
-            line = ("%s /cofl verify" % name) if panel._NAME.match(name or "") else "/cofl verify"
-            if self.write_input(line):
+            line = self._for_account(name, "/cofl verify")
+            if line not in typed and self.write_input(line):
                 typed.append(line)
         if waiting:
             if now < self._cofl_fast_until:

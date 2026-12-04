@@ -17,7 +17,7 @@ from test_web import WebBase  # noqa: E402
 SCENARIO = "try:Notch; in:Notch; cofl:Notch"
 QUICK = {"tick": 0.05, "every": 0.3, "slow_after": 1800.0, "slow": 600.0, "fast": 0.1, "fast_for": 300.0,
          "signed_in": 0.1, "bid": 0.3, "again": 0.3}
-ASK = "Notch /cofl verify"
+ASK = "/cofl verify"        # a TPM with one account takes it as it is
 
 
 def asked(sup):
