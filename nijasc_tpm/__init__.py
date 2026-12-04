@@ -1,6 +1,6 @@
 """nijasc-tpm: keeps TPM running, updated and reported on."""
 
-__version__ = "2.0.0"  # x-release-please-version
+__version__ = "2.1.0"  # x-release-please-version
 
 APP_NAME = "nijasc-tpm"
 

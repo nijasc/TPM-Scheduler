@@ -1,0 +1,23 @@
+# Changelog
+
+## [2.1.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.0.0...v2.1.0) (2026-12-04)
+
+
+### Features
+
+* **dashboard:** choose the Cloudflare Tunnel in the browser ([50ed9d7](https://github.com/nijasc/TPM-Scheduler/commit/50ed9d7eb6b5a32a2241669dc83f042559b55e45))
+* **dashboard:** Network tab with graphs and the bottleneck ([9efb37e](https://github.com/nijasc/TPM-Scheduler/commit/9efb37ee967a1f55ce0721d536ecc6e712c55226))
+* **dashboard:** sign in to Coflnet from the dashboard ([50ed9d7](https://github.com/nijasc/TPM-Scheduler/commit/50ed9d7eb6b5a32a2241669dc83f042559b55e45))
+* **dashboard:** step-by-step first-time setup ([50ed9d7](https://github.com/nijasc/TPM-Scheduler/commit/50ed9d7eb6b5a32a2241669dc83f042559b55e45))
+* download TPM from this repository's releases ([8e741f8](https://github.com/nijasc/TPM-Scheduler/commit/8e741f81a8d8d72856dba3ed517f0f45dc4f7d8d))
+* measure the speed of the connection, Hypixel, this machine and Coflnet ([30bbad9](https://github.com/nijasc/TPM-Scheduler/commit/30bbad9429520fd0c5303de76395d4558858f754))
+* stop TPM when Hypixel requires a newer Minecraft version ([50ed9d7](https://github.com/nijasc/TPM-Scheduler/commit/50ed9d7eb6b5a32a2241669dc83f042559b55e45))
+* **tpm:** report the server's TPS and TPM's timer lag ([60f7efc](https://github.com/nijasc/TPM-Scheduler/commit/60f7efc23814bed60819c7f508d698bfec6f7bec))
+* update nijasc-tpm from the dashboard, with a changelog ([50ed9d7](https://github.com/nijasc/TPM-Scheduler/commit/50ed9d7eb6b5a32a2241669dc83f042559b55e45))
+
+
+### Bug Fixes
+
+* **dashboard:** empty places no longer show the word "null" ([50ed9d7](https://github.com/nijasc/TPM-Scheduler/commit/50ed9d7eb6b5a32a2241669dc83f042559b55e45))
+* **installer:** a failed install leaves no half-unpacked copy behind ([50ed9d7](https://github.com/nijasc/TPM-Scheduler/commit/50ed9d7eb6b5a32a2241669dc83f042559b55e45))
+* **tpm:** connect to a remote backend only when one is configured ([46bdd91](https://github.com/nijasc/TPM-Scheduler/commit/46bdd91a55ac20a7b1fcf0daae104311aa17b474))
