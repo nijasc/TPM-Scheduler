@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.15.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.14.0...v2.15.0) (2026-12-04)
+
+
+### Features
+
+* a Coflnet sign-in is picked up and the account verified by itself ([f518fa2](https://github.com/nijasc/TPM-Scheduler/commit/f518fa29f4f90574df3cc45c655de2049c53faf1))
+* **dashboard:** the bot notices a Coflnet sign-in within seconds ([07feab2](https://github.com/nijasc/TPM-Scheduler/commit/07feab21a23c52a0576818f06124bdb245469cab))
+
 ## [2.14.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.13.0...v2.14.0) (2026-12-04)
 
 
