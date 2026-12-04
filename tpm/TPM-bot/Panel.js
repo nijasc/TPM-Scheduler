@@ -312,7 +312,8 @@ class Panel {
 
     // -- what is written down --------------------------------------------------------
 
-    tick() {
+    /* Purse, inventory and auction slots as they are right now. */
+    look() {
         try {
             const purse = readPurse(this.bot);
             if (purse !== null) this.data.purse = purse;
@@ -320,6 +321,14 @@ class Panel {
             if (this.relist && Number.isFinite(this.relist.currentAuctions) && Number.isFinite(this.relist.maxSlots)) {
                 this.data.slots = { used: Math.max(0, this.relist.currentAuctions), max: this.relist.maxSlots, relist: Boolean(this.relist.useRelist) };
             }
+        } catch (e) {
+            debug(`Could not look at purse and inventory: ${e}`);
+        }
+    }
+
+    tick() {
+        try {
+            this.look();
             const every = Number(config.panelRefreshMinutes === undefined ? 30 : config.panelRefreshMinutes);
             if (every > 0 && this.relist && this.relist.ready && Date.now() - this.lastScan > every * 60000 && this.idle()) {
                 this.scanAuctions().catch((e) => debug(`Could not look at the auctions: ${e}`));
@@ -361,6 +370,7 @@ class Panel {
     note(text, ok = true) {
         this.data.note = { at: Math.round(Date.now() / 1000), text: String(text).slice(0, 300), ok: Boolean(ok) };
         logmc(`§6[§bTPM§6] ${ok ? '§3' : '§c'}${text}`);
+        this.look();        // an answer is written down even if the regular look has not happened yet
         this.write();
     }
 

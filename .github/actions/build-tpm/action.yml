@@ -44,7 +44,8 @@ runs:
         if ! node --test --test-force-exit "$GITHUB_WORKSPACE"/tpm/test/*.test.js > "$work/test.log" 2>&1; then
           cat "$work/test.log"
           # Also as an annotation, so that the reason shows on the commit's check.
-          summary="$(grep -E "✖|not ok|Error|[Ee]xpected|actual|^[[:space:]]*[+-] |at .*(TPM-bot|test)/[A-Za-z.]+js" "$work/test.log" | head -60 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+          # Each failed check with the lines that follow it (the error, what was expected, where).
+          summary="$(grep -A18 -E "^[[:space:]]*(not ok|✖)" "$work/test.log" | grep -v -E "^[[:space:]]*(---|\.\.\.|duration_ms:|type:)" | head -90 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
           echo "::error title=TPM tests failed::${summary}"
           exit 1
         fi
