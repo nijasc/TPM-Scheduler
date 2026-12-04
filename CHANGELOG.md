@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.16.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.15.0...v2.16.0) (2026-12-04)
+
+
+### Features
+
+* Coflnet's plans can be read and moved between accounts through the bot ([827ca8a](https://github.com/nijasc/TPM-Scheduler/commit/827ca8a602eba2be5c4fe701b5084f2d8ea4e138))
+* **dashboard:** Coflnet's plans, account by account ([0f4a1dd](https://github.com/nijasc/TPM-Scheduler/commit/0f4a1dd6bd4ecc541a8c18e4b7b408579b7ae4b1))
+* **tpm:** TPM notes the account's Hypixel rank ([270cc30](https://github.com/nijasc/TPM-Scheduler/commit/270cc30c53c6531b3f05aeab8b5b99b9e04c10c0))
+
 ## [2.15.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.14.0...v2.15.0) (2026-12-04)
 
 
