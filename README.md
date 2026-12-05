@@ -165,9 +165,12 @@ small row below it.
   line; the **inventory**, laid out as in the game, where pressing items chooses them for
   selling; and the latest flips with picture, price and profit (estimated when bought, real
   once sold), each linked to its auction on Coflnet.
-- **Items**: per account, the inventory and the account's own auctions (running, sold, expired),
-  with buttons to sell items, to cut the price of an auction and to list expired auctions again.
-  See [the Items tab](#the-items-tab).
+- **Items**
+  - *Items*: per account, the inventory and the account's own auctions (running, sold,
+    expired), with buttons to sell items, to cut the price of an auction and to list expired
+    auctions again. See [the Items tab](#the-items-tab).
+  - *Liquidate*: sell out. The bots stop buying and turn what they hold into coins, until
+    everything is sold or the purses hold an amount you name. See [liquidate](#liquidate).
 - **Statistics**
   - *Flips*: bought and sold today, buy speed, crashes and kicks; worth over the last 2, 30 or
     90 days; what sales really earned today, in the last 7 and 30 days and per finder (see
@@ -288,6 +291,57 @@ Things to know before switching it on:
   whose cost is not known. It still refuses a known loss unless `allowLoss` is set.
 
 This needs a TPM newer than 2.3.0; with an older one the tab says so and the Overview shows no purse.
+
+### Liquidate
+
+For when you want the coins: **Liquidate** on the Overview opens a page (next to Items) that
+turns what the accounts hold into coins in the purse.
+
+**Before it starts** the page shows what that would raise:
+
+| Figure | What it is |
+| --- | --- |
+| In the purses | The coins that are there already |
+| Still to come | Running and expired auctions at what they ask, sold ones that wait to be collected, what the account bid on at what the item would sell for (Coflnet's price), and the inventories you chose at Coflnet's prices |
+| End value | The two together: the purse if everything sells as priced |
+
+Each account has a switch for taking part and one for **Sell inventory**, with the inventory
+shown small next to it (what stays, such as the SkyBlock menu, soulbound items and stacks, is
+faint). **Stop at** takes an amount such as `500m` or `1.5b`: selling out then ends as soon as
+the purses of the accounts that take part hold that much together. Empty means: until
+everything is sold.
+
+**Once started**, every account that takes part goes through the same steps, again and again,
+one at a time with a pause between them:
+
+| Step | Command | What the bot does |
+| --- | --- | --- |
+| Hold | `/nt hold on` | Stops buying. Flips that arrive are let go. Nothing else happens before the bot says it is on hold |
+| Collect | `/nt collect` | Claims the coins of auctions that sold |
+| Relist | `/nt relist` | Takes expired auctions back and lists them again |
+| Bids | `/nt bids` | Looks at what the account bid on and claims what has ended: an item that was won comes into the inventory, coins of a beaten bid come back |
+| Sell | `/nt sell all` | Lists what lies in the inventory, where you chose that, with the rules of [the Items tab](#the-items-tab) |
+| Refresh | `/nt refresh` | Looks at the auctions again, so that the numbers are current |
+
+The page shows how far it is, what is left for each account and what was done. The inventory
+switch can still be changed while it runs.
+
+**It ends** when nothing is left to sell or to claim, or when the amount is reached; a Discord
+message says so. The accounts then **stay on hold**: what was raised is not spent again until
+you press **Flip again**, which lets them buy again. Auctions that are still listed stay listed.
+
+Things to know:
+
+- The hold is kept across the hourly restart and across updates, and a bot on hold does not
+  count as flipping: the time does not go into [profit per hour](#flipping-time-and-profit-per-hour).
+- An account that is offline is waited for. An item Coflnet has no price for is not listed and
+  does not keep the liquidation from ending.
+- Nothing is sold below Coflnet's price to go faster. To sell faster, set
+  [price cuts](#the-items-tab) in the TPM config: they keep working while it sells out.
+- Hypixel takes its fee for every auction that is listed; the end value does not subtract it.
+- Claiming bids and sold auctions clicks through menus that were written from how Hypixel
+  lays them out, not from recordings. A menu that is not what was expected is left alone and
+  the page says so; the step is tried again later.
 
 ### Flipping time and profit per hour
 
@@ -627,11 +681,13 @@ for a user install). Back up this folder and you have everything.
 config.json5          TPM's settings (account, Discord, flipping)
 nijasc-tpm.json       nijasc-tpm's settings
 TPM-<version>-linux   the TPM program
-logs/  SavedData/     written by TPM (SavedData/panel-<account>.json is what the Items tab shows)
+logs/  SavedData/     written by TPM (SavedData/panel-<account>.json is what the Items tab shows,
+                      hold-<account>.json whether the bot is on hold)
 .minecraft/           the saved Microsoft login (TPM runs with this folder as its home)
 .cloudflared/         tunnel credentials, when you use your own domain
 .nijasc-tpm/          control socket, logs, statistics, flipping time, screenshots (screens/),
-                      dashboard password hash, cloudflared
+                      the liquidation that is running (liquidation.json), dashboard password
+                      hash, cloudflared
 accounts/<name>/      every further account: a folder like this one for it alone (config.json5,
                       logs/, SavedData/, .minecraft/, .nijasc-tpm/ with its console log and
                       statistics, and a link to the TPM program)
