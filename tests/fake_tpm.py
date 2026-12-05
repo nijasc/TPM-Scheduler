@@ -210,9 +210,12 @@ def main():
             def licenses(words):
                 # what Coflnet's LicensesCommand.cs answers, as TPM prints it
                 if words == ["list"]:
-                    logmc("[Coflnet]:  1> %s PREMIUM_PLUS 29.5 days [ [EXTEND]](1) (1) /cofl licenses add %s PREMIUM_PLUS\n"
-                          "> Alex PREMIUM expired [ [RENEW]](2) (2) /cofl licenses add %s PREMIUM" % (who, account_id(who), account_id("Alex")))
-                    logmc("[Coflnet]:  [Your default account is %s](1) (1) /cofl licenses default %s" % (plans["default"], plans["default"]))
+                    # ListCommand.List and MinecraftSocket.Dialog: what can be clicked gets a number,
+                    # and what a click does follows on lines of its own; TPM puts a space between parts
+                    logmc("[Coflnet]:  Content (page 1):(1) \n 1> %s PREMIUM_PLUS 29.5 days  [EXTEND](2) \n > Alex PREMIUM expired  [RENEW](3) \n"
+                          " (1) /cofl licenses ls 2 \n (2) /cofl licenses add %s PREMIUM_PLUS \n (3) /cofl licenses add %s PREMIUM \n"
+                          % (who, account_id(who), account_id("Alex")))
+                    logmc("[Coflnet]:  Your default account is %s(1) (1) /cofl licenses default %s \n" % (plans["default"], plans["default"]))
                 elif words == ["slots"]:
                     logmc("[Coflnet]:  Your tier slots:")
                     for number, (plan, until, whom) in sorted(plans["slots"].items()):

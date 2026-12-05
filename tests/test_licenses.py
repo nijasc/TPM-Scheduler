@@ -42,13 +42,21 @@ class CommandTests(unittest.TestCase):
 
 
 class AnswerTests(unittest.TestCase):
+    # As Coflnet writes it for a client that cannot click (MinecraftSocket.Dialog, ListCommand.List):
+    # a number behind what could be clicked, and what the click does on lines of its own.
     LIST = [
-        "[Coflnet]:  1> Notch PREMIUM_PLUS 29.5 days [ [EXTEND]](1) (1) /cofl licenses add 069a79f444e94726a5befca90e38aaf5 PREMIUM_PLUS",
-        "2> jeb_ PREMIUM 3 hours  [EXTEND]",
-        "> Alex PREMIUM expired [ [RENEW]](2) (2) /cofl licenses add ec561538f3fd461daff5086b22154bce PREMIUM",
-        "[Coflnet]:  [Your default account is Notch](1) (1) /cofl licenses default Notch",
+        "[Coflnet]:  Content (page 1):(1)",
+        " 1> Notch PREMIUM_PLUS 29.5 days  [EXTEND](2)",
+        " 2> jeb_ PREMIUM 3 hours  [EXTEND](3)",
+        " > Alex PREMIUM expired  [RENEW](4)",
+        " (1) /cofl licenses ls 2",
+        " (2) /cofl licenses add 069a79f444e94726a5befca90e38aaf5 PREMIUM_PLUS",
+        " (3) /cofl licenses add 853c80ef3c3749fdaa49938b674adae6 PREMIUM",
+        " (4) /cofl licenses add ec561538f3fd461daff5086b22154bce PREMIUM",
+        "[Coflnet]:  Your default account is Notch(1) (1) /cofl licenses default Notch",
         "[Coflnet]:  You don't have a license for Steve",
-        "You can buy one with /cofl license add Steve",
+        " You can buy one with /cofl license add Steve(1)",
+        " (1) /cofl license add Steve",
     ]
     SLOTS = [
         "[Coflnet]:  Your tier slots:",
@@ -63,12 +71,12 @@ class AnswerTests(unittest.TestCase):
         heard = [
             (10.000, "Notch /cofl licenses list"),                       # what was typed
             (10.300, "[MVP+] Someone: 1> Evil PREMIUM_PLUS forever"),    # the game's chat
-            (10.400, self.LIST[0]), (10.4001, self.LIST[1]), (10.4002, self.LIST[2]),
-            (10.4003, "[TPM] Notch is trying to purchase a stick"),      # in the same breath, but not Coflnet's
-            (10.4004, "> Fake PREMIUM expired"),
-            (10.500, self.LIST[3]),
+        ] + [(10.400 + index / 10000, line) for index, line in enumerate(self.LIST[:8])] + [
+            (10.4010, "[TPM] Notch is trying to purchase a stick"),      # in the same breath, but not Coflnet's
+            (10.4011, "> Fake PREMIUM expired"),
+            (10.500, self.LIST[8]),
             (10.900, "You purchased a stick for 5 coins!"),              # long after Coflnet's last line
-            (11.000, self.LIST[4]), (11.0001, self.LIST[5]),
+            (11.000, self.LIST[9]), (11.0001, self.LIST[10]), (11.0002, self.LIST[11]),
             (11.001, ""), (11.0011, "left over"),
         ]
         self.assertEqual(licenses.answer(heard), self.LIST)
@@ -77,9 +85,15 @@ class AnswerTests(unittest.TestCase):
         self.assertEqual(len(licenses.answer([(1.0 + index / 10000, "[Coflnet]: x") for index in range(500)])), licenses.MAX_LINES)
 
     def test_a_line_as_it_reads(self):
-        self.assertEqual(licenses.clean("[Coflnet]:  [Got it](1) (1) /cofl tutorial FinderSettingsTutorial "), "Got it")
-        self.assertEqual(licenses.clean("[Coflnet]:  You are not logged in.  [Click to keep settings](1) (1) /cofl instancesettings enable"),
-                         "You are not logged in. Click to keep settings")
+        # the two lines below are from a real console, the way Coflnet wrote them
+        self.assertEqual(licenses.clean("[Coflnet]:  [Got it](1) (1) /cofl tutorial FinderSettingsTutorial "), "[Got it]")
+        self.assertEqual(licenses.clean("[Coflnet]:  You are not logged in, setting will reset when you stop the connection. "
+                                        "[Click to keep settings for this mod instance](1) (1) /cofl instancesettings enable "),
+                         "You are not logged in, setting will reset when you stop the connection. [Click to keep settings for this mod instance]")
+        self.assertEqual(licenses.clean(" (2) /cofl licenses add 069a79f444e94726a5befca90e38aaf5 PREMIUM_PLUS "), "")     # only what a click does
+        self.assertEqual(licenses.clean("[Coflnet]:  Content (page 1):(1) "), "Content (page 1):")
+        self.assertEqual(licenses.clean("[Coflnet]:  A(1) and B(2) (1) /cofl a (2) /cofl b"), "A and B")
+        self.assertEqual(licenses.clean("[Coflnet]:  Flips in 10 seconds (2 left)"), "Flips in 10 seconds (2 left)")       # brackets of its own stay
         self.assertEqual(licenses.clean("continued   line"), "continued line")
         self.assertEqual(licenses.clean("[Coflnet]: " + "x" * 500), "x" * 240)
         self.assertEqual(licenses.tier("PREMIUM_PLUS"), "Premium Plus")
@@ -91,10 +105,12 @@ class AnswerTests(unittest.TestCase):
             {"id": 2, "name": "jeb_", "tier": "Premium", "left": "3 hours", "expired": False},
             {"id": None, "name": "Alex", "tier": "Premium", "left": "", "expired": True}])
         self.assertEqual((found["default"], found["uncovered"], found["slots"]), ("Notch", "Steve", []))
-        self.assertEqual(found["said"][3], "Your default account is Notch")       # all of it is there as text too
-        self.assertEqual(len(found["said"]), 6)
+        # all of it is there as text too, without the lines that only say what a click does
+        self.assertEqual(found["said"], ["Content (page 1):", "1> Notch PREMIUM_PLUS 29.5 days [EXTEND]", "2> jeb_ PREMIUM 3 hours [EXTEND]",
+                                         "> Alex PREMIUM expired [RENEW]", "Your default account is Notch", "You don't have a license for Steve",
+                                         "You can buy one with /cofl license add Steve"])
         # at the start of a line the ">" of an expired license is taken for TPM's prompt and is gone
-        self.assertEqual(licenses.read(["Alex PREMIUM expired [ [RENEW]](2) (2) /cofl licenses add x PREMIUM"])["licenses"],
+        self.assertEqual(licenses.read(["Alex PREMIUM expired  [RENEW](2)"])["licenses"],
                          [{"id": None, "name": "Alex", "tier": "Premium", "left": "", "expired": True}])
         self.assertEqual(licenses.read(["[Coflnet]: Your plan PREMIUM expired yesterday"])["licenses"], [])
 

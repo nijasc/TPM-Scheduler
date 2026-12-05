@@ -37,9 +37,11 @@ PREFIX = "[Coflnet]:"
 BURST = 0.05            # lines of one message arrive together: closer than this to the one before
 MAX_LINES = 60
 
-# What TPM shows of a text that can be clicked in the game: "[the text](1) (1) /cofl what it does".
+# Text that can be clicked in the game reaches a bot as plain text. Coflnet then numbers it
+# (MinecraftSocket.Dialog, for the kind of client TPM is): "Text(1)" where the text stands,
+# and "(1) /cofl what a click does" after the message, on the same line or on lines of its own.
 _CLICK_NOTE = re.compile(r"\s*\(\d{1,2}\)\s+/\S.*$")
-_CLICK_TEXT = re.compile(r"\[((?:[^\[\]]|\[[^\[\]]{0,60}\]){1,120})\]\(\d{1,2}\)")
+_CLICK_MARK = re.compile(r"(?<=\S)\(\d{1,2}\)(?=\s|$)")
 
 _ROW = re.compile(r"^(\d{1,3})>\s+(\S{1,40})\s+([A-Z_]{3,30})\s+(.{1,40}?)\s*$")
 # An expired license has no number in front of its ">". At the start of a line the scheduler
@@ -99,11 +101,11 @@ def answer(heard: Sequence[Tuple[float, str]]) -> List[str]:
 
 
 def clean(line: str) -> str:
-    """A line of Coflnet's as it reads: without its prefix and without the notes TPM adds to
-    text that can be clicked in the game."""
+    """A line of Coflnet's as it reads: without its prefix and without the numbers and notes
+    that stand in for what can be clicked in the game. A line that is only such a note is empty."""
     text = line[len(PREFIX):] if line.startswith(PREFIX) else line
     text = _CLICK_NOTE.sub("", text)
-    text = _CLICK_TEXT.sub(r"\1", text)
+    text = _CLICK_MARK.sub("", text)
     return re.sub(r"\s+", " ", text).strip()[:240]
 
 
