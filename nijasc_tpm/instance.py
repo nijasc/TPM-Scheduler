@@ -593,6 +593,10 @@ class Instance:
             if not view["totals"]["expired_count"] and view["totals"]["auctions_known"]:
                 raise Refused("No expired auctions are known. Press Refresh first if that is out of date.")
             command, done = "/nt relist", "Collecting the expired auctions and listing them again"
+        elif action == "collect":
+            if not view["totals"]["sold_count"] and view["totals"]["auctions_known"]:
+                raise Refused("No sold auctions are waiting. Press Refresh first if that is out of date.")
+            command, done = "/nt collect", "Collecting the coins of the sold auctions"
         elif action == "sell":
             command = panel.sell_command(view, items)
             if command is None:

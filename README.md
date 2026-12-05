@@ -243,6 +243,7 @@ The buttons type a command into TPM's console, the same you could type yourself:
 | --- | --- | --- |
 | Refresh | `/nt refresh` | Opens its auctions and writes down what is there |
 | Relist expired | `/nt relist` | Collects every expired auction and lists the item again, at the price `relistMode` in the TPM config gives (as delivered: 97% of the old price) |
+| Collect sold | `/nt collect` | Claims the coins of auctions that sold. The button is only there while coins wait: normally the bot collects a sale as it happens |
 | Sell chosen, Sell everything | `/nt sell <slot:id> …` | Lists each chosen inventory item as a buy-it-now auction at Coflnet's price for it at that moment |
 | Cut (per auction) | `/nt cut <id>` | Takes that auction back and lists the item again cheaper, by the percentage under `priceCuts` in the TPM config |
 

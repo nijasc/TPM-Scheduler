@@ -1338,6 +1338,9 @@
     const totals = account.totals;
     const action = h('div', { class: 'row' },
       button('Refresh', { variant: 'outline sm', icon: 'refresh', disabled: !can, title: 'The bot opens its auctions and writes down what is there', onclick: () => itemsAction(account, 'refresh') }),
+      // only there while coins are waiting: normally the bot collects a sale as it happens
+      totals.sold_count ? button('Collect sold (' + totals.sold_count + ')', { variant: 'outline sm', icon: 'coins', disabled: !can,
+        title: 'Claim the coins of the auctions that sold: ' + fmt.int(totals.sold) + ' coins', onclick: () => itemsAction(account, 'collect') }) : null,
       button('Relist expired' + (totals.expired_count ? ' (' + totals.expired_count + ')' : ''), { variant: 'sm', icon: 'tag', disabled: !can || Boolean(auctions && !totals.expired_count), onclick: () => relistExpired(account) }));
     const parts = [];
     if (account.slots) parts.push(account.slots.used + ' of ' + account.slots.max + ' auction slots in use');

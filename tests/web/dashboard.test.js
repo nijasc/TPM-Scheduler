@@ -172,7 +172,7 @@ async function withDashboard(set, options, run) {
 // when it has drawn what the recorded data holds.
 const PAGES = [
     ['Overview', ['Purse', 'On auction', 'Total', 'Flipping time', 'Per hour', 'Inventory', 'Recent flips', 'Hyperion']],
-    ['Items', ['Auction house', 'Relist expired', 'Treecapitator']],
+    ['Items', ['Auction house', 'Relist expired', 'Collect sold (1)', 'Treecapitator']],
     ['Liquidate', ['In the purse', 'Still to come', 'End value', 'Sell inventory', 'Stop at', 'Start selling out']],
     ['Statistics', ['Bought today', 'Profit', 'Flips per day', 'Worth over time']],
     ['Network', ['What holds the bot back', 'Ping to Hypixel']],
