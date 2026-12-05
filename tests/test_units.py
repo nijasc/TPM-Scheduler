@@ -1118,6 +1118,33 @@ class PanelTests(unittest.TestCase):
     def tearDown(self):
         support.cleanup(self.home)
 
+    def test_hold_and_what_the_account_bid_on(self):
+        support.write_panel(self.paths, "Notch", at=self.now)
+        view = panel.read(self.paths.saved_data, "Notch", self.now)
+        self.assertEqual((view["hold"], view["bids"]), (False, None))                # an older TPM says neither
+        bid = {"slot": 10, "kind": "diamond_sword", "name": "Hyperion", "color": "6", "count": 1, "tag": "HYPERION", "icon": "HYPERION",
+               "uuid": "aaaa1111-2222", "status": "active", "price": 1000, "ends": self.now + 3600, "mine": True, "value": 900000, "priced": True}
+        won = dict(bid, slot=11, name="Stick", tag="STICK", uuid="bbbb1111-2222", status="ended", price=868, value=None, priced=False, mine=None)
+        support.write_panel(self.paths, "Notch", at=self.now, hold=True, bids={"at": self.now, "items": [bid, won, "junk", {"slot": "x"}]})
+        view = panel.read(self.paths.saved_data, "Notch", self.now)
+        self.assertIs(view["hold"], True)
+        self.assertEqual([(item["name"], item["status"], item["price"], item["mine"], item["value"], item["priced"]) for item in view["bids"]["items"]],
+                         [("Hyperion", "active", 1000, True, 900000, True), ("Stick", "ended", 868, None, None, False)])
+        # what it would sell for where Coflnet has a price, the bid itself where it has none yet
+        self.assertEqual((view["totals"]["bids"], view["totals"]["bids_count"], view["totals"]["bids_known"]), (900000 + 868, 2, True))
+        self.assertEqual(view["totals"]["total"], 87322384 + 1250000 + 900000 + 2000000)       # not part of the worth
+        # only a clear "true" is a hold; a list of bids that is no list is none
+        for hold in ("yes", 1, None, [True]):
+            support.write_panel(self.paths, "Notch", at=self.now, hold=hold, bids="many")
+            view = panel.read(self.paths.saved_data, "Notch", self.now)
+            self.assertEqual((view["hold"], view["bids"]), (False, None), hold)
+        hostile = dict(bid, status="<script>", price=-5, ends="soon", mine="me", value=float("nan"), name="x" * 500)
+        support.write_panel(self.paths, "Notch", at=self.now, bids={"at": self.now, "items": [hostile]})
+        item = panel.read(self.paths.saved_data, "Notch", self.now)["bids"]["items"][0]
+        self.assertEqual((item["status"], item["price"], item["ends"], item["mine"], item["value"], len(item["name"])), ("active", None, None, None, None, 80))
+        merged = panel.merged([{"accounts": [view]}, {"accounts": [panel.read(self.paths.saved_data, "Notch", self.now)]}])
+        self.assertEqual(merged["totals"]["bids_count"], 1)
+
     def test_the_rank_is_one_of_hypixels_or_none(self):
         for written, read in (("MVP+", "MVP+"), ("VIP", "VIP"), ("MVP++", "MVP++"), ("YOUTUBE", "YOUTUBE"), (None, None), ("ADMIN", None),
                               ("<b>MVP+</b>", None), ("mvp+", None), (["MVP+"], None), (5, None), ("MVP+ ", None)):
@@ -1155,7 +1182,8 @@ class PanelTests(unittest.TestCase):
         self.assertEqual(view["totals"], {
             "purse": 87322384, "listed": 1250000, "listed_count": 1, "sold": 900000, "sold_count": 1,
             "expired": 2000000, "expired_count": 1, "inventory": 880000000, "inventory_count": 2, "unpriced": 1,
-            "auctions_known": True, "total": 87322384 + 1250000 + 900000 + 2000000})                  # without the inventory
+            "auctions_known": True, "total": 87322384 + 1250000 + 900000 + 2000000,                   # without the inventory
+            "bids": 0, "bids_count": 0, "bids_known": False})                                         # TPM has not looked at its bids
         # "unpriced" is about prices that are still being looked up; an item Coflnet has no price for is not waiting
         self.assertEqual([item["priced"] for item in view["inventory"]["items"]], [True, True, False, True])
         data = support.panel_data(at=self.now)

@@ -137,6 +137,26 @@ def _auctions(raw: Any) -> Optional[Dict[str, Any]]:
     return {"at": _time(raw.get("at")), "items": items}
 
 
+def _bids(raw: Any) -> Optional[Dict[str, Any]]:
+    """What the account bid on, as TPM last saw it in "View Bids". None when it never looked."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("items"), list):
+        return None
+    items: List[Dict[str, Any]] = []
+    for entry in raw["items"][:MAX_AUCTIONS]:
+        item = _item(entry, 200)
+        if item is None:
+            continue
+        status = entry.get("status")
+        item["status"] = status if status in STATUSES else "active"
+        item["price"] = _number(entry.get("price"), 0)                  # the top bid
+        item["ends"] = _time(entry.get("ends"))
+        item["mine"] = entry.get("mine") if isinstance(entry.get("mine"), bool) else None    # whether the top bid is the account's
+        item["value"] = _number(entry.get("value"), 0)                  # Coflnet's price for the item
+        item["priced"] = entry.get("priced") is True
+        items.append(item)
+    return {"at": _time(raw.get("at")), "items": items}
+
+
 def _scalars(raw: Any) -> Dict[str, Any]:
     out: Dict[str, Any] = {}
     if not isinstance(raw, dict):
@@ -211,6 +231,8 @@ def read(saved_data: Path, name: str, now: Optional[float] = None) -> Optional[D
         "cofl": _cofl(raw.get("cofl")),
         "note": None,
         "cuts": None,       # TPM's "priceCuts" settings, when it says them
+        "hold": raw.get("hold") is True,     # on hold the bot buys nothing (tpm/TPM-bot/Hold.js)
+        "bids": _bids(raw.get("bids")),
         # The account's Hypixel rank, once TPM has seen it on the account's name tag.
         "rank": raw.get("rank") if isinstance(raw.get("rank"), str) and raw.get("rank") in RANKS else None,
     }
@@ -246,9 +268,13 @@ def totals(view: Dict[str, Any]) -> Dict[str, Any]:
                sold as priced. The inventory is not part of it: what lies there is not on
                offer, and its price is Coflnet's guess rather than something the bot asked for.
     unpriced   sellable inventory items whose price is still being looked up
+    bids       what the items the account bid on would sell for (Coflnet's price). Where that
+               is not known yet, the bid itself: those coins come back or turn into the item.
+               Not part of the total either: nothing of it is the account's yet.
     """
     auctions = (view.get("auctions") or {}).get("items") or []
     inventory = (view.get("inventory") or {}).get("items") or []
+    bids = (view.get("bids") or {}).get("items") or []
 
     def of(status: str) -> int:
         return sum(item["price"] or 0 for item in auctions if item["status"] == status)
@@ -266,6 +292,9 @@ def totals(view: Dict[str, Any]) -> Dict[str, Any]:
         # sellable items whose price has not been looked up yet: until then the sum is too low
         "unpriced": sum(1 for item in inventory if not item["keep"] and item["value"] is None and not item["priced"]),
         "auctions_known": view.get("auctions") is not None,
+        "bids": sum(item["value"] if item["value"] is not None else (item["price"] or 0) for item in bids),
+        "bids_count": len(bids),
+        "bids_known": view.get("bids") is not None,
     }
     result["total"] = (result["purse"] or 0) + result["listed"] + result["sold"] + result["expired"]
     return result
@@ -285,7 +314,7 @@ def overview(saved_data: Path, names: Sequence[str], now: Optional[float] = None
 
 
 SUMMED = ("listed", "listed_count", "sold", "sold_count", "expired", "expired_count",
-          "inventory", "inventory_count", "unpriced", "total")
+          "inventory", "inventory_count", "unpriced", "total", "bids", "bids_count")
 
 
 def merged(views: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
