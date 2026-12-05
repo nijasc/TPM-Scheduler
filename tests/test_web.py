@@ -754,6 +754,33 @@ class StaticFileTests(unittest.TestCase):
         self.assertIn("navigator.serviceWorker.register('/sw.js')", script)
         self.assertIn("window.addEventListener('beforeinstallprompt',", script)
 
+    def test_every_class_a_page_uses_has_a_style_and_every_style_is_used(self):
+        # Nothing here ever looks at the pages, so a class that is written into a page without
+        # a rule for it is a layout that silently is not there; and a rule nobody uses is dead
+        # weight that the next change has to read around.
+        web = webapp.WEB_ROOT
+        style = re.sub(r"/\*.*?\*/", "", (web / "app.css").read_text(encoding="utf-8") + (web / "public.css").read_text(encoding="utf-8"), flags=re.S)
+        ruled = set(re.findall(r"\.([A-Za-z_][A-Za-z0-9_-]*)", style))
+        scripts = {name: (web / name).read_text(encoding="utf-8") for name in ("app.js", "public.js")}
+        for name, script in scripts.items():
+            used = set()
+            for match in re.finditer(r"(?:class|variant): '([^']*)'", script):
+                used.update(match.group(1).split())
+            used.update(re.findall(r"classList\.(?:add|toggle|remove)\('([a-z0-9-]+)'", script))
+            # a class that ends in "-" is the start of one that is put together ("mc-" + colour)
+            missing = sorted(token for token in used if token not in ruled and not token.endswith("-"))
+            self.assertEqual(missing, [], "%s uses classes that have no style" % name)
+        everything = "".join(scripts.values()) + (web / "index.html").read_text(encoding="utf-8") + (web / "public.html").read_text(encoding="utf-8")
+        unused = []
+        for token in sorted(ruled):
+            if re.search(r"(?<![A-Za-z0-9_-])" + re.escape(token) + r"(?![A-Za-z0-9_-])", everything):
+                continue
+            # put together in the script: "a" + an ANSI colour number, "mc-" + a colour, "rarity-" + a colour ...
+            if re.fullmatch(r"a[0-9]{2}", token) or any(token.startswith(prefix) and (prefix + "' +") in everything for prefix in ("mc-", "rarity-")):
+                continue
+            unused.append(token)
+        self.assertEqual(unused, [], "styles for classes no page uses")
+
     def test_service_worker_keeps_the_page_and_nothing_the_page_shows(self):
         worker = (webapp.WEB_ROOT / "sw.js").read_text(encoding="utf-8")
         jscheck.check(worker)
@@ -1058,6 +1085,17 @@ class ItemsApiTests(WebBase):
         self.sup._panel_asked.clear()
         self.assertEqual((await self.call("POST", "/api/items", {"action": "relist", "account": "Notch"}))[0], 200)
         await wait_for(lambda: "got: Notch /nt relist" in self.paths.console_log.read_text(), 5, "the relist")
+        # the coins of what sold: collected on request, and only while something waits
+        self.sup._panel_asked.clear()
+        support.write_panel(self.paths, "Notch")
+        status, data, _ = await self.call("POST", "/api/items", {"action": "collect", "account": "Notch"})
+        self.assertEqual((status, data["message"]), (200, "Collecting the coins of the sold auctions"))
+        await wait_for(lambda: "got: Notch /nt collect" in self.paths.console_log.read_text(), 5, "the collecting")
+        self.sup._panel_asked.clear()
+        support.write_panel(self.paths, "Notch", auctions={"at": int(time.time()), "items": []})
+        status, data, _ = await self.call("POST", "/api/items", {"action": "collect", "account": "Notch"})
+        self.assertEqual(status, 409)
+        self.assertIn("No sold auctions are waiting", data["error"])
         self.assertNotIn("logout", self.paths.console_log.read_text())
 
     async def test_worth_over_time(self):
