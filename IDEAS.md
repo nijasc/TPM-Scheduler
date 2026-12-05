@@ -17,7 +17,7 @@ Risk: how much can go wrong for the account or the coins if the feature has a bu
 | 1 | [Run the dashboard in a real browser before every release](#1-run-the-dashboard-in-a-real-browser-before-every-release) | M | none |
 | 2 | [Record the real menus, once](#2-record-the-real-menus-once) | S | none |
 | 13 | [Tell flips from coins you moved yourself](#13-tell-flips-from-coins-you-moved-yourself) | M | none |
-| 9 | [Say why no flips arrive](#9-say-why-no-flips-arrive) | S | none |
+| 8 | [Say why no flips arrive](#8-say-why-no-flips-arrive) | S | none |
 | 16 | [A second factor for the login](#16-a-second-factor-for-the-login) | M | none |
 
 The first two are about trust in what is already there: the dashboard's script is run before a
@@ -53,8 +53,11 @@ let the bot list, sell, collect and relist once, and copy the files from `SavedD
 `tpm/test/menus/`. From then on every release is checked against what Hypixel really sends.
 
 The menus that matter: Auction House, Manage Auctions, Create BIN Auction, BIN Auction View
-(somebody else's, your own running one, your own expired one), Confirm Purchase, Auction View
-with the bid button, the profile menu and the SkyBlock menu with the cookie.
+(somebody else's, your own running one, your own expired one, your own sold one with its
+"Collect" button), Confirm Purchase, Auction View with the bid button and one that has ended
+with something to claim, Your Bids (with and without "Claim All"), the profile menu and the
+SkyBlock menu with the cookie. Collecting and claiming (the Items tab, selling out) click
+through the last few of these, and those are the ones written purely from memory.
 
 Effort S. No risk: recording only reads. Read the files before committing them; other players'
 names are in the lore.
@@ -82,23 +85,14 @@ Effort M.
 
 ## Items and selling
 
-### 5. Collect everything with one button
-
-Sold auctions wait to be collected until the bot gets to them, and after a restart there can be
-several. A **Collect** button on the Items tab, next to Refresh, that claims every sold and
-expired auction now ("Claim All" in the game's own menu). The total on the Overview then shows
-coins instead of promises.
-
-Effort S. Risk: low, it presses one button the game itself offers.
-
-### 6. "Never sell this" from the inventory
+### 5. "Never sell this" from the inventory
 
 `sellInventoryKeep` is a list in the TPM config. Make it a press: hold an item in the inventory
 grid, choose "keep", and its tag goes onto the list; the item gets a small lock. And the reverse.
 
 Effort S.
 
-### 7. Show the price a cut would stop at
+### 6. Show the price a cut would stop at
 
 The Cut button says the next price. Next to the cost, show the floor as well: the price at which
 the sale still covers the cost and every fee. An auction then says at a glance how much room it
@@ -106,7 +100,7 @@ has left, without pressing anything.
 
 Effort S. The number is already worked out; it is not passed on.
 
-### 8. Stacks
+### 7. Stacks
 
 Stacks are never sold from the dashboard, because it is not certain whether Coflnet's price for
 a stack is for one item or for all of them. Find that out (compare with the price per piece from
@@ -117,7 +111,7 @@ why it is not done yet.
 
 ## Coflnet
 
-### 9. Say why no flips arrive
+### 8. Say why no flips arrive
 
 "Your settings blocked 135 in the last minute" is in the console every minute and nobody reads
 it. Count those lines, and Coflnet's "skipped buying … because …" lines, and show them on the
@@ -126,7 +120,7 @@ that is online and buys nothing then explains itself.
 
 Effort S.
 
-### 10. Change Coflnet's settings from the dashboard
+### 9. Change Coflnet's settings from the dashboard
 
 The flip settings are shown now. Minimum profit, maximum cost and the finders could be changed
 there too (`/cofl set …`), and whole configs loaded by name. Presets follow from that: a careful
@@ -134,20 +128,30 @@ one for a small purse, another for the hours you are asleep.
 
 Effort M. Risk: low. Coflnet applies the same limits to whatever is sent.
 
-### 11. Switch a losing finder off where you see it
+### 10. Switch a losing finder off where you see it
 
 The Profit card lists what each finder earned. Next to a finder that lost coins over the last 30
-days, a button that switches it off on Coflnet, and one to switch it back on. Depends on idea 10.
+days, a button that switches it off on Coflnet, and one to switch it back on. Depends on idea 9.
 
-Effort S after 10.
+Effort S after 9.
 
-### 12. Warn before a plan or a slot ends
+### 11. Warn before a plan or a slot ends
 
 The Coflnet page can read when each plan, slot and license ends. Read it once a day by itself
 and say so on Discord three days before one ends, with the account it is on: a bot that drops
 to the free flip finder overnight earns a fraction and looks fine on the dashboard.
 
 Effort S. No risk: it only asks Coflnet what the page already asks.
+
+### 12. Sell out faster
+
+Selling out lists at Coflnet's price and waits for buyers. Give the plan an urgency: "by
+tomorrow" lowers every auction by a few percent every few hours, down to a floor you set (what
+it cost, or a share of Coflnet's price). The price cuts that exist do the lowering; the plan
+would only switch them on for as long as it runs.
+
+Effort S. Risk: low, with the floor. It sells below the price by design, so the page has to
+say what that costs before it starts.
 
 ## Money
 
@@ -311,4 +315,7 @@ For the record, what was on this list before and exists now:
   between accounts from the dashboard.
 - **The public report**: numbers and charts without names, on a page without login, as a PDF.
 - **The danger zone**: reset one kind of data, or all of it with the password.
+- **Liquidate**: sell out account by account until everything is sold or an amount is reached,
+  with the bots on hold meanwhile; and a **Collect** button on the Items tab while sold
+  auctions wait.
 - The dashboard's script is run before every release (in jsdom, against recorded answers).
