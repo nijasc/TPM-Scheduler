@@ -889,6 +889,17 @@ test('a menu that is not what was expected is left alone, and the bot is given b
     made = panel(bot);
     assert.strictEqual(await made.panel.command('bids'), false);
     assert.deepStrictEqual(bot.clicks, []);
+    // the usual place of the claim button holds something to buy with: that is never pressed
+    bot = panelBot({
+        ahMenu: houseWithBids(),
+        onClick: (title, slot, open) => {
+            if (title === 'Auction House' && slot === 13) open(menu('Your Bids', { 10: thing('stick', '§fStick', BID_WON, { id: 'STICK', uuid: 'bbbb1111-2222' }) }));
+            if (title === 'Your Bids' && slot === 10) open(menu('BIN Auction View', { 31: thing('gold_nugget', '§6Buy Item Right Now') }));
+        }
+    });
+    made = panel(bot);
+    assert.strictEqual(await made.panel.command('bids'), false);
+    assert.deepStrictEqual(bot.clicks, ['Auction House:13', 'Your Bids:10']);
     // a SkyBlock item that happens to be called like a button is not one
     bot = panelBot({
         ahMenu: houseWithBids(),
@@ -900,6 +911,54 @@ test('a menu that is not what was expected is left alone, and the bot is given b
     made = panel(bot);
     assert.strictEqual(await made.panel.command('bids'), false);
     assert.deepStrictEqual(bot.clicks, ['Auction House:13', 'Your Bids:10']);
+});
+
+test('the claim buttons are found the way TPM has always found them', async () => {
+    // "Claim All" is the cauldron, whatever it is called
+    let bot = panelBot({ manageMenu: () => menu('Manage Auctions', {
+        10: thing('diamond_sword', '§6Hyperion', SOLD, { id: 'HYPERION', uuid: 'aaaa1111-2222' }),
+        22: thing('cauldron', '§aClaim Everything')
+    }) });
+    let made = panel(bot);
+    assert.strictEqual(await made.panel.command('collect'), true);
+    assert.deepStrictEqual(bot.clicks, ['Auction House:15', 'Manage Auctions:22']);
+    // an ended auction is claimed with the block of gold in slot 31, whatever it says
+    bot = panelBot({
+        ahMenu: houseWithBids(),
+        onClick: (title, slot, open) => {
+            if (title === 'Auction House' && slot === 13) open(menu('Your Bids', { 10: thing('stick', '§fStick', BID_WON, { id: 'STICK', uuid: 'bbbb1111-2222' }) }));
+            if (title === 'Your Bids' && slot === 10) open(menu('Auction View', { 13: thing('stick', '§fStick', BID_WON, { id: 'STICK' }), 31: thing('gold_block', '§aSome Words') }));
+        }
+    });
+    made = panel(bot);
+    assert.strictEqual(await made.panel.command('bids'), true);
+    assert.deepStrictEqual(bot.clicks, ['Auction House:13', 'Your Bids:10', 'Auction View:31']);
+});
+
+test('on a co-op with "angryCoopPrevention" only what the account itself sold is collected', async () => {
+    const { config } = require('../config.js');
+    const before = config.angryCoopPrevention;
+    config.angryCoopPrevention = true;
+    try {
+        const theirs = ['§7Seller: §bPartner', '§7Sold for: §6500,000 coins', '§7Buyer: §aSomeone', '', '§7Status: §aSold!'];
+        // the button next to "Claim All" claims one's own; the partner's sale does not count
+        let bot = panelBot({ manageMenu: () => menu('Manage Auctions', {
+            10: thing('diamond_sword', '§6Hyperion', SOLD, { id: 'HYPERION', uuid: 'aaaa1111-2222' }),
+            11: thing('stick', '§fStick', theirs, { id: 'STICK', uuid: 'dddd1111-2222' }),
+            22: thing('cauldron', '§aClaim All')
+        }) });
+        let made = panel(bot);
+        assert.strictEqual(await made.panel.command('collect'), true);
+        assert.deepStrictEqual(bot.clicks, ['Auction House:15', 'Manage Auctions:21']);
+        assert.strictEqual(made.read().note.text, 'Collected 1 sold auction.');
+        // only the partner sold something: nothing is pressed
+        bot = panelBot({ manageMenu: () => menu('Manage Auctions', { 11: thing('stick', '§fStick', theirs, { id: 'STICK', uuid: 'dddd1111-2222' }), 22: thing('cauldron', '§aClaim All') }) });
+        made = panel(bot);
+        assert.strictEqual(await made.panel.command('collect'), true);
+        assert.deepStrictEqual(bot.clicks, ['Auction House:15']);
+    } finally {
+        config.angryCoopPrevention = before;
+    }
 });
 
 test('the coins of sold auctions are collected; expired ones are left for relisting', async () => {

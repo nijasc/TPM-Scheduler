@@ -647,17 +647,30 @@ class Panel {
 
     // -- claiming what has ended, and what the account bid on -------------------------
 
-    /* The one thing in an open menu that claims: "Claim All" in a list, or the button of an
-       auction that has ended ("Collect Auction", "Claim Item", "Collect Coins"). null when
-       there is none, or more than one and so no telling which. */
+    /* The one thing in an open menu that claims, or null when there is none, or more than one
+       and so no telling which.
+
+       In a list it is "Claim All": a cauldron (that is how TPM has always found it, see
+       RelistHandler's start). In an auction that has ended it is the block of gold in slot 31,
+       the place where a running auction has its nugget to buy with (AutoBuy.js claims a sold
+       auction by exactly that); failing that, the one button that says "Claim" or "Collect".
+       A nugget is never pressed unless it says so: a nugget is also what buys. */
     claimButton(window, all) {
         const end = typeof window.inventoryStart === 'number' ? window.inventoryStart : window.slots.length - 36;
+        const button = (slot) => {
+            const view = itemView(window.slots[slot], slot);
+            return view && !view.tag ? view : null;         // a button is not a SkyBlock item
+        };
+        if (!all) {
+            const usual = button(31);
+            if (usual && usual.kind === 'gold_block') return 31;
+        }
         const found = [];
         for (let slot = 0; slot < end; slot++) {
-            const view = itemView(window.slots[slot], slot);
-            if (!view || view.tag) continue;        // a button is not a SkyBlock item
+            const view = button(slot);
+            if (!view) continue;
             const name = view.name.trim();
-            if (all ? /^claim all$/i.test(name) : (/^(claim|collect)\b/i.test(name) && ['gold_block', 'gold_nugget'].includes(view.kind))) found.push(slot);
+            if (all ? (view.kind === 'cauldron' || /^claim all$/i.test(name)) : (/^(claim|collect)\b/i.test(name) && ['gold_block', 'gold_nugget'].includes(view.kind))) found.push(slot);
         }
         return found.length === 1 ? found[0] : null;
     }
@@ -666,12 +679,13 @@ class Panel {
        "Claim All" on offer and `whole` true, one click; otherwise the first of `ended` is
        opened and its button pressed. Returns how many were claimed. A menu that is not as
        expected is left alone: the error says what was there. */
-    async claimIn(window, ended, whole) {
+    async claimIn(window, ended, whole, beside = 0) {
         const { bot } = this;
         if (!ended.length) return 0;
         const everything = whole ? this.claimButton(window, true) : null;
         if (everything !== null) {
-            bot.betterClick(everything);
+            // `beside`: -1 presses the button next to "Claim All", which on a co-op claims one's own only
+            bot.betterClick(everything + beside);
             await this.pause(900);
             return ended.length;
         }
@@ -704,10 +718,16 @@ class Panel {
             let claimed = 0;
             let failed = null;
             const items = await this.visitAuctions(async (window, seen) => {
-                const sold = seen.filter((view) => view.status === 'sold' || view.status === 'ended');
+                // "angryCoopPrevention": what a co-op member sold is theirs to collect, as at the start
+                const careful = config.angryCoopPrevention === true;
+                const own = (view) => {
+                    const seller = (getSlotLore(window.slots[view.slot]) || []).map(plain).find((line) => line.startsWith('Seller:')) || '';
+                    return seller.includes(this.name);
+                };
+                const sold = seen.filter((view) => (view.status === 'sold' || view.status === 'ended') && (!careful || own(view)));
                 const expired = seen.some((view) => view.status === 'expired');
                 try {
-                    claimed = await this.claimIn(window, sold, !expired);
+                    claimed = await this.claimIn(window, sold, !expired, careful ? -1 : 0);
                 } catch (e) {
                     failed = e && e.message ? e.message : String(e);
                 }
