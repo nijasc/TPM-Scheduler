@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.17.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.16.0...v2.17.0) (2026-12-04)
+
+
+### Features
+
+* a public report at /public, without names and without login ([2fd81b1](https://github.com/nijasc/TPM-Scheduler/commit/2fd81b1eca0aa6a05cb5eca6a7d8993a894fddf4))
+* **dashboard:** the public report is switched on in the settings ([bfac208](https://github.com/nijasc/TPM-Scheduler/commit/bfac208a138d348513e4a53cb0afb97d9fc06ad9))
+
+
+### Bug Fixes
+
+* Coflnet is asked without a name in front where TPM runs one account ([c34bd56](https://github.com/nijasc/TPM-Scheduler/commit/c34bd56add3a2c2a095b57e06d68c7315c026976))
+
 ## [2.16.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.15.0...v2.16.0) (2026-12-04)
 
 
