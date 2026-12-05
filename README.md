@@ -54,6 +54,8 @@ No `curl`? Use `wget -qO- https://raw.githubusercontent.com/nijasc/TPM-Scheduler
 - **Web dashboard**: live status, flip statistics, TPM's console (read and type), what the bot
   has on its screen, account and Coflnet management, all settings. Password protected,
   reachable through Cloudflare Tunnel.
+- **Sell out on a button**: the bots stop buying and turn what they hold into coins, until
+  everything is sold or the purses hold an amount you name. See [liquidate](#liquidate).
 - **A report to show around**: what the bots earned as numbers and charts, on a page that needs
   no login and holds no account name, with a button that makes a PDF of it. Off until you
   switch it on. See [the public report](#the-public-report).
@@ -594,6 +596,7 @@ Alerts go to the same webhook as TPM's flips unless you set a separate one.
 | ⌛ Login is taking too long · 🧊 TPM looked frozen | The watchdogs |
 | ⬆️ TPM updated · 📡 Download failed | Updates |
 | ⏸️ Paused · 🛑 Stopped · 🌐 Dashboard | Things you did, and the dashboard's address |
+| 💰 Liquidation finished | Everything is sold, or the amount you named is reached. See [liquidate](#liquidate) |
 
 Planned-restart messages can be switched off (`notify_scheduled_restarts`); problems are always
 reported. Mentions need your `discordID` and can be switched off (`ping_on_alert`).
