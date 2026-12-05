@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.18.1](https://github.com/nijasc/TPM-Scheduler/compare/v2.18.0...v2.18.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* **dashboard:** a hold that is left over can be lifted from the first page ([49ed486](https://github.com/nijasc/TPM-Scheduler/commit/49ed4861ba9f52e80d5e09b73c273621816fe23a))
+* **dashboard:** figures that say what they count ([6a50391](https://github.com/nijasc/TPM-Scheduler/commit/6a503914dcfe5a548deb670d5fc2dbaffc742a2b))
+* selling out ends even where the bids cannot be read ([2ea5753](https://github.com/nijasc/TPM-Scheduler/commit/2ea5753aa0d20987029d85cc0f9a1f7928ecf96c))
+
 ## [2.18.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.17.0...v2.18.0) (2026-12-05)
 
 
