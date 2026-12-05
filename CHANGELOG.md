@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.18.2](https://github.com/nijasc/TPM-Scheduler/compare/v2.18.1...v2.18.2) (2026-12-05)
+
+
+### Bug Fixes
+
+* Coflnet's answers about plans are read the way Coflnet writes them ([6d4f20d](https://github.com/nijasc/TPM-Scheduler/commit/6d4f20d96d81d46a3084c74167c4b3bff2d4ec5f))
+* **tpm:** claim buttons are found the way TPM has always found them ([acecaf8](https://github.com/nijasc/TPM-Scheduler/commit/acecaf82eb80bdbed46927677e5aa245ec6a0981))
+
 ## [2.18.1](https://github.com/nijasc/TPM-Scheduler/compare/v2.18.0...v2.18.1) (2026-12-05)
 
 
