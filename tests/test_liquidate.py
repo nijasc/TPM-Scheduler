@@ -126,12 +126,17 @@ class StepTests(AccountBase):
         past = self.account(bids={"at": NOW, "items": [bid(10, "Stick", 5, ends=NOW - 5)]})
         self.assertEqual(self.step(past, last=dict(last, bids=800.0)), "bids")       # its time is up
         self.assertIsNone(self.step(ended, last=dict(last, bids=950.0)))             # asked a moment ago
+        # a menu that cannot be read: after three looks that wrote nothing down the bids are left alone
+        never = self.account()
+        self.assertEqual(self.step(never, last=dict(last, bids=300.0, **{"bids asked": 2})), "bids")
+        self.assertIsNone(self.step(never, last=dict(last, bids=300.0, **{"bids asked": 3})))
 
     def test_sold_out(self):
         self.assertTrue(liquidate.sold_out(self.empty(), True))
         self.assertFalse(liquidate.sold_out(self.account(), True))                   # auctions and inventory left
         self.assertFalse(liquidate.sold_out(self.empty(hold=False), True))           # it may be buying again
         self.assertFalse(liquidate.sold_out(self.empty(bids=None), True))            # nobody looked at its bids
+        self.assertTrue(liquidate.sold_out(self.empty(bids=None), True, bids_unreadable=True))     # ... and nobody can
         self.assertFalse(liquidate.sold_out(self.empty(auctions=None), True))        # ... or at its auctions
         self.assertFalse(liquidate.sold_out(self.empty(bids={"at": NOW, "items": [bid(10, "Stick", 5)]}), True))
         # what lies in the inventory only counts where it is to be sold; what Coflnet has no price for never does
@@ -200,6 +205,14 @@ class PlanTests(AccountBase):
         self.assertEqual(liquidate.over(plan, [(self.account(), True)]), "")
         self.assertEqual(liquidate.over(plan, [(self.empty(), True)]), "sold")
         self.assertEqual(liquidate.over(plan, [(self.empty(), True), (self.account(), True)]), "")     # one of them is not done
+        # bids that could never be read do not keep it from ending, once it tried three times
+        unread = self.empty(bids=None)
+        self.assertEqual(liquidate.over(plan, [(unread, True)]), "")
+        for moment in (1.0, 200.0, 400.0):
+            plan.asked("Notch", "bids", moment)
+        self.assertEqual(plan.last["Notch"]["bids asked"], 3)
+        self.assertEqual(liquidate.over(plan, [(unread, True)]), "sold")
+        plan.last = {}
         self.assertEqual(liquidate.over(plan, []), "")
         # a wanted amount ends it as soon as the purses hold it, whatever is left
         plan.target = PURSE * 2

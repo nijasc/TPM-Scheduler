@@ -66,6 +66,10 @@ WORDS = {
 AGAIN = {"hold": 20.0, "release": 20.0, "collect": 120.0, "relist": 180.0, "bids": 120.0, "sell": 150.0, "refresh": 180.0}
 BETWEEN = 30.0
 BIDS_LOOK = 600.0       # while bids are running: look this often whether one has ended
+# The bids are read from a menu, and a menu can turn out not to be what was expected. After
+# this many looks that wrote nothing down the bids are left alone: an account whose bids
+# cannot be read is sold out when everything else is.
+BIDS_TRIES = 3
 
 
 class NotAPlan(ValueError):
@@ -134,10 +138,12 @@ def next_step(account: Dict[str, Any], inventory: bool, last: Dict[str, float], 
     bids = account["bids"]
     if due("bids"):
         if bids is None:
-            return "bids"
-        over = any(item["status"] != "active" or (item["ends"] is not None and item["ends"] <= wall) for item in bids["items"])
-        if over or (bids["items"] and now - last.get("bids", -1e9) >= BIDS_LOOK):
-            return "bids"
+            if last.get("bids asked", 0) < BIDS_TRIES:
+                return "bids"
+        else:
+            ended = any(item["status"] != "active" or (item["ends"] is not None and item["ends"] <= wall) for item in bids["items"])
+            if ended or (bids["items"] and now - last.get("bids", -1e9) >= BIDS_LOOK):
+                return "bids"
     if inventory and due("sell"):
         ready, _waiting, _worth = _sellable(account)
         slots = account["slots"]
@@ -148,13 +154,14 @@ def next_step(account: Dict[str, Any], inventory: bool, last: Dict[str, float], 
     return None
 
 
-def sold_out(account: Dict[str, Any], inventory: bool) -> bool:
+def sold_out(account: Dict[str, Any], inventory: bool, bids_unreadable: bool = False) -> bool:
     """True when nothing of the account is left to sell or to claim, as far as TPM knows, and
-    TPM has looked: at the auctions, and at the bids at least once."""
+    TPM has looked: at the auctions, and at the bids at least once (``bids_unreadable``: it
+    tried to, BIDS_TRIES times, and could not)."""
     if not account["live"] or not account["hold"]:
         return False
     have = holdings(account, inventory)
-    return have["auctions_known"] and have["bids_known"] and have["left"] == 0
+    return have["auctions_known"] and (have["bids_known"] or bids_unreadable) and have["left"] == 0
 
 
 class Plan:
@@ -297,6 +304,8 @@ class Plan:
     def asked(self, account: str, step: str, now: float) -> None:
         last = self.last.setdefault(account, {})
         last[step] = now
+        if step == "bids":
+            last["bids asked"] = last.get("bids asked", 0) + 1
         if step not in ("hold", "release"):
             last["any"] = now
 
@@ -309,6 +318,7 @@ def over(plan: Plan, accounts: List[Tuple[Dict[str, Any], bool]]) -> str:
     purses = [account["purse"] for account, _inventory in accounts if account["purse"] is not None]
     if plan.target and purses and sum(purses) >= plan.target:
         return "target"
-    if all(sold_out(account, inventory) for account, inventory in accounts):
+    if all(sold_out(account, inventory, plan.last.get(account["name"], {}).get("bids asked", 0) >= BIDS_TRIES)
+           for account, inventory in accounts):
         return "sold"
     return ""
