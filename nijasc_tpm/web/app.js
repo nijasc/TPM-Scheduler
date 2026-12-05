@@ -607,10 +607,20 @@
   }
 
   /* What one account needs from you right now, as alerts that say whose they are. */
+  /* An account that is on hold while nothing sells out: what is left of a plan, or a hold that
+     was typed into the console. It buys nothing until somebody says so, so say it here. */
+  function holdAlert(entry) {
+    if (!entry || !entry.hold || (S.data.liquidation && S.data.liquidation.state !== 'idle')) return null;
+    return alertBox('info', entry.label + ' is on hold', 'It sells and collects, and buys nothing.',
+      button('Buy again', { variant: 'sm', icon: 'play', onclick: () => run(api('/api/liquidation', { action: 'release', instance: entry.id }), entry.label + ' buys again in a moment.') }));
+  }
+
   function accountAlerts(entry) {
     const who = entry.label;
     const mine = { instance: entry.id };
     const alerts = [];
+    const held = holdAlert(entry);
+    if (held) alerts.push(held);
     if (entry.login) {
       alerts.push(alertBox('warn', 'Microsoft sign-in needed for ' + who,
         h('div', null, h('div', null, 'Open ', h('a', { href: 'https://www.microsoft.com/link', target: '_blank', rel: 'noopener noreferrer', text: 'microsoft.com/link' }), ' and enter this code:'),
@@ -674,7 +684,7 @@
   function mountFleet(view) {
     const d = S.data, totals = d.totals || {}, stats = totals.stats, money = totals.money;
     if (view.dataset.kind !== 'fleet') { fill(view); view.dataset.kind = 'fleet'; }
-    keyed(view, 'alerts', [d.liquidation, instances().map((entry) => [entry.id, entry.label, entry.state, entry.detail, entry.login, entry.halted_reason, entry.cofl, entry.problems])], () => {
+    keyed(view, 'alerts', [d.liquidation, instances().map((entry) => [entry.id, entry.label, entry.state, entry.detail, entry.login, entry.halted_reason, entry.cofl, entry.problems, entry.hold])], () => {
       const box = h('div', { class: 'stack' });
       const selling = liquidationAlert();
       if (selling) box.append(selling);
@@ -698,9 +708,10 @@
     if (view.dataset.kind !== 'overview') { fill(view); view.dataset.kind = 'overview'; }
 
     // alerts
-    keyed(view, 'alerts', [st.state, st.login, st.halted_reason, st.outdated, st.paused_until, st.problems, st.web && st.web.error, stats.cofl.linked, stats.cofl.logins, st.resume_at, d.download, d.liquidation], () => {
+    keyed(view, 'alerts', [st.state, st.login, st.halted_reason, st.outdated, st.paused_until, st.problems, st.web && st.web.error, stats.cofl.linked, stats.cofl.logins, st.resume_at, d.download, d.liquidation,
+      Boolean(current() && current().hold)], () => {
       const box = h('div', { class: 'stack' });
-      const selling = liquidationAlert();
+      const selling = liquidationAlert() || holdAlert(current());
       if (selling) box.append(selling);
       if (st.login) {
         box.append(alertBox('warn', 'Microsoft sign-in needed',

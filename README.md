@@ -339,6 +339,8 @@ Things to know:
   count as flipping: the time does not go into [profit per hour](#flipping-time-and-profit-per-hour).
 - An account that is offline is waited for. An item Coflnet has no price for is not listed and
   does not keep the liquidation from ending.
+- A bot that is on hold while nothing is selling out (the hold was typed into the console, or
+  is left over) says so on the Overview, with a button **Buy again**.
 - Nothing is sold below Coflnet's price to go faster. To sell faster, set
   [price cuts](#the-items-tab) in the TPM config: they keep working while it sells out.
 - Hypixel takes its fee for every auction that is listed; the end value does not subtract it.

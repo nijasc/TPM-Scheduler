@@ -596,6 +596,18 @@ class Supervisor:
                      " until the purses hold %s coins" % format(amount, ",") if amount else "")
         self.liquidation_step()
 
+    def liquidation_release(self, instance: Instance) -> None:
+        """Lift the hold of one account that is on hold without selling out: what is left of
+        a plan that is gone, or a hold that was typed into the console. Raises liquidate.NotAPlan
+        for an account that takes part in the liquidation that is going on."""
+        plan = self.liquidation
+        if instance.id in plan.accounts:
+            raise liquidate.NotAPlan("%s is selling out. End that with Flip again on the Liquidate page." % instance.label)
+        if instance.id not in plan.release:
+            plan.release.append(instance.id)
+            plan.save()
+        self.liquidation_step()
+
     def liquidation_end(self) -> None:
         """End it: the accounts that took part buy again."""
         if self.liquidation.active or self.liquidation.release:

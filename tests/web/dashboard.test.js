@@ -387,6 +387,19 @@ test('selling out is put together on its page, started after a yes, and ended wi
         dashboard.push('state', state);
         await pause(40);
         dashboard.says('Sold out: the amount is reached');
+        // on hold while nothing sells out (a plan that is gone): the first page offers the way out
+        state.liquidation = { state: 'idle', reason: '' };
+        dashboard.push('state', state);
+        await pause(40);
+        dashboard.says('Notch is on hold');
+        dashboard.requests.length = 0;
+        await dashboard.press('Buy again');
+        await pause(40);
+        assert.deepStrictEqual(dashboard.posted().map((request) => request.body), [{ action: 'release', instance: 'main' }]);
+        state.instances[0].hold = false;
+        dashboard.push('state', state);
+        await pause(40);
+        assert.ok(!dashboard.text().includes('is on hold'), 'the hold is still announced after it was lifted');
     });
 });
 

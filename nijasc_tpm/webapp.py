@@ -987,6 +987,12 @@ class WebApp:
                 raise BadRequest(400, str(exc)) from None
         elif action == "end":
             self.sup.liquidation_end()
+        elif action == "release":
+            # one account that is on hold without selling out buys again
+            try:
+                self.sup.liquidation_release(self._pick(body.get("instance")))
+            except liquidate.NotAPlan as exc:
+                raise BadRequest(409, str(exc)) from None
         else:
             raise BadRequest(400, "Unknown action.")
         view = self.sup.liquidation_view()

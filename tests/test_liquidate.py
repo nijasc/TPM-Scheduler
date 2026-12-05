@@ -358,6 +358,25 @@ class RunningTests(WebBase):
         self.assertEqual((status, view["state"], view["accounts"][0]["inventory"]), (200, "running", True))
         await wait_for(lambda: "/nt sell all" in self.typed(), 10, "the inventory to be listed after all")
 
+    async def test_a_hold_that_is_left_over_can_be_lifted_by_itself(self):
+        await self.ready()
+        rewrite(self.paths, lambda data: data.update(hold=True))        # on hold, and no plan says why
+        self.sup.primary._panel_cache = None
+        self.assertTrue((await self.call("GET", "/api/state"))[1]["instances"][0]["hold"])
+        self.assertEqual(self.sup.liquidation.state, "idle")
+        status, view, _ = await self.call("POST", "/api/liquidation", {"action": "release", "instance": "main"})
+        self.assertEqual((status, view["state"], view["releasing"]), (200, "idle", 1))
+        await wait_for(lambda: on_disk(self.paths).get("hold") is False, 5, "the hold to be lifted")
+        self.assertEqual(self.typed(), ["/nt hold off"])
+        await wait_for(lambda: not self.sup.liquidation.release, 5, "nothing left to lift")
+        self.assertEqual((await self.call("POST", "/api/liquidation", {"action": "release", "instance": "herobrine"}))[0], 404)
+        # an account that is selling out is not let go this way: that is what "Flip again" is for
+        await self.call("POST", "/api/liquidation", {"action": "start", "accounts": {"main": {"inventory": False}}})
+        status, data, _ = await self.call("POST", "/api/liquidation", {"action": "release", "instance": "main"})
+        self.assertEqual(status, 409)
+        self.assertIn("Flip again", data["error"])
+        self.assertEqual(self.sup.liquidation.state, "running")
+
     async def test_what_cannot_be_started(self):
         await self.ready()
         for body in ({"action": "start"}, {"action": "start", "accounts": {}}, {"action": "start", "accounts": {"herobrine": {"inventory": True}}},
