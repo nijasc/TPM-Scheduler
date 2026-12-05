@@ -322,6 +322,15 @@ def cofl_not_linked(ctx: Context) -> Message:
     return Message(_embed(ctx, "🟡 Coflnet account not linked", text, YELLOW))
 
 
+def liquidation_finished(ctx: Context, reason: str, purse: int, before: Optional[int]) -> Message:
+    text = "The purses hold what was wanted." if reason == "target" else "Everything is sold."
+    text += "\n**%s coins** in the purse" % format(int(purse), ",")
+    if before is not None and purse >= before:
+        text += " (%s more than at the start)" % format(int(purse - before), ",")
+    text += ".\nThe accounts are on hold and buy nothing until you press *Flip again* on the dashboard (Liquidate)."
+    return Message(_embed(ctx, "💰 Liquidation finished", text, GREEN, thumbnail=False))
+
+
 def dashboard(ctx: Context, *, url: str, temporary: bool) -> Message:
     safe = url if re.match(r"^https://[A-Za-z0-9.-]{4,253}$", url) else ""
     text = "The web dashboard is reachable at\n**%s**" % (safe or "(address unavailable)")

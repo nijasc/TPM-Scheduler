@@ -39,6 +39,44 @@ def logmc(text):
     out(GREY + text + RESET)
 
 
+def panel_command(words):
+    """What the real TPM does with a "/nt ..." of a liquidation (Panel.js), on the file the
+    dashboard reads: the hold, collecting, relisting, the bids, listing the inventory."""
+    import glob
+
+    files = sorted(glob.glob("SavedData/panel-*.json"))
+    if not files or "/nt" not in words:
+        return
+    asked = words[words.index("/nt") + 1:]
+    with open(files[0]) as handle:
+        data = json.load(handle)
+    auctions = (data.get("auctions") or {}).get("items") or []
+    if asked[:1] == ["hold"] and asked[1:] in (["on"], ["off"]):
+        data["hold"] = asked[1] == "on"
+    elif asked == ["collect"]:
+        data["purse"] = (data.get("purse") or 0) + sum(item.get("price") or 0 for item in auctions if item.get("status") in ("sold", "ended"))
+        data["auctions"] = {"at": int(time.time()), "items": [item for item in auctions if item.get("status") not in ("sold", "ended")]}
+    elif asked == ["relist"]:
+        for item in auctions:
+            if item.get("status") == "expired":
+                item["status"] = "active"
+    elif asked == ["bids"]:
+        running = [item for item in ((data.get("bids") or {}).get("items") or []) if item.get("status") == "active"]
+        data["bids"] = {"at": int(time.time()), "items": running}
+    elif asked == ["sell", "all"]:
+        inventory = (data.get("inventory") or {}).get("items") or []
+        going = [item for item in inventory if not item.get("keep") and item.get("value")]
+        data["inventory"] = {"at": int(time.time()), "items": [item for item in inventory if item not in going]}
+        listed = [dict(item, status="active", price=item["value"], bin=True, ends=int(time.time()) + 86400, buyer="") for item in going]
+        data["auctions"] = {"at": int(time.time()), "items": auctions + listed}
+    elif asked != ["refresh"]:
+        return
+    data["at"] = int(time.time())
+    with open(files[0] + ".tmp", "w") as handle:
+        json.dump(data, handle)
+    os.replace(files[0] + ".tmp", files[0])
+
+
 def next_scenario():
     path = "fake-scenario.txt"
     try:
@@ -131,6 +169,7 @@ def main():
                     line = line.rstrip("\r\n")
                     out("got: %s" % line)
                     words = line.split()
+                    panel_command(words)
                     if words[1:] == ["/nt", "screenshot"]:
                         # what the real TPM does with it: write down what is on the screen, now
                         os.makedirs("SavedData", exist_ok=True)

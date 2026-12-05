@@ -43,7 +43,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Deque, Dict, List, Optional, Sequence, Set, Tuple
 
-from . import APP_NAME, accounts, detectors, flipclock, licenses, messages, netstat, panel, screens, tpmconfig, updater, worth
+from . import APP_NAME, accounts, detectors, flipclock, licenses, liquidate, messages, netstat, panel, screens, tpmconfig, updater, worth
 from .durations import format_duration
 from .fsutil import redact
 from .notifier import Notifier, Target
@@ -612,6 +612,19 @@ class Instance:
         self._panel_cache = None
         self.log.info("dashboard: %s for %s", command.split(" ", 2)[1], account)
         return done
+
+    def liquidation_send(self, account: str, step: str) -> bool:
+        """Type one step of a liquidation (liquidate.COMMANDS) into TPM's console for an
+        account. False if there is nobody to type it to."""
+        command = liquidate.COMMANDS.get(step)
+        if command is None or not self.running or account not in self._panel_names():
+            return False
+        if not self.write_input(self._for_account(account, command), limit=200):
+            return False
+        self._panel_asked[account] = time.monotonic()
+        self._panel_cache = None
+        self.log.info("liquidation: %s", liquidate.WORDS[step])
+        return True
 
     # -- pictures of what the bot sees (what TPM writes down, see screens.py) --
 

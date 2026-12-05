@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Deque, Dict, List, Optional, Tuple, Union
 
 from . import REPO_URL, TPM_SOURCE_URL, __version__, flipclock, json5, panel, settings as settings_mod, stats as stats_mod
-from . import licenses, report, tpmconfig, worth as worth_mod
+from . import licenses, liquidate, report, tpmconfig, worth as worth_mod
 from . import tunnel as tunnel_mod
 from .fsutil import atomic_write, mask_webhook
 from .httpd import BadRequest, EventStream, Request, Response
@@ -419,6 +419,8 @@ class WebApp:
                 return Response.json(self._worth_view(wanted), headers=no_store)
             if path == "/api/flipping":
                 return Response.json(self._flipping_view(wanted, str(request.query.get("span", ""))), headers=no_store)
+            if path == "/api/liquidation":
+                return Response.json(self.sup.liquidation_view(), headers=no_store)
             if path == "/api/screens":
                 return Response.json(self._screens_view(self._pick(wanted)), headers=no_store)
             if path == "/api/screen":
@@ -434,6 +436,8 @@ class WebApp:
                 return Response.json(await self._screens(body), headers=no_store)
             if path == "/api/reset":
                 return await self._reset(request, body)
+            if path == "/api/liquidation":
+                return Response.json(self._liquidation(body), headers=no_store)
             if path == "/api/tunnel":
                 return Response.json(await self._save_tunnel(body), headers=no_store)
             if path == "/api/update":
@@ -535,6 +539,8 @@ class WebApp:
             # which script and stylesheet this server hands out: a page that runs another one reloads
             "assets": self.assets_fingerprint(),
             "time": time.time(),
+            # Selling out, if it is going on: "running", or "done" (the accounts stay on hold).
+            "liquidation": {"state": sup.liquidation.state, "reason": sup.liquidation.reason},
             # True until an account is configured: the page then shows the set-up form.
             "setup_needed": len(listed) == 1 and not chosen.expected and not sup.settings["command"],
             "download": sup.download_percent,
@@ -577,6 +583,8 @@ class WebApp:
                          "logins": cofl["logins"]},
                 # today: how long it flipped, and what it is worth more than at midnight
                 "flip": {key: flipped[key] for key in ("flipping", "seconds", "profit", "per_hour")},
+                # on hold the bot buys nothing (a liquidation, see liquidate.py)
+                "hold": any(account["hold"] for account in instance._panel_overview()["accounts"]),
             })
         return listed
 
@@ -967,6 +975,23 @@ class WebApp:
         except Refused as exc:
             raise BadRequest(409, str(exc)) from None
         return {"ok": True, "message": done}
+
+    # -- selling out (liquidate.py) -------------------------------------------
+
+    def _liquidation(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        action = body.get("action")
+        if action == "start":
+            try:
+                self.sup.liquidation_start(body.get("accounts"), body.get("target"))
+            except liquidate.NotAPlan as exc:
+                raise BadRequest(400, str(exc)) from None
+        elif action == "end":
+            self.sup.liquidation_end()
+        else:
+            raise BadRequest(400, "Unknown action.")
+        view = self.sup.liquidation_view()
+        view["ok"] = True
+        return view
 
     # -- the public report ----------------------------------------------------
 

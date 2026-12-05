@@ -26,7 +26,7 @@ import sys
 import time
 from typing import Any, Awaitable, Dict, List, Optional, Set, Tuple
 
-from . import APP_NAME, REPO_URL, __version__, accounts, control, detectors, messages, netstat, sdnotify
+from . import APP_NAME, REPO_URL, __version__, accounts, control, detectors, liquidate, messages, netstat, panel, sdnotify
 from . import selfupdate, tpmconfig, updater
 from .instance import (CRASH_LOOP_AT, HALTED, INIT, LOGIN, ONLINE, PAUSED, STARTING, STOPPED, STOPPING,  # noqa: F401
                        UPDATING, WAITING, Instance, Refused, RunEnd, _PrivateRotatingFileHandler)
@@ -100,6 +100,9 @@ class Supervisor:
         # An answer of Coflnet's to a licence command is over when it said nothing for "quiet"
         # seconds; it is waited for "longest".
         self.cofl_answer = {"quiet": 1.2, "longest": 8.0}
+        # Selling out (liquidate.py): the plan, and how often its next steps are looked for.
+        self.liquidation = liquidate.Plan(self.paths.runtime / "liquidation.json")
+        self.liquidate_every = 5.0
         self.cofl_pace = {"tick": 2.0, "every": 60.0, "slow_after": 1800.0, "slow": 600.0,
                           "fast": 15.0, "fast_for": 300.0, "signed_in": 5.0, "bid": 75.0, "again": 105.0}
         self.worth_every = 60.0         # how often to look whether a sample of the worth is due
@@ -450,6 +453,156 @@ class Supervisor:
         log.info("added the account %s (folder %s)", instance.label, instance.paths.home)
         return instance
 
+    # -- selling out (see liquidate.py) ---------------------------------------
+
+    def _liquidating(self) -> List[Any]:
+        """Every account that takes part, as (its instance, what TPM wrote down about it or
+        None where it never did, whether its inventory is sold)."""
+        found: List[Any] = []
+        for ident, part in self.liquidation.accounts.items():
+            instance = self.instances.get(ident)
+            if instance is None or instance._stop:
+                continue
+            accounts_seen = instance._panel_overview(fresh=True)["accounts"]
+            for account in accounts_seen or [None]:
+                found.append((instance, account, part["inventory"]))
+        return found
+
+    def liquidation_step(self, now: Optional[float] = None, wall: Optional[float] = None) -> List[Tuple[str, str]]:
+        """Do what is due: lift holds that are left over, ask each account that takes part for
+        its next step, and see whether it is all over. Returns what was asked for, as
+        (account, step)."""
+        plan = self.liquidation
+        now = time.monotonic() if now is None else now
+        wall = time.time() if wall is None else wall
+        done: List[Tuple[str, str]] = []
+        # Accounts that no longer take part buy again, as soon as they are there to be told.
+        for ident in list(plan.release):
+            instance = self.instances.get(ident)
+            if instance is None or instance._stop:
+                plan.release.remove(ident)
+                plan.save()
+                continue
+            seen = instance._panel_overview(fresh=True)["accounts"]
+            live = [account for account in seen if account["live"]]
+            if live and not any(account["hold"] for account in live):
+                plan.release.remove(ident)
+                plan.save()
+                continue
+            for account in live:
+                last = plan.last.get(account["name"], {})
+                if account["hold"] and now - last.get("release", -1e9) >= liquidate.AGAIN["release"]:
+                    if instance.liquidation_send(account["name"], "release"):
+                        plan.asked(account["name"], "release", now)
+                        done.append((account["name"], "release"))
+        if plan.state != "running":
+            return done
+        taking_part = self._liquidating()
+        for instance, account, inventory in taking_part:
+            if account is None:
+                continue
+            step = liquidate.next_step(account, inventory, plan.last.get(account["name"], {}), now, wall)
+            if step and instance.liquidation_send(account["name"], step):
+                plan.asked(account["name"], step, now)
+                done.append((account["name"], step))
+                if step != "refresh":
+                    plan.note(account["name"], liquidate.WORDS[step], wall)
+        # Over? An account TPM never wrote anything down about cannot be known to be sold out.
+        known = [(account, inventory) for _instance, account, inventory in taking_part if account is not None]
+        reason = liquidate.over(plan, known)
+        if reason == "sold" and (len(known) != len(taking_part) or not taking_part):
+            reason = ""
+        if reason:
+            plan.finish(reason, wall)
+            purse = sum(account["purse"] or 0 for account, _inventory in known)
+            log.info("liquidation finished (%s): the purses hold %s coins", reason, format(purse, ","))
+            with contextlib.suppress(Exception):
+                self.primary._notify(messages.liquidation_finished(self.primary._ctx(), reason, purse, plan.purse_at_start))
+        return done
+
+    async def _liquidation_loop(self) -> None:
+        while True:
+            await asyncio.sleep(self.liquidate_every)
+            try:
+                if self.liquidation.active or self.liquidation.release:
+                    self.liquidation_step()
+            except Exception:
+                log.exception("the liquidation could not take its next step")
+
+    def liquidation_view(self) -> Dict[str, Any]:
+        """What the dashboard's Liquidate page shows: every account with what it has and what
+        selling it out would raise, the plan if there is one, and what was done so far."""
+        plan = self.liquidation
+        rows = []
+        for instance in self.instances.values():
+            if instance._stop:
+                continue
+            part = plan.accounts.get(instance.id)
+            inventory = part["inventory"] if part else True
+            seen = instance._panel_overview(fresh=True)["accounts"]
+            have = [liquidate.holdings(account, inventory) for account in seen]
+            items = [dict(item, account=account["name"]) for account in seen for item in (account.get("inventory") or {}).get("items") or []]
+            rows.append({
+                "id": instance.id, "label": instance.label,
+                "head": next((name for name in instance.names if tpmconfig.IGN_RE.match(name)), ""),
+                "online": instance.running and any(account["live"] for account in seen),
+                "known": bool(seen),
+                "hold": any(account["hold"] for account in seen),
+                "part": part is not None,
+                "inventory": inventory,
+                "purse": sum(entry["purse"] or 0 for entry in have) if any(entry["purse"] is not None for entry in have) else None,
+                "auctions": sum(entry["auctions"] for entry in have),
+                "auctions_count": sum(entry["listed_count"] + entry["sold_count"] + entry["expired_count"] for entry in have),
+                "auctions_known": bool(have) and all(entry["auctions_known"] for entry in have),
+                "bids": sum(entry["bids"] for entry in have),
+                "bids_count": sum(entry["bids_count"] for entry in have),
+                "bids_known": bool(have) and all(entry["bids_known"] for entry in have),
+                "inventory_value": sum(entry["inventory"] for entry in have),
+                "inventory_count": sum(entry["inventory_count"] for entry in have),
+                "unpriced": sum(entry["unpriced"] for entry in have),
+                "coming": sum(entry["coming"] for entry in have),
+                "end": sum(entry["end"] for entry in have),
+                "left": sum(entry["left"] for entry in have),
+                "items": items[:80],
+            })
+        chosen = [row for row in rows if row["part"]] if plan.active else rows
+        purses = [row["purse"] for row in chosen if row["purse"] is not None]
+        return {
+            "state": plan.state, "reason": plan.reason, "target": plan.target,
+            "started": plan.started, "finished": plan.finished,
+            "purse_at_start": plan.purse_at_start,
+            "accounts": rows,
+            "totals": {"purse": sum(purses) if purses else None, "coming": sum(row["coming"] for row in chosen),
+                       "end": sum(row["end"] for row in chosen), "left": sum(row["left"] for row in chosen)},
+            "events": list(reversed(plan.events))[:20],
+            "releasing": len(plan.release),
+        }
+
+    def liquidation_start(self, accounts: Any, target: Any) -> None:
+        """Start selling out, or change the plan that is running. Raises liquidate.NotAPlan."""
+        plan = self.liquidation
+        known = [ident for ident, instance in self.instances.items() if not instance._stop]
+        parts, amount = liquidate.Plan.checked(accounts, target, known)
+        if plan.active:
+            plan.change(parts, amount)
+        else:
+            purses = []
+            for ident in parts:
+                for account in self.instances[ident]._panel_overview(fresh=True)["accounts"]:
+                    if account["purse"] is not None:
+                        purses.append(account["purse"])
+            plan.start(parts, amount, sum(purses) if purses else None)
+            log.info("liquidation started for %s%s", ", ".join(self.instances[ident].label for ident in parts),
+                     " until the purses hold %s coins" % format(amount, ",") if amount else "")
+        self.liquidation_step()
+
+    def liquidation_end(self) -> None:
+        """End it: the accounts that took part buy again."""
+        if self.liquidation.active or self.liquidation.release:
+            self.liquidation.end()
+            log.info("liquidation ended: the accounts buy again")
+            self.liquidation_step()
+
     async def remove_account(self, instance: Instance) -> None:
         """Stop the account's TPM and delete everything that belongs to it: its settings,
         its saved login, its statistics. The other accounts are not touched."""
@@ -472,6 +625,7 @@ class Supervisor:
         with contextlib.suppress(Exception):
             await instance.close()
         del self.instances[instance.id]
+        self.liquidation.forget(instance.id)
         try:
             assert self._loop is not None
             await self._loop.run_in_executor(None, accounts.remove, self.paths, instance.id)
@@ -589,6 +743,7 @@ class Supervisor:
             self._tunnel = TunnelManager(self.paths, lambda: self.settings, self._on_tunnel_url)
             tunnel_task = self._loop.create_task(self._tunnel.run())
             self._keep(self._self_update_loop())
+            self._keep(self._liquidation_loop())
             await self._apply_web()
             if self.echo and sys.stdin is not None and sys.stdin.isatty():
                 with contextlib.suppress(Exception):
