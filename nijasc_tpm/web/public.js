@@ -190,7 +190,8 @@
         known(totals.start) && known(totals.worth) ? coins(totals.start) + ' → ' + coins(totals.worth) : 'worth at the end minus at the start'),
       tile('Per hour', known(totals.per_hour) ? signed(totals.per_hour) : '–', known(totals.per_hour) ? 'of flipping' : 'after ten minutes of flipping'),
       tile('Flipping time', duration(totals.seconds), several ? 'at least one account at work' : 'able to buy flips'),
-      tile('Flips', whole(totals.bought + totals.sold), whole(totals.bought) + ' bought · ' + whole(totals.sold) + ' sold'));
+      // a flip is done when it is sold: that is the number; what was bought stands below it
+      tile('Flips', whole(totals.sold), 'sold \u00b7 ' + whole(totals.bought) + ' bought'));
     append(root, [header, tiles,
       card('Worth', 'Purse and auctions' + (several ? ' of all accounts together' : '') + ', from the start of the period to its end.', lineChart(data.line)),
       card('Flips per day', 'Bought and sold. Sales with a known cost earned ' + coins(totals.earned || 0) + ' coins in this period.',

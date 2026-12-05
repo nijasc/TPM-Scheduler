@@ -2192,7 +2192,7 @@
 
   /* What selling out would raise with the choices as they stand. */
   function liqSums(data) {
-    const sums = { purse: 0, known: false, coming: 0, left: 0, accounts: 0 };
+    const sums = { purse: 0, known: false, coming: 0, auctions: 0, items: 0, bids: 0, accounts: 0 };
     for (const row of data.accounts) {
       const choice = liqChoice(row);
       if (!choice.part) continue;
@@ -2200,9 +2200,17 @@
       if (row.purse !== null) { sums.purse += row.purse; sums.known = true; }
       const inventory = choice.inventory ? row.inventory_value : 0;
       sums.coming += row.auctions + row.bids + inventory;
-      sums.left += row.auctions_count + row.bids_count + (choice.inventory ? row.inventory_count + row.unpriced : 0);
+      sums.auctions += row.auctions_count;
+      sums.bids += row.bids_count;
+      if (choice.inventory) sums.items += row.inventory_count + row.unpriced;
     }
     sums.end = sums.purse + sums.coming;
+    // what is still to be sold or claimed, in words: "3 auctions · 1 item · 2 bids"
+    const parts = [];
+    if (sums.auctions) parts.push(fmt.plural(sums.auctions, 'auction'));
+    if (sums.items) parts.push(fmt.plural(sums.items, 'item'));
+    if (sums.bids) parts.push(fmt.plural(sums.bids, 'bid'));
+    sums.what = parts.length ? parts.join(' \u00b7 ') : 'nothing left to sell';
     return sums;
   }
 
@@ -2222,6 +2230,7 @@
     if (row.purse !== null) parts.push('Purse ' + fmt.coins(row.purse));
     parts.push(row.auctions_known ? fmt.plural(row.auctions_count, 'auction') + (row.auctions ? ' ' + fmt.coins(row.auctions) : '') : 'auctions not read yet');
     if (row.bids_count) parts.push(fmt.plural(row.bids_count, 'bid') + ' ' + fmt.coins(row.bids));
+    else if (row.known && !row.bids_known) parts.push('bids not read yet');
     const badges = [];
     if (!row.known) badges.push(badge('No data yet', 'outline'));
     else if (!row.online) badges.push(badge('Offline', 'warn', true));
@@ -2306,7 +2315,7 @@
     const tiles = h('div', { class: 'grid cols-3' },
       tile(sums.accounts === 1 ? 'In the purse' : 'In the purses', sums.known ? fmt.coins(sums.purse) : '\u2013',
         raised !== null ? signedCoins(raised) + ' since the start' : 'coins that are there already', sums.known ? fmt.int(sums.purse) + ' coins' : null),
-      tile('Still to come', fmt.coins(sums.coming), fmt.plural(sums.left, 'thing') + ' to sell or claim', fmt.int(sums.coming) + ' coins: auctions at what they ask, bids and inventory at Coflnet\'s prices'),
+      tile('Still to come', fmt.coins(sums.coming), sums.what, fmt.int(sums.coming) + ' coins: auctions at what they ask, bids and inventory at Coflnet\'s prices'),
       tile(target ? 'Stops at' : 'End value', fmt.coins(goal), target ? (target > sums.end ? 'more than everything would raise' : 'of ' + fmt.coins(sums.end) + ' if all of it sold') : 'if everything sells as priced',
         fmt.int(goal) + ' coins'));
     const share = goal > 0 && sums.known ? Math.max(0, Math.min(100, Math.round(sums.purse / goal * 100))) : 0;

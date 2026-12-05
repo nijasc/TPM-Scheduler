@@ -296,6 +296,7 @@ textarea.code { font-size: 13px; min-height: 420px; white-space: pre; overflow: 
   background: hsl(var(--background)); box-shadow: 0 1px 3px rgb(0 0 0 / 0.3); transition: transform 0.15s;
 }
 .switch[aria-checked="true"] { background: hsl(var(--primary)); }
+.switch:disabled { opacity: 0.5; cursor: default; }
 .switch[aria-checked="true"]::after { transform: translateX(16px); }
 
 .separator { height: 1px; background: hsl(var(--border)); border: 0; margin: 4px 0; }
@@ -681,7 +682,8 @@ img.head { flex: none; }
 /* ------------------------------------------------------------ liquidate */
 
 .liq-account { align-items: flex-start; gap: 16px; flex-wrap: wrap; padding: 14px 0; }
-.liq-account.out .liq-sell, .liq-account.out img.head, .liq-account.out .account-who { opacity: 0.5; }
+.liq-account.out .liq-sell, .liq-account.out .head, .liq-account.out .account-who { opacity: 0.5; }
+.liq-account.out .liq-inv.off { opacity: 1; }      /* faint once, not twice */
 .liq-who { display: flex; align-items: center; gap: 12px; flex: 1 1 260px; min-width: 0; }
 .liq-sell { flex: 1 1 300px; min-width: 0; display: grid; gap: 8px; }
 .liq-toggle { display: flex; align-items: center; gap: 10px; cursor: pointer; }
