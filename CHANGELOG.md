@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.18.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.17.0...v2.18.0) (2026-12-05)
+
+
+### Features
+
+* **dashboard:** a Liquidate page to sell out ([4eb1f41](https://github.com/nijasc/TPM-Scheduler/commit/4eb1f418362acff128e2dbf71df1c0ae39425dbb))
+* **dashboard:** collect sold auctions from the Items tab ([f71999c](https://github.com/nijasc/TPM-Scheduler/commit/f71999cf8db0802ae3e3a38f283b6d0a884c7daf))
+* selling out, account by account, until all is sold or an amount is reached ([ae0e83d](https://github.com/nijasc/TPM-Scheduler/commit/ae0e83dad9bf9f1fa0ee199f86e25bda21dee989))
+* the scheduler reads TPM's hold and what an account bid on ([6c0dd77](https://github.com/nijasc/TPM-Scheduler/commit/6c0dd778c92e5f71c0c669ba0433875cfeb73e58))
+* **tpm:** a hold on which the bot buys nothing ([1dffb36](https://github.com/nijasc/TPM-Scheduler/commit/1dffb36b05d3d84dd826307e2e7ec5058623c4da))
+* **tpm:** bids are read and claimed, and sold auctions collected ([f43e31e](https://github.com/nijasc/TPM-Scheduler/commit/f43e31e7d148140a8cf0a0c4398472b8f81e6a52))
+
 ## [2.17.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.16.0...v2.17.0) (2026-12-04)
 
 
