@@ -683,6 +683,20 @@ img.head { flex: none; }
 .flip-figures .stat-value { margin-top: 2px; }
 .flip-figures .stat-label { justify-content: flex-start; }
 
+/* ------------------------------------------------------------ liquidate */
+
+.liq-account { align-items: flex-start; gap: 16px; flex-wrap: wrap; padding: 14px 0; }
+.liq-account.out .liq-sell, .liq-account.out img.head, .liq-account.out .account-who { opacity: 0.5; }
+.liq-who { display: flex; align-items: center; gap: 12px; flex: 1 1 260px; min-width: 0; }
+.liq-sell { flex: 1 1 300px; min-width: 0; display: grid; gap: 8px; }
+.liq-toggle { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+/* the inventory, small: only what is there, in the order it lies */
+.liq-inv { display: flex; flex-wrap: wrap; gap: 3px; }
+.liq-inv .inv-cell { width: 30px; height: 30px; cursor: default; }
+.liq-inv.off { opacity: 0.45; }
+.liq-progress { display: flex; align-items: center; gap: 12px; }
+.liq-progress .progress { flex: 1; }
+
 /* ------------------------------------------------------- Coflnet's plans */
 
 .plan-who { display: flex; align-items: center; gap: 12px; flex: 1 1 260px; min-width: 0; }

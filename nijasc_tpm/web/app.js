@@ -187,6 +187,9 @@
     flip: { data: null, at: 0, loading: false, span: 'today' },     // flipping time and what it earned, for the period chosen
     screens: { data: null, at: 0, loading: false, shot: null, shown: 24 },   // the library of pictures, and the one that is looked at
     plans: { data: null, loading: false },      // Coflnet's plans across accounts, once they were asked for
+    // Selling out: what the server says, and the plan as it is being put together on the page
+    // (who takes part, whose inventory is sold, the amount to stop at as it was typed).
+    liq: { data: null, at: 0, loading: false, choice: {}, amount: '' },
   };
   const now = () => Date.now() / 1000 + S.offset;
   const app = document.getElementById('app');
@@ -482,14 +485,14 @@
 
   /* Every page there is: id, name, icon. */
   const TABS = [
-    ['overview', 'Overview', 'grid'], ['items', 'Items', 'box'], ['stats', 'Statistics', 'chart'], ['network', 'Network', 'activity'], ['console', 'Console', 'terminal'],
+    ['overview', 'Overview', 'grid'], ['items', 'Items', 'box'], ['liquidate', 'Liquidate', 'coins'], ['stats', 'Statistics', 'chart'], ['network', 'Network', 'activity'], ['console', 'Console', 'terminal'],
     ['screens', 'Screenshots', 'image'],
     ['settings', 'Settings', 'sliders'], ['accounts', 'Accounts', 'user'], ['config', 'TPM config', 'file'], ['coflnet', 'Coflnet', 'coins'],
     ['danger', 'Danger zone', 'alert'],
   ];
   /* What the row at the top shows: a page, or several pages that share one place there (the
      first one names it; the others are reached through the small row below it). */
-  const NAV = [['overview'], ['items'], ['stats', 'network'], ['console', 'screens'], ['settings', 'accounts', 'config', 'coflnet', 'danger']];
+  const NAV = [['overview'], ['items', 'liquidate'], ['stats', 'network'], ['console', 'screens'], ['settings', 'accounts', 'config', 'coflnet', 'danger']];
   const SUB_NAMES = { stats: 'Flips', settings: 'General' };       // a page's name inside its group, where it differs
 
   function renderShell() {
@@ -525,7 +528,7 @@
     main.append(h('div', { class: 'stack' }, banner, tabs, sub, view));
     renderUpdateBanner(banner);
     S.forms = {};
-    ({ overview: mountOverview, items: mountItems, stats: mountStats, network: mountNetwork, console: mountConsole, screens: mountScreens, accounts: mountAccounts, config: mountConfig, settings: mountSettings, coflnet: mountCoflnet, danger: mountDanger })[S.tab](view);
+    ({ overview: mountOverview, items: mountItems, stats: mountStats, network: mountNetwork, console: mountConsole, screens: mountScreens, liquidate: mountLiquidate, accounts: mountAccounts, config: mountConfig, settings: mountSettings, coflnet: mountCoflnet, danger: mountDanger })[S.tab](view);
   }
 
   /* The account switch follows what is chosen and how the accounts are doing. */
@@ -551,6 +554,8 @@
     if (view && S.tab === 'network' && Date.now() - S.net.at > 15000) loadNetwork();
     if (view && S.tab === 'items' && Date.now() - S.items.at > 10000) loadItems();
     if (view && S.tab === 'screens' && Date.now() - S.screens.at > 60000) loadScreens();
+    // while something is being sold the numbers move: every few seconds; otherwise now and then
+    if (view && S.tab === 'liquidate' && Date.now() - S.liq.at > (S.data.liquidation && S.data.liquidation.state === 'running' ? 5000 : 20000)) loadLiquidation();
     const banner = document.getElementById('update-banner');
     if (banner) renderUpdateBanner(banner);
     renderSwitch();
@@ -645,7 +650,8 @@
       return h('div', { class: 'list-item account-row' },
         h('button', { type: 'button', class: 'account-open', title: 'Show ' + entry.label + ' alone', onclick: () => chooseAccount(entry.id) },
           face(entry, 'lg'),
-          h('span', { class: 'account-who' }, h('span', { class: 'account-name' }, h('span', { class: 'truncate', text: entry.label }), badge(label, kind, dot)), meta)),
+          h('span', { class: 'account-who' }, h('span', { class: 'account-name' }, h('span', { class: 'truncate', text: entry.label }), badge(label, kind, dot),
+            entry.hold ? badge('On hold', 'info') : null), meta)),
         figure(entry.money ? fmt.coins(entry.money.total) : '\u2013', 'worth',
           entry.money ? fmt.int(entry.money.total) + ' coins: the purse plus everything on the auction house' : 'Shown once the account has joined SkyBlock'),
         figure(flip.profit === null ? '\u2013' : signedCoins(flip.profit), 'today',
@@ -660,15 +666,18 @@
             if (await confirmDialog({ title: 'Restart ' + entry.label + ' now?', text: 'This account logs off and back on. The others keep flipping.', confirm: 'Restart' })) act('restart', mine, 'Restarting ' + entry.label);
           } })));
     });
-    return card('Accounts', null, h('div', { class: 'list' }, rows));
+    return card('Accounts', null, h('div', { class: 'list' }, rows),
+      { action: button('Liquidate', { variant: 'ghost sm', icon: 'coins', title: 'Sell out: turn what the accounts hold into coins in the purse', onclick: () => openTab('liquidate') }) });
   }
 
   /* All accounts together: what they have, what they earned, and each one in a row. */
   function mountFleet(view) {
     const d = S.data, totals = d.totals || {}, stats = totals.stats, money = totals.money;
     if (view.dataset.kind !== 'fleet') { fill(view); view.dataset.kind = 'fleet'; }
-    keyed(view, 'alerts', instances().map((entry) => [entry.id, entry.label, entry.state, entry.detail, entry.login, entry.halted_reason, entry.cofl, entry.problems]), () => {
+    keyed(view, 'alerts', [d.liquidation, instances().map((entry) => [entry.id, entry.label, entry.state, entry.detail, entry.login, entry.halted_reason, entry.cofl, entry.problems])], () => {
       const box = h('div', { class: 'stack' });
+      const selling = liquidationAlert();
+      if (selling) box.append(selling);
       for (const entry of instances()) box.append(...accountAlerts(entry));
       box.hidden = !box.childElementCount;
       return box;
@@ -678,7 +687,7 @@
     if (money && Date.now() - S.flip.at > 30000) loadFlipping();
     keyed(view, 'flipping', money ? [S.flip.at, S.flip.span] : null, () => (money ? flippingCard() : h('div', { hidden: true })));
     keyed(view, 'today', stats ? [stats.today, stats.profit && stats.profit.today] : null, () => (stats ? todayLine(stats) : h('div', { hidden: true })));
-    keyed(view, 'accounts', instances().map((entry) => [entry.id, entry.label, entry.head, entry.state, entry.detail, entry.paused, entry.next_restart_at, entry.money,
+    keyed(view, 'accounts', instances().map((entry) => [entry.id, entry.label, entry.head, entry.state, entry.detail, entry.paused, entry.next_restart_at, entry.money, entry.hold,
       entry.flip && [Math.floor(entry.flip.seconds / 60), entry.flip.profit, entry.flip.per_hour]]), accountsCard);
     keyed(view, 'latest', stats ? stats.recent : null, () => recentCard(stats ? stats.recent : [], false));
   }
@@ -689,8 +698,10 @@
     if (view.dataset.kind !== 'overview') { fill(view); view.dataset.kind = 'overview'; }
 
     // alerts
-    keyed(view, 'alerts', [st.state, st.login, st.halted_reason, st.outdated, st.paused_until, st.problems, st.web && st.web.error, stats.cofl.linked, stats.cofl.logins, st.resume_at, d.download], () => {
+    keyed(view, 'alerts', [st.state, st.login, st.halted_reason, st.outdated, st.paused_until, st.problems, st.web && st.web.error, stats.cofl.linked, stats.cofl.logins, st.resume_at, d.download, d.liquidation], () => {
       const box = h('div', { class: 'stack' });
+      const selling = liquidationAlert();
+      if (selling) box.append(selling);
       if (st.login) {
         box.append(alertBox('warn', 'Microsoft sign-in needed',
           h('div', null, h('div', null, 'Open ', h('a', { href: 'https://www.microsoft.com/link', target: '_blank', rel: 'noopener noreferrer', text: 'microsoft.com/link' }), ' and enter this code:'),
@@ -729,7 +740,8 @@
 
     // hero
     const names = st.logged_in.length ? st.logged_in : st.accounts;
-    keyed(view, 'hero', [st.state, names, st.tpm_version, st.online_since, st.next_restart_at, st.detail, st.restart_every, st.paused], () => {
+    const held = Boolean(current() && current().hold);       // on hold it buys nothing (a liquidation)
+    keyed(view, 'hero', [st.state, names, st.tpm_version, st.online_since, st.next_restart_at, st.detail, st.restart_every, st.paused, held], () => {
       const [label, kind, dot] = STATE_BADGES[st.state] || [st.state, '', true];
       const head = names.length === 1 && IGN.test(names[0]) ? h('img', { src: 'https://mc-heads.net/head/' + names[0] + '/96', alt: '', referrerPolicy: 'no-referrer' }) : icon('user');
       const meta = [];
@@ -748,10 +760,12 @@
         button('Restart', { variant: 'outline', icon: 'refresh', onclick: async () => {
           if (await confirmDialog({ title: 'Restart TPM now?', text: 'The bot logs off and back on. This takes a few seconds.', confirm: 'Restart' })) act('restart', null, 'Restarting TPM');
         } }),
-        button('Update', { variant: 'ghost', icon: 'download', title: 'Install the newest nijasc-tpm and the newest TPM', onclick: updateEverything }));
+        button('Update', { variant: 'ghost', icon: 'download', title: 'Install the newest nijasc-tpm and the newest TPM', onclick: updateEverything }),
+        button('Liquidate', { variant: 'ghost', icon: 'coins', title: 'Sell out: turn what the bot holds into coins in the purse', onclick: () => openTab('liquidate') }));
       return h('section', { class: 'card' }, h('div', { class: 'card-content' }, h('div', { class: 'hero' },
         h('div', { class: 'avatar' }, head),
-        h('div', { class: 'hero-text' }, h('div', { class: 'hero-name' }, names.length ? names.join(', ') : 'TPM', badge(label, kind, dot)), metaLine),
+        h('div', { class: 'hero-text' }, h('div', { class: 'hero-name' }, names.length ? names.join(', ') : 'TPM', badge(label, kind, dot),
+          held ? badge('On hold', 'info') : null), metaLine),
         actions)));
     });
 
@@ -2110,6 +2124,228 @@
           quick('Test webhooks', '/test', 'Send TPM\'s test messages to Discord')] }));
     consoleReset();
     input.focus();
+  }
+
+  // --------------------------------------------------------------- liquidate
+  //
+  // Selling out: turning what the accounts hold into coins in the purse. The page first
+  // shows what that would raise and lets the plan be put together (who takes part, whose
+  // inventory is sold as well, an amount to stop at). Once started it shows how far it is.
+  // The server does the work (nijasc_tpm/liquidate.py); this page only asks and shows.
+
+  /* "500m", "1.5b", "250k" or plain digits as coins; null for anything else. Empty: no amount. */
+  function parseCoins(text) {
+    const match = /^([0-9]+(?:[.,][0-9]+)?)\s*([kmb]?)$/i.exec(String(text).trim().replace(/[\s_']/g, ''));
+    if (!match) {
+      const digits = String(text).replace(/[,.\s_']/g, '');
+      return /^[0-9]{1,14}$/.test(digits) && String(text).trim() ? Number(digits) : null;
+    }
+    const factor = { '': 1, k: 1e3, m: 1e6, b: 1e9 }[match[2].toLowerCase()];
+    const value = factor === 1 ? Number(match[1].replace(/[.,]/g, '')) : Number(match[1].replace(',', '.')) * factor;
+    return isFinite(value) && value >= 1 && value <= 1e13 ? Math.round(value) : null;
+  }
+
+  /* On the Overview: one line while accounts are selling out or are held after it. */
+  function liquidationAlert() {
+    const state = S.data.liquidation ? S.data.liquidation.state : 'idle';
+    if (state === 'idle') return null;
+    const open = button('Open', { variant: 'sm', icon: 'coins', onclick: () => openTab('liquidate') });
+    if (state === 'running') return alertBox('info', 'Selling out', 'The accounts that take part buy nothing and sell what they hold.', open);
+    return alertBox('ok', S.data.liquidation.reason === 'target' ? 'Sold out: the amount is reached' : 'Sold out: everything is sold',
+      'The accounts are on hold and buy nothing until you press Flip again.', open);
+  }
+
+  async function loadLiquidation() {
+    if (S.liq.loading) return;
+    S.liq.loading = true;
+    let data = null;
+    try {
+      data = await api('/api/liquidation');
+    } catch (failure) {
+      /* the page keeps what it had */
+    }
+    S.liq.loading = false;
+    S.liq.at = Date.now();
+    if (data) S.liq.data = data;
+    const view = document.getElementById('view');
+    // Not while an amount is being typed: drawing the page again would take the field away.
+    const typing = view && document.activeElement && document.activeElement.tagName === 'INPUT' && view.contains(document.activeElement);
+    if (view && S.tab === 'liquidate' && !typing) renderLiquidation(view);
+  }
+
+  function mountLiquidate(view) {
+    view.dataset.kind = 'liquidate';
+    if (S.liq.data) renderLiquidation(view); else fill(view, h('div', { class: 'empty', text: 'Loading\u2026' }));
+    loadLiquidation();
+  }
+
+  /* What the page has for one account: whether it takes part and whether its inventory is
+     sold. While a plan runs that is the plan; before, what was chosen here (everything, at first). */
+  function liqChoice(row) {
+    const running = S.liq.data && S.liq.data.state !== 'idle';
+    if (running) return { part: row.part, inventory: row.inventory };
+    return S.liq.choice[row.id] || (S.liq.choice[row.id] = { part: row.known, inventory: true });
+  }
+
+  /* What selling out would raise with the choices as they stand. */
+  function liqSums(data) {
+    const sums = { purse: 0, known: false, coming: 0, left: 0, accounts: 0 };
+    for (const row of data.accounts) {
+      const choice = liqChoice(row);
+      if (!choice.part) continue;
+      sums.accounts += 1;
+      if (row.purse !== null) { sums.purse += row.purse; sums.known = true; }
+      const inventory = choice.inventory ? row.inventory_value : 0;
+      sums.coming += row.auctions + row.bids + inventory;
+      sums.left += row.auctions_count + row.bids_count + (choice.inventory ? row.inventory_count + row.unpriced : 0);
+    }
+    sums.end = sums.purse + sums.coming;
+    return sums;
+  }
+
+  /* An account's inventory, small, to look at: what would be sold stands out, what stays is faint. */
+  function liqInventory(row, sold) {
+    const items = row.items.filter((item) => item.slot >= 9 && item.slot <= 44);
+    if (!items.length) return null;
+    return h('div', { class: 'liq-inv' + (sold ? '' : ' off'), role: 'group', 'aria-label': 'Inventory of ' + row.label },
+      items.map((item) => h('div', { class: 'inv-cell' + (item.color ? ' rarity-' + item.color : '') + (item.keep ? ' kept' : ''), title: describeItem(item), 'aria-label': describeItem(item) },
+        itemIcon(item.icon || item.tag, 'fill'), item.count > 1 ? h('span', { class: 'count', text: item.count }) : null)));
+  }
+
+  function liqAccountRow(row, data) {
+    const running = data.state !== 'idle';
+    const choice = liqChoice(row);
+    const parts = [];
+    if (row.purse !== null) parts.push('Purse ' + fmt.coins(row.purse));
+    parts.push(row.auctions_known ? fmt.plural(row.auctions_count, 'auction') + (row.auctions ? ' ' + fmt.coins(row.auctions) : '') : 'auctions not read yet');
+    if (row.bids_count) parts.push(fmt.plural(row.bids_count, 'bid') + ' ' + fmt.coins(row.bids));
+    const badges = [];
+    if (!row.known) badges.push(badge('No data yet', 'outline'));
+    else if (!row.online) badges.push(badge('Offline', 'warn', true));
+    if (row.hold) badges.push(badge('On hold', 'info', true));
+    const again = (changes) => {
+      // while it runs a change goes to the server at once; before, it only changes the plan on the page
+      if (!running) { Object.assign(choice, changes); renderLiquidation(document.getElementById('view')); return; }
+      const accounts = {};
+      for (const other of data.accounts) {
+        const now = other.id === row.id ? Object.assign({ part: other.part, inventory: other.inventory }, changes) : other;
+        if (now.part) accounts[other.id] = { inventory: now.inventory };
+      }
+      if (!Object.keys(accounts).length) { toast('At least one account has to take part. To stop, press Flip again.', 'bad'); renderLiquidation(document.getElementById('view')); return; }
+      liqSend({ action: 'start', accounts: accounts, target: data.target });
+    };
+    const part = switchControl(choice.part, (next) => again({ part: next }));
+    part.setAttribute('aria-label', row.label + ' takes part');
+    part.disabled = !row.known;
+    const inventory = switchControl(choice.inventory, (next) => again({ inventory: next }));
+    inventory.setAttribute('aria-label', 'Sell the inventory of ' + row.label);
+    inventory.disabled = !choice.part;
+    const worth = row.inventory_count || row.unpriced
+      ? fmt.plural(row.inventory_count + row.unpriced, 'item') + (row.inventory_value ? ', about ' + fmt.coins(row.inventory_value) : '') + (row.unpriced ? ' (' + row.unpriced + ' still being priced)' : '')
+      : 'nothing that can be sold';
+    return h('div', { class: 'list-item liq-account' + (choice.part ? '' : ' out') },
+      h('div', { class: 'liq-who' }, part, face(row, 'lg'),
+        h('span', { class: 'account-who' }, h('span', { class: 'account-name' }, h('span', { class: 'truncate', text: row.label }), badges),
+          h('span', { class: 'muted small', text: parts.join(' \u00b7 ') }))),
+      h('div', { class: 'liq-sell' },
+        h('label', { class: 'liq-toggle' }, inventory, h('span', null, h('span', { class: 'strong', text: 'Sell inventory' }), h('span', { class: 'muted small', text: ' \u00b7 ' + worth }))),
+        liqInventory(row, choice.part && choice.inventory)),
+      running && choice.part ? h('div', { class: 'account-figure', title: 'Things still to be sold or claimed' },
+        h('div', { class: 'strong tabular', text: row.left ? fmt.int(row.left) : '\u2713' }), h('div', { class: 'muted small', text: row.left ? 'left' : 'sold out' })) : null);
+  }
+
+  async function liqSend(body, done) {
+    const data = await run(api('/api/liquidation', body), done);
+    if (data) { S.liq.data = data; S.liq.at = Date.now(); }
+    renderLiquidation(document.getElementById('view'));
+    return data;
+  }
+
+  async function liqStart(data, sums, target) {
+    const accounts = {};
+    const names = [];
+    for (const row of data.accounts) {
+      const choice = liqChoice(row);
+      if (!choice.part) continue;
+      accounts[row.id] = { inventory: choice.inventory };
+      names.push(row.label + (choice.inventory ? '' : ' (without its inventory)'));
+    }
+    const body = h('div', { class: 'stack' },
+      h('p', { text: names.join(', ') + (names.length === 1 ? ' stops' : ' stop') + ' buying at once. Sold auctions are collected, expired ones listed again, bids claimed when they end'
+        + (Object.values(accounts).some((part) => part.inventory) ? ', and what lies in the inventory is listed at Coflnet\'s prices.' : '.') }),
+      h('p', { text: target ? 'It ends when the purses hold ' + fmt.int(target) + ' coins, or when everything is sold.' : 'It ends when everything is sold: about ' + fmt.coins(sums.end) + ' coins in the purse.' }),
+      h('p', { class: 'small', text: 'Hypixel takes its fee for every auction that is listed. Afterwards the accounts stay on hold until you press Flip again.' }));
+    if (!await confirmDialog({ title: 'Sell out ' + fmt.plural(names.length, 'account') + '?', body: body, confirm: 'Start', destructive: true })) return;
+    await liqSend({ action: 'start', accounts: accounts, target: target }, 'Selling out. The bots stop buying now.');
+  }
+
+  async function liqEnd(data) {
+    const running = data.state === 'running';
+    const sure = await confirmDialog({ title: 'Flip again?', confirm: 'Flip again',
+      text: (running ? 'Selling out stops here. ' : '') + 'The accounts buy flips again with what is in their purses. What is listed stays listed.' });
+    if (!sure) return;
+    S.liq.choice = {};
+    await liqSend({ action: 'end' }, 'The accounts buy again.');
+  }
+
+  function renderLiquidation(view) {
+    if (!view || S.tab !== 'liquidate') return;
+    const data = S.liq.data;
+    if (!data) { fill(view, h('div', { class: 'empty', text: 'Loading\u2026' })); return; }
+    const running = data.state !== 'idle';
+    const sums = liqSums(data);
+    const typed = S.liq.amount.trim();
+    const target = running ? data.target : (typed ? parseCoins(typed) : null);
+    const goal = target || sums.end;
+    const tile = (label, value, sub, title) => h('div', { class: 'card stat' }, h('div', { class: 'stat-label', text: label }),
+      h('div', { class: 'stat-value', text: value, title: title || null }), h('div', { class: 'stat-sub', text: sub }));
+    const raised = running && data.purse_at_start !== null && sums.known ? sums.purse - data.purse_at_start : null;
+    const tiles = h('div', { class: 'grid cols-3' },
+      tile(sums.accounts === 1 ? 'In the purse' : 'In the purses', sums.known ? fmt.coins(sums.purse) : '\u2013',
+        raised !== null ? signedCoins(raised) + ' since the start' : 'coins that are there already', sums.known ? fmt.int(sums.purse) + ' coins' : null),
+      tile('Still to come', fmt.coins(sums.coming), fmt.plural(sums.left, 'thing') + ' to sell or claim', fmt.int(sums.coming) + ' coins: auctions at what they ask, bids and inventory at Coflnet\'s prices'),
+      tile(target ? 'Stops at' : 'End value', fmt.coins(goal), target ? (target > sums.end ? 'more than everything would raise' : 'of ' + fmt.coins(sums.end) + ' if all of it sold') : 'if everything sells as priced',
+        fmt.int(goal) + ' coins'));
+    const share = goal > 0 && sums.known ? Math.max(0, Math.min(100, Math.round(sums.purse / goal * 100))) : 0;
+    const bar = h('i');
+    bar.style.width = share + '%';
+    const progress = running ? h('div', { class: 'liq-progress' }, h('div', { class: 'progress', role: 'progressbar', 'aria-valuenow': share, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-label': 'Raised so far' }, bar),
+      h('span', { class: 'muted small tabular', text: share + '%' })) : null;
+
+    const accounts = card(data.accounts.length === 1 ? 'Account' : 'Accounts',
+      running ? 'What is left for each. The inventory switch can still be changed.' : 'Who sells out, and whether what lies in the inventory goes as well.',
+      h('div', { class: 'list' }, data.accounts.map((row) => liqAccountRow(row, data))));
+
+    if (!running) {
+      const amount = h('input', { class: 'input narrow', value: S.liq.amount, placeholder: 'everything', inputmode: 'decimal', spellcheck: false, 'aria-label': 'Stop when the purses hold this many coins' });
+      const says = h('span', { class: 'muted small' });
+      const start = button('Start selling out', { icon: 'coins', onclick: () => liqStart(data, liqSums(data), parseCoins(S.liq.amount.trim()) || null) });
+      const check = () => {
+        const text = S.liq.amount.trim();
+        const value = text ? parseCoins(text) : null;
+        const now = liqSums(data);
+        says.textContent = !text ? 'Empty: until everything is sold.' : (value === null ? 'Write it like 500m, 1.5b or 250000000.'
+          : (now.known && value <= now.purse ? 'The purses hold that already.' : 'Stops when the purses hold ' + fmt.int(value) + ' coins.'));
+        start.disabled = !now.accounts || (Boolean(text) && value === null) || (value !== null && now.known && value <= now.purse);
+      };
+      amount.addEventListener('input', () => { S.liq.amount = amount.value; check(); });
+      amount.addEventListener('change', () => renderLiquidation(view));      // the tiles follow once the amount is typed
+      check();
+      fill(view, tiles, accounts,
+        card('Stop at', 'Leave it empty to sell everything. With an amount, selling out stops as soon as the purses hold that much together.',
+          h('div', { class: 'row' }, amount, says)),
+        h('div', { class: 'sticky-actions' }, start, h('span', { class: 'muted small', text: 'The bots stop buying, sell what they hold, and stay on hold until you press Flip again.' })));
+      return;
+    }
+    const done = data.state === 'done';
+    const head = done
+      ? alertBox('ok', data.reason === 'target' ? 'The amount is reached' : 'Everything is sold', 'The accounts are on hold: they buy nothing until you press Flip again.',
+        button('Flip again', { variant: 'sm', icon: 'play', onclick: () => liqEnd(data) }))
+      : alertBox('info', 'Selling out', data.target ? 'Until the purses hold ' + fmt.int(data.target) + ' coins, or everything is sold.' : 'Until everything is sold.',
+        button('Flip again', { variant: 'outline sm', icon: 'play', title: 'Stop selling out: the accounts buy again', onclick: () => liqEnd(data) }));
+    const events = data.events.length ? card('What was done', null, h('div', { class: 'list' }, data.events.slice(0, 8).map((event) => h('div', { class: 'list-item' },
+      h('span', { class: 'muted small tabular nowrap', text: fmt.time(event.t) }), h('span', { class: 'grow' }, event.account ? h('span', { class: 'strong', text: event.account + ' ' }) : null, event.text))))) : null;
+    fill(view, head, tiles, progress, accounts, events);
   }
 
   // ------------------------------------------------------------- danger zone

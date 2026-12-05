@@ -173,6 +173,7 @@ async function withDashboard(set, options, run) {
 const PAGES = [
     ['Overview', ['Purse', 'On auction', 'Total', 'Flipping time', 'Per hour', 'Inventory', 'Recent flips', 'Hyperion']],
     ['Items', ['Auction house', 'Relist expired', 'Treecapitator']],
+    ['Liquidate', ['In the purse', 'Still to come', 'End value', 'Sell inventory', 'Stop at', 'Start selling out']],
     ['Statistics', ['Bought today', 'Profit', 'Flips per day', 'Worth over time']],
     ['Network', ['What holds the bot back', 'Ping to Hypixel']],
     ['Console', ['TPM console', 'Quick commands:']],
@@ -297,6 +298,116 @@ test('a picture of the screen is drawn the way the game lays it out, and the lib
         await pause(60);
         assert.deepStrictEqual(dashboard.posted().map((request) => [request.path, request.body.action]), [['/api/screens', 'take']]);
         dashboard.says('Asked for');
+    });
+});
+
+test('selling out is put together on its page, started after a yes, and ended with "Flip again"', async () => {
+    const idle = ANSWERS.one['/api/liquidation'];
+    const row = idle.accounts[0];
+    assert.ok(row.inventory_value > 0 && row.auctions > 0 && row.items.length > 0, 'the recorded account has nothing to sell out');
+    // what the server answers once it runs: the account takes part, without its inventory, and is on hold
+    const running = JSON.parse(JSON.stringify(idle));
+    Object.assign(running, { ok: true, state: 'running', target: 500000000, purse_at_start: row.purse, started: 1800000000,
+        events: [{ t: 1800000000, account: 'Notch', text: 'stopped buying' }, { t: 1800000000, account: '', text: 'Started' }] });
+    Object.assign(running.accounts[0], { part: true, inventory: false, hold: true });
+    await withDashboard('one', { posts: { '/api/liquidation': running } }, async (dashboard) => {
+        // the Overview has the button, and it leads to the page
+        await dashboard.press('Liquidate');
+        await pause(60);
+        const tile = (label) => Array.from(dashboard.document.querySelectorAll('.card.stat')).find((entry) => entry.querySelector('.stat-label').textContent === label);
+        const value = (label) => tile(label).querySelector('.stat-value').getAttribute('title');
+        const coins = (n) => Number(n).toLocaleString('en-US') + ' coins';
+        // the estimate: the purse, what is still to come, and the two together
+        assert.strictEqual(value('In the purse'), coins(row.purse));
+        assert.ok(value('Still to come').startsWith(coins(row.auctions + row.bids + row.inventory_value)), value('Still to come'));
+        assert.strictEqual(value('End value'), coins(row.purse + row.auctions + row.bids + row.inventory_value));
+        // the inventory is there to look at: every item of it, and nothing that could be pressed
+        const cells = dashboard.document.querySelectorAll('.liq-inv .inv-cell');
+        assert.strictEqual(cells.length, row.items.length);
+        assert.strictEqual(dashboard.document.querySelectorAll('.liq-inv button').length, 0);
+        // without the inventory the end value is the purse and the auctions
+        dashboard.document.querySelector('button[aria-label="Sell the inventory of Notch"]').click();
+        await pause(30);
+        assert.strictEqual(value('End value'), coins(row.purse + row.auctions + row.bids));
+        assert.ok(dashboard.document.querySelector('.liq-inv.off'), 'the inventory does not look switched off');
+        // an amount: how it may be written, and what the page says to it
+        const type = async (text) => {
+            const field = dashboard.document.querySelector('input[aria-label="Stop when the purses hold this many coins"]');
+            field.value = text;
+            field.dispatchEvent(new dashboard.window.Event('input', { bubbles: true }));
+            field.dispatchEvent(new dashboard.window.Event('change', { bubbles: true }));
+            await pause(30);
+        };
+        const start = () => dashboard.button('Start selling out');
+        await type('lots');
+        dashboard.says('Write it like 500m, 1.5b or 250000000.');
+        assert.strictEqual(start().disabled, true);
+        await type('5m');
+        dashboard.says('The purses hold that already.');
+        assert.strictEqual(start().disabled, true);
+        await type('0.5b');
+        dashboard.says('Stops when the purses hold 500,000,000 coins.');
+        assert.strictEqual(start().disabled, false);
+        assert.strictEqual(value('Stops at'), coins(500000000));
+        // starting asks first
+        assert.deepStrictEqual(dashboard.posted(), []);
+        start().click();
+        await pause(30);
+        const dialog = dashboard.document.querySelector('.dialog');
+        assert.ok(dialog.textContent.includes('Notch (without its inventory) stops buying at once'), dialog.textContent);
+        assert.ok(dialog.textContent.includes('500,000,000 coins'), dialog.textContent);
+        await dashboard.press('Start', dialog);
+        await pause(60);
+        assert.deepStrictEqual(dashboard.posted().map((request) => request.body), [{ action: 'start', accounts: { main: { inventory: false } }, target: 500000000 }]);
+        // while it runs: how far it is, what was done, and the way out
+        for (const words of ['Selling out', 'Until the purses hold 500,000,000 coins', 'On hold', 'What was done', 'stopped buying', 'Flip again']) dashboard.says(words, 'the running liquidation');
+        assert.ok(dashboard.document.querySelector('.liq-progress [role="progressbar"]'), 'there is no progress bar');
+        assert.strictEqual(dashboard.button('Start selling out'), null);
+        // the inventory switch still works, and goes to the server at once
+        dashboard.requests.length = 0;
+        dashboard.document.querySelector('button[aria-label="Sell the inventory of Notch"]').click();
+        await pause(60);
+        assert.deepStrictEqual(dashboard.posted().map((request) => request.body), [{ action: 'start', accounts: { main: { inventory: true } }, target: 500000000 }]);
+        dashboard.requests.length = 0;
+        await dashboard.press('Flip again');
+        await pause(30);
+        await dashboard.press('Flip again', dashboard.document.querySelector('.dialog'));
+        await pause(60);
+        assert.deepStrictEqual(dashboard.posted().map((request) => request.body), [{ action: 'end' }]);
+        // the first page says so while accounts sell out, and when they are done
+        await dashboard.open('Overview');
+        const state = JSON.parse(JSON.stringify(ANSWERS.one['/api/state']));
+        state.liquidation = { state: 'running', reason: '' };
+        state.instances[0].hold = true;
+        dashboard.push('state', state);
+        await pause(40);
+        dashboard.says('The accounts that take part buy nothing and sell what they hold.');
+        dashboard.says('On hold');
+        state.liquidation = { state: 'done', reason: 'target' };
+        dashboard.push('state', state);
+        await pause(40);
+        dashboard.says('Sold out: the amount is reached');
+    });
+});
+
+test('how an amount of coins may be written', async () => {
+    await withDashboard('one', {}, async (dashboard) => {
+        await dashboard.open('Items');
+        await dashboard.open('Liquidate');
+        const field = () => dashboard.document.querySelector('input[aria-label="Stop when the purses hold this many coins"]');
+        const said = async (text) => {
+            field().value = text;
+            field().dispatchEvent(new dashboard.window.Event('input', { bubbles: true }));
+            await pause(10);
+            return field().parentNode.querySelector('span').textContent;
+        };
+        for (const [text, coins] of [['500m', '500,000,000'], ['1.5b', '1,500,000,000'], ['1,5B', '1,500,000,000'], ['250000000', '250,000,000'],
+            ['250,000,000', '250,000,000'], ['250.000.000', '250,000,000'], [' 900 m ', '900,000,000'], ['750000k', '750,000,000']]) {
+            assert.strictEqual(await said(text), 'Stops when the purses hold ' + coins + ' coins.', text);
+        }
+        for (const text of ['lots', '5x', '-5m', '1e9', 'm', '1.2.3b']) assert.strictEqual(await said(text), 'Write it like 500m, 1.5b or 250000000.', text);
+        assert.strictEqual(await said(''), 'Empty: until everything is sold.');
+        assert.strictEqual(await said('   '), 'Empty: until everything is sold.');
     });
 });
 
