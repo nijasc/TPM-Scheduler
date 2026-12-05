@@ -86,6 +86,63 @@ jobs:
           fi
           tail -20 test.log
 
+  browser:
+    name: Dashboard (in a real browser)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      # jsdom (the job above) runs the script but cannot see a page. This opens every page in
+      # Chromium at the size of a desktop and of a phone and measures it: nothing out of the
+      # screen, no text cut off, no chart label outside its chart, no buttons on top of each
+      # other. It also makes the PDF of the public report. See tests/browser/layout.test.js.
+      - name: Install the browser
+        working-directory: tests/browser
+        run: |
+          set -euo pipefail
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Open and measure every page
+        working-directory: tests/browser
+        run: |
+          set -uo pipefail
+          status=0
+          node --test layout.test.js > test.log 2>&1 || status=$?
+          tail -40 test.log
+          # What was measured to be wrong, as annotations: all that can be read of a run
+          # without signing in to GitHub. A handful of lines each, so that none is cut short.
+          if [ -s findings.txt ]; then
+            echo "Layout findings: $(wc -l < findings.txt)"
+            cat findings.txt
+            split -l 12 findings.txt part-
+            shown=0
+            for part in part-*; do
+              shown=$((shown + 1))
+              if [ "$shown" -gt 9 ]; then break; fi
+              message="$(sed 's/%/%25/g' "$part" | awk '{printf "%s%%0A", $0}')"
+              echo "::warning title=Layout ($(wc -l < findings.txt) findings, part ${shown})::${message}"
+            done
+          else
+            echo "::notice title=Layout::Nothing out of place on any page, at either size."
+          fi
+          if [ "$status" -ne 0 ]; then
+            summary="$(grep -A40 -E "^[[:space:]]*(not ok|✖)" test.log | grep -v -E "^[[:space:]]*(---|\.\.\.|duration_ms:|type:)" | head -120 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
+            echo "::error title=Browser checks failed::${summary}"
+            exit 1
+          fi
+      - name: Keep a picture of every page
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: dashboard-pages
+          path: |
+            tests/browser/shots/
+            tests/browser/findings.txt
+          retention-days: 14
+          if-no-files-found: ignore
+
   commits:
     name: Commit messages
     runs-on: ubuntu-24.04

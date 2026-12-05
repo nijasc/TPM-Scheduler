@@ -18,4 +18,12 @@ node_modules/
 # The dashboard's script is run by Node in CI (tests/web)
 tests/web/node_modules/
 tests/web/package-lock.json
+
+# ... and opened in a real browser (tests/browser)
+tests/browser/node_modules/
+tests/browser/package-lock.json
+tests/browser/shots/
+tests/browser/findings.txt
+tests/browser/part-*
+tests/browser/test.log
 tests/web/test.log

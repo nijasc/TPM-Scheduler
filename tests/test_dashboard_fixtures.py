@@ -229,6 +229,16 @@ class HarnessTests(unittest.TestCase):
         workflow = (support.REPO / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertIn("working-directory: tests/web", workflow)
         self.assertIn("node --test dashboard.test.js", workflow)
+        # ... and the pages are opened in a real browser as well, where their layout is measured
+        browser = (web.parent / "browser" / "layout.test.js").read_text(encoding="utf-8")
+        jscheck.check(browser)
+        for needed in ["require('playwright')", "'fixtures.json'", "page.on('pageerror',", "function measure()", "page.pdf(",
+                       "this check does not open every page the dashboard has"]:
+            self.assertIn(needed, browser, needed)
+        self.assertIn("playwright", json.loads((web.parent / "browser" / "package.json").read_text(encoding="utf-8"))["devDependencies"])
+        self.assertIn("working-directory: tests/browser", workflow)
+        self.assertIn("node --test layout.test.js", workflow)
+        self.assertIn("npx playwright install --with-deps chromium", workflow)
         # every page the script has is opened by the check
         script = (support.REPO / "nijasc_tpm" / "web" / "app.js").read_text(encoding="utf-8")
         import re

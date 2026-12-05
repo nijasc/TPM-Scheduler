@@ -1,0 +1,11 @@
+{
+    "name": "nijasc-tpm-browser-checks",
+    "private": true,
+    "description": "Opens the dashboard and the public report in a real browser and measures their layout. Used by CI only; nijasc-tpm itself needs no Node.",
+    "scripts": {
+        "test": "node --test layout.test.js"
+    },
+    "devDependencies": {
+        "playwright": "^1.50.0"
+    }
+}
