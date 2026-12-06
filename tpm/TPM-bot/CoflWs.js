@@ -12,6 +12,21 @@ const connectionRegex = /\[Coflnet\]:  Your connection id is ([a-f0-9]{32}), cop
 const startedRegex = /You have (.+?) until (.+?)$/
 const freeRegex = /You use the FREE version of the flip finder/;
 
+// nijasc-tpm: Coflnet can move the connection to another of its servers ("/cofl connect
+// <address>"). The session id goes to whatever address is named there, and the session id
+// is the account's password at Coflnet. So the address has to be one of Coflnet's.
+function coflnetAddress(address) {
+    try {
+        const url = new URL(String(address));
+        const host = url.hostname.toLowerCase();
+        if (url.protocol !== 'wss:' && url.protocol !== 'ws:') return false;
+        if (url.username || url.password) return false;
+        return host === 'coflnet.com' || host.endsWith('.coflnet.com');
+    } catch (e) {
+        return false;
+    }
+}
+
 class CoflWs {
 
     constructor(ign, bot) {
@@ -128,9 +143,14 @@ class CoflWs {
             case "execute":
                 if (data.includes('/cofl')) {
                     if (data.includes('/cofl connect')) {//switch region stuff
+                        const address = data.split(' ')[2];
+                        if (!coflnetAddress(address)) {//nijasc-tpm: the session id is only ever sent to Coflnet
+                            logmc(`§6[§bTPM§6] §cNot moving the Coflnet connection: "${String(address).slice(0, 80)}" is not an address of Coflnet.`);
+                            break;
+                        }
                         this.closeSocket();
                         setTimeout(() => {
-                            this.startWs(`${data.split(' ')[2]}?version=1.5.1-af&player=${this.ign}&SId=${session}`);
+                            this.startWs(`${address}?version=1.5.1-af&player=${this.ign}&SId=${session}`);
                         }, 5000);
                         break;
                     } else {
@@ -273,3 +293,4 @@ function smallMessageParse(msg) {
 }
 
 module.exports = CoflWs;
+module.exports.coflnetAddress = coflnetAddress;
