@@ -83,6 +83,67 @@ class ReadingTests(unittest.TestCase):
         self.assertIsNone(screens.read(self.paths.saved_data, "Notch"))
 
 
+class LocationTests(unittest.TestCase):
+    """Where the bot is, read off the scoreboard of a picture."""
+
+    def place(self, title="§e§lSKYBLOCK", lines=(), chat=()):
+        board = None if title is None else {"title": title, "lines": list(lines)}
+        shot = screens.clean(support.screen_data("Notch", at=NOW, scoreboard=board, chat=list(chat)), "Notch", NOW)
+        return screens.location(shot)
+
+    def test_its_island_the_hub_and_the_rest_of_skyblock(self):
+        # the picture the other tests use: the bot on its island
+        self.assertEqual(screens.location(screens.clean(support.screen_data("Notch", at=NOW), "Notch", NOW)),
+                         {"kind": "island", "label": "Private Island", "area": "Your Island"})
+        # the scoreboard names the area, not the island: the hub's areas are the hub
+        self.assertEqual(self.place(lines=["§712/04/26 §8m12A", "", " §7⏣ §bVillage", "§fPurse: §65"]),
+                         {"kind": "hub", "label": "Hub", "area": "Village"})
+        self.assertEqual(self.place(lines=[" §7⏣ §bAuction House"])["label"], "Hub")
+        # anywhere else is called what the game calls it
+        self.assertEqual(self.place(lines=[" §7⏣ §bDwarven Village"]), {"kind": "skyblock", "label": "Dwarven Village", "area": "Dwarven Village"})
+        self.assertEqual(self.place(lines=[" §7⏣ §bJerry's Workshop"])["label"], "Jerry's Workshop")
+        self.assertEqual(self.place(lines=[" §5ф §dWyld Woods"])["label"], "Wyld Woods")                      # the Rift has a sign of its own
+        # on somebody else's island: the title says "guest", or the line that counts the guests is there
+        self.assertEqual(self.place(title="§e§lSKYBLOCK GUEST", lines=[" §7⏣ §aPrivate Island"]),
+                         {"kind": "visit", "label": "Visiting an island", "area": "Private Island"})
+        self.assertEqual(self.place(lines=[" §7⏣ §aSome Island", "§a✌ §7(§a2§7/15)"])["kind"], "visit")
+        self.assertEqual(self.place(lines=[" §7⏣ §aYour Island", "§a✌ §7(§a2§7/15)"])["kind"], "island")    # guests on its own island
+        # SkyBlock, and the line with the area is not there (yet)
+        self.assertEqual(self.place(lines=["§fPurse: §65"]), {"kind": "skyblock", "label": "SkyBlock", "area": ""})
+
+    def test_a_lobby_and_limbo(self):
+        self.assertEqual(self.place(title="§e§lHYPIXEL", lines=["§fRank: §bMVP§c+", "", "§fLobby: §a12", "§ewww.hypixel.net"]),
+                         {"kind": "lobby", "label": "Lobby", "area": ""})
+        self.assertEqual(self.place(title="§e§lBED WARS", lines=["§fLevel: §73"]), {"kind": "lobby", "label": "Lobby", "area": "Bed Wars"})
+        # limbo has no scoreboard, and the chat said where the player was put
+        limbo = {"kind": "limbo", "label": "Limbo", "area": ""}
+        self.assertEqual(self.place(title=None, chat=["§cYou were spawned in Limbo.", "§e/limbo for more information."]), limbo)
+        self.assertEqual(self.place(title=None, chat=["§cYou are AFK. Move around to return from AFK."]), limbo)
+        self.assertEqual(self.place(title="", lines=["", ""], chat=["§cYou were spawned in Limbo."]), limbo)  # an empty one is none
+        self.assertEqual(self.place(title=None, chat=["§cYou were spawned in Limbo.", "§2Guild > §7Someone§f: hi"]), limbo)
+        # on its way out of limbo the chat went on: no scoreboard is the moment between two servers again
+        self.assertIsNone(self.place(title=None, chat=["§cYou were spawned in Limbo.", "§e/limbo for more information.",
+                                                       "§b[MVP§c+§b] Notch §6joined the lobby!", "§7Sending to server mini12A...", "§f"]))
+        # back in a lobby the chat still has that line: the scoreboard is what counts
+        self.assertEqual(self.place(title="§e§lHYPIXEL", lines=["§fLobby: §a3"], chat=["§cYou were spawned in Limbo."])["kind"], "lobby")
+
+    def test_nothing_is_said_where_nothing_is_known(self):
+        # no scoreboard and no word of limbo: the moment between two servers looks like this
+        self.assertIsNone(self.place(title=None, chat=["§b[MVP§c+§b] Someone§f: hello"]))
+        self.assertIsNone(self.place(title=None))
+        for not_one in (None, [], "text", {}, {"scoreboard": "SKYBLOCK"}, {"scoreboard": {"title": 5, "lines": "⏣ Village"}}):
+            self.assertIsNone(screens.location(not_one), not_one)
+
+    def test_what_the_game_puts_between_the_letters_is_not_part_of_a_name(self):
+        # a line is put together from parts, with a sign of its own in the middle; the title's colours move
+        self.assertEqual(self.place(title="§e§lSKYB§f§lL§e§lOCK", lines=[" §7⏣ §aYour Isla🏀§and"])["kind"], "island")
+        self.assertEqual(self.place(lines=[" §7⏣ §bBazaar 🌠§bAlley  "]), {"kind": "hub", "label": "Hub", "area": "Bazaar Alley"})
+        # the area is there, so it is SkyBlock, whatever the title is on a given day
+        self.assertEqual(self.place(title="§e§lSKIBLOCK", lines=[" §7⏣ §bVillage"])["kind"], "hub")
+        # a name is as long as a name is
+        self.assertEqual(len(self.place(lines=[" §7⏣ §b" + "Very Long Place " * 10])["label"]), 40)
+
+
 class LibraryTests(unittest.TestCase):
     def setUp(self):
         self.home = support.make_home("shots")
@@ -208,6 +269,33 @@ class RunningTests(unittest.IsolatedAsyncioTestCase):
                 await sup.take_shot()                                               # not twice within a moment
             self.assertIn("One picture at a time", str(raised.exception))
 
+    async def test_where_the_account_is_follows_its_scoreboard(self):
+        paths = self.configure("try:Notch; in:Notch; echo", settings={"screenshot_every": "off"})
+        support.write_screen(paths, "Notch", at=time.time() - 5)                   # from the run before: where it was, not where it is
+        async with RunningSupervisor(paths) as running:
+            sup = running.sup
+            await running.state(sup_mod.ONLINE)
+            self.assertEqual(sup.locations(), [])
+            support.write_screen(paths, "Notch")                                    # TPM writes its screen down: on its island
+            self.assertEqual(sup.locations(), [{"name": "Notch", "kind": "island", "label": "Private Island", "area": "Your Island"}])
+            # sent to a lobby, then to limbo
+            support.write_screen(paths, "Notch", scoreboard={"title": "§e§lHYPIXEL", "lines": ["§fLobby: §a12"]})
+            self.assertEqual([(place["name"], place["kind"], place["label"]) for place in sup.locations()], [("Notch", "lobby", "Lobby")])
+            support.write_screen(paths, "Notch", scoreboard=None, chat=["§cYou were spawned in Limbo."])
+            self.assertEqual([place["label"] for place in sup.locations()], ["Limbo"])
+            # between two servers nothing is known, and nothing is said
+            support.write_screen(paths, "Notch", scoreboard=None, chat=[])
+            self.assertEqual(sup.locations(), [])
+            # a screen nobody wrote for a while says nothing about now
+            support.write_screen(paths, "Notch")
+            self.assertEqual(len(sup.locations()), 1)
+            self.assertEqual(sup.locations(now=time.time() + 200), [])
+            # and an account that is not running is nowhere
+            sup.request_pause(None)
+            await running.state(sup_mod.PAUSED)
+            support.write_screen(paths, "Notch")
+            self.assertEqual(sup.locations(), [])
+
     async def test_nothing_to_take_a_picture_of(self):
         paths = self.configure("try:Notch; in:Notch; echo", settings={"screenshot_every": "off"})
         async with RunningSupervisor(paths) as running:
@@ -264,6 +352,14 @@ class ScreensApiTests(WebBase):
         self.assertEqual((await self.call("POST", "/api/screens", {"action": "delete", "id": ident}))[0], 404)
         self.assertEqual((await self.call("POST", "/api/screens", {"action": "print"}))[0], 400)
         self.assertEqual((await self.call("POST", "/api/screens", {"action": "take"}, headers={"Origin": "https://evil.example"}))[0], 403)
+
+    async def test_the_state_says_where_each_account_is(self):
+        await self.login()
+        await self.running.state(sup_mod.ONLINE)
+        self.assertEqual((await self.call("GET", "/api/state"))[1]["instances"][0]["locations"], [])
+        support.write_screen(self.paths, "Notch", scoreboard={"title": "§e§lSKYBLOCK", "lines": [" §7⏣ §bVillage"]})
+        self.assertEqual((await self.call("GET", "/api/state"))[1]["instances"][0]["locations"],
+                         [{"name": "Notch", "kind": "hub", "label": "Hub", "area": "Village"}])
 
     async def test_the_setting_is_in_the_settings(self):
         await self.login()

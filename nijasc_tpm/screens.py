@@ -8,6 +8,8 @@ draws that the way the game lays it out.
 
 This module reads the file and keeps pictures of it: one whenever the dashboard asks,
 and one every quarter of an hour by itself, so that there is something to look back at.
+It also says where the bot is (its island, the hub, a lobby, limbo): the scoreboard of
+the picture tells.
 
 As with everything another program wrote, nothing in the file is trusted: every value
 is checked for its type and size, and what is unexpected is dropped. Chat is other
@@ -117,6 +119,70 @@ def clean(raw: Any, name: str, now: Optional[float] = None) -> Optional[Dict[str
         shot["window"] = {"title": _line(window.get("title"), 60), "size": size,
                           "items": [item for item in _items(window.get("items"), MAX_SLOTS - 1) if item["slot"] < size]}
     return shot
+
+
+# -- where the bot is ----------------------------------------------------------------
+#
+# The scoreboard says it. SkyBlock's has a line with the area the player stands in
+# ("⏣ Your Island", "⏣ Village"); a lobby has a scoreboard of its own ("HYPIXEL"); limbo has
+# none, and says so in the chat when a player arrives there. (TPM's scoreboard is never one
+# of the server before: mineflayer drops it whenever the bot is sent to another server.)
+
+_CODES = re.compile(r"§.")
+_AREA = re.compile(r"[⏣ф]\s*(.*)$")                 # ф is what the Rift has in the place of ⏣
+_NOT_A_NAME = re.compile(r"[^\w '’().:&/-]")        # what the game puts between the letters of a line
+_SPACES = re.compile(r"\s+")
+# The scoreboard names the area, not the island it belongs to. These are the hub's.
+_HUB = frozenset(area.lower() for area in (
+    "Village", "Auction House", "Bazaar Alley", "Bank", "Community Center", "Election Room", "Farm", "Farmhouse",
+    "Forest", "Graveyard", "Coal Mine", "Mountain", "Wilderness", "Ruins", "Colosseum", "High Level", "Fashion Shop",
+    "Flower House", "Library", "Tavern", "Blacksmith", "Builder's House", "Canvas Room", "Fisherman's Hut",
+    "Unincorporated", "Museum", "Wizard Tower", "Thaumaturgist", "Hexatorum", "Pet Care", "Catacombs Entrance",
+    "Archery Range", "Artist's Abode", "Trade Center", "Shen's Auction", "Regal Residence", "Taylor's Shop"))
+_LIMBO = ("limbo", "you are afk")                   # "You were spawned in Limbo.", "You are AFK. Move around to return from AFK."
+
+
+def _plain(value: Any) -> str:
+    return _CODES.sub("", value) if isinstance(value, str) else ""
+
+
+def _name(text: str, limit: int = 40) -> str:
+    """The name of a place as a line of the scoreboard has it, without the signs around it."""
+    return _SPACES.sub(" ", _NOT_A_NAME.sub("", text)).strip()[:limit].strip()
+
+
+def location(shot: Any) -> Optional[Dict[str, str]]:
+    """Where the account is, read off the scoreboard of a picture. None where that cannot be
+    told (no picture; or no scoreboard, which is how the moment between two servers looks).
+
+    "kind" is one of: "island" (its own island), "visit" (somebody else's), "hub", "skyblock"
+    (anywhere else in SkyBlock), "lobby", "limbo". "label" is what to call the place and
+    "area" what the scoreboard itself says ("" where it names nothing).
+    """
+    if not isinstance(shot, dict):
+        return None
+    board = shot.get("scoreboard")
+    board = board if isinstance(board, dict) else {}
+    title = _plain(board.get("title")).strip()
+    lines = [_plain(line) for line in board["lines"]] if isinstance(board.get("lines"), list) else []
+    if not title and not any(line.strip() for line in lines):
+        # Limbo has no scoreboard, and neither has the moment between two servers. What the
+        # chat said last tells them apart: in limbo that is where the player was put.
+        chat = shot.get("chat")
+        said = " ".join(_plain(line) for line in chat[-3:]).lower() if isinstance(chat, list) else ""
+        return {"kind": "limbo", "label": "Limbo", "area": ""} if any(words in said for words in _LIMBO) else None
+    areas = [_name(match.group(1)) for match in (_AREA.search(line) for line in lines) if match]
+    if not areas and "SKYBLOCK" not in title.upper():
+        game = _name(title)
+        return {"kind": "lobby", "label": "Lobby", "area": "" if game.upper() == "HYPIXEL" else game.title()}
+    area = areas[0] if areas else ""
+    if area.lower() == "your island":
+        return {"kind": "island", "label": "Private Island", "area": area}
+    if "GUEST" in title.upper() or any("✌" in line for line in lines):       # ✌: how many guests an island has
+        return {"kind": "visit", "label": "Visiting an island", "area": area}
+    if area.lower() in _HUB:
+        return {"kind": "hub", "label": "Hub", "area": area}
+    return {"kind": "skyblock", "label": area or "SkyBlock", "area": area}
 
 
 def written(saved_data: Path, name: str) -> int:

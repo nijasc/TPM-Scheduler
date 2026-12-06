@@ -642,6 +642,9 @@ class WebApp:
                 # it is active and when it runs out. Without one the bot cannot work from its island.
                 "cookies": [{"name": account["name"], "active": account["cookie"]["active"], "ends": account["cookie"]["ends"]}
                             for account in instance._panel_overview()["accounts"] if account["cookie"] is not None],
+                # Where each of its accounts is in the game, as its scoreboard says: its island, the
+                # hub, a lobby, limbo. An account nothing is known of right now is not in the list.
+                "locations": instance.locations(),
             })
         return listed
 

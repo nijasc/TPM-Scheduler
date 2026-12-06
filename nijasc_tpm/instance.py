@@ -201,6 +201,8 @@ class Instance:
         # Pictures of what the bot sees (see screens.py): kept whenever asked, and by itself.
         self.shots = screens.Library(paths.runtime / "screens")
         self._shot_asked = -60.0
+        # Where each account is, as its screen last said: name -> (the file's stamp, when it was written, the place).
+        self._where: Dict[str, Tuple[int, int, Optional[Dict[str, str]]]] = {}
         self._subscribers: Set["asyncio.Queue[str]"] = set()
         self._tasks: List["asyncio.Task[None]"] = []
         self._force_update = False
@@ -697,6 +699,29 @@ class Instance:
             if shot is not None and shot["live"]:
                 return shot
         return None
+
+    def locations(self, now: Optional[float] = None) -> List[Dict[str, str]]:
+        """Where each account of this bot is in the game right now (see screens.location):
+        its island, the hub, a lobby, limbo. Only what its scoreboard said in this run and
+        within the last minute and a half is told; an account nothing is known of is left out.
+        The screen is read again only when TPM wrote it anew."""
+        found: List[Dict[str, str]] = []
+        if not self.running:
+            return found
+        now = time.time() if now is None else now
+        for name in self._panel_names():
+            stamp = screens.written(self.paths.saved_data, name)
+            if not stamp:
+                continue
+            known = self._where.get(name)
+            if known is None or known[0] != stamp:
+                shot = screens.read(self.paths.saved_data, name, now)
+                known = (stamp, shot["at"] if shot else 0, screens.location(shot))
+                self._where[name] = known
+            _, at, place = known
+            if place is not None and at >= self._run_started_wall - 1 and 0 <= now - at <= screens.FRESH:
+                found.append(dict(place, name=name))
+        return found
 
     def keep_shot(self, auto: bool) -> Optional[Dict[str, Any]]:
         """Put what is on the screen into the library. Returns how it is listed there."""
