@@ -237,7 +237,7 @@ class LoginTests(WebBase):
 
     async def test_nothing_about_the_install_is_told_to_strangers(self):
         status, data, _ = await self.call("GET", "/api/session")
-        self.assertEqual(data, {"authenticated": False, "password_set": True, "version": ""})
+        self.assertEqual(data, {"authenticated": False, "password_set": True, "passkey": False, "version": ""})
         await self.login()
         self.assertTrue((await self.call("GET", "/api/state"))[1]["version"])
 

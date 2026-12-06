@@ -775,3 +775,96 @@ def write_panel(paths: Paths, name: str = "Notch", **changes: Any) -> Path:
     path = paths.saved_data / ("panel-%s.json" % name)
     path.write_text(json.dumps(panel_data(name, **changes)), encoding="utf-8")
     return path
+
+
+def cbor_encode(value: Any) -> bytes:
+    """As much of CBOR as an authenticator writes: whole numbers, bytes, text, lists, maps."""
+    def head(major: int, number: int) -> bytes:
+        if number < 24:
+            return bytes([major << 5 | number])
+        for info, size in ((24, 1), (25, 2), (26, 4), (27, 8)):
+            if number < 1 << (8 * size):
+                return bytes([major << 5 | info]) + number.to_bytes(size, "big")
+        raise ValueError("too large")
+
+    if isinstance(value, bool):
+        return bytes([0xf5 if value else 0xf4])
+    if isinstance(value, int):
+        return head(0, value) if value >= 0 else head(1, -1 - value)
+    if isinstance(value, bytes):
+        return head(2, len(value)) + value
+    if isinstance(value, str):
+        return head(3, len(value.encode("utf-8"))) + value.encode("utf-8")
+    if isinstance(value, list):
+        return head(4, len(value)) + b"".join(cbor_encode(item) for item in value)
+    if isinstance(value, dict):
+        return head(5, len(value)) + b"".join(cbor_encode(key) + cbor_encode(item) for key, item in value.items())
+    raise ValueError("cannot be written: %r" % (value,))
+
+
+class Passkey:
+    """A stand-in for the phone, computer or security key that holds a passkey: it makes a key
+    pair (ES256) and signs with it the way an authenticator does. ``create`` and ``get`` take
+    what the dashboard hands to the browser and return what its page then sends back."""
+
+    def __init__(self, secret: int = 0xC9AFA9D845BA75166B5C215767B1D6934E50C3DB36E89B127B8A622B120F6721,
+                 ident: bytes = b"passkey-number-one", counts: bool = False, verifies: bool = True):
+        from nijasc_tpm import webauthn
+
+        self.webauthn = webauthn
+        self.secret, self.ident, self.counts, self.verifies = secret, ident, counts, verifies
+        self.public = webauthn._times(secret, webauthn._G)
+        self.count = 0
+        self.present = True
+
+    def sign(self, message: bytes) -> bytes:
+        """An ECDSA signature over ``message``, as it is written (ASN.1)."""
+        import hashlib
+
+        w = self.webauthn
+        digest = int.from_bytes(hashlib.sha256(message).digest(), "big")
+        nonce = int.from_bytes(hashlib.sha256(b"nonce" + self.secret.to_bytes(32, "big") + message).digest(), "big") % (w._N - 1) + 1
+        r = w._times(nonce, w._G)[0] % w._N
+        s = pow(nonce, -1, w._N) * (digest + r * self.secret) % w._N
+
+        def integer(number: int) -> bytes:
+            raw = number.to_bytes((number.bit_length() + 8) // 8, "big")
+            return b"\x02" + bytes([len(raw)]) + raw
+
+        body = integer(r) + integer(s)
+        return b"\x30" + bytes([len(body)]) + body
+
+    def device(self, rp: str, made: bool = False) -> bytes:
+        """What the device says about itself ("authenticator data")."""
+        import hashlib
+
+        if self.counts:
+            self.count += 1
+        flags = (0x01 if self.present else 0) | (0x04 if self.verifies else 0) | (0x40 if made else 0)
+        data = hashlib.sha256(rp.encode()).digest() + bytes([flags]) + self.count.to_bytes(4, "big")
+        if made:
+            x, y = self.public
+            key = cbor_encode({1: 2, 3: -7, -1: 1, -2: x.to_bytes(32, "big"), -3: y.to_bytes(32, "big")})
+            data += bytes(16) + len(self.ident).to_bytes(2, "big") + self.ident + key
+        return data
+
+    @staticmethod
+    def client(kind: str, challenge: str, origin: str, **more: Any) -> bytes:
+        """The browser's account of what it asked for ("client data")."""
+        return json.dumps(dict({"type": kind, "challenge": challenge, "origin": origin, "crossOrigin": False}, **more)).encode()
+
+    def create(self, options: Dict[str, Any], origin: str) -> Dict[str, str]:
+        public = options["publicKey"]
+        made = cbor_encode({"fmt": "none", "attStmt": {}, "authData": self.device(public["rp"]["id"], made=True)})
+        return {"client": self.webauthn.b64e(self.client("webauthn.create", public["challenge"], origin)),
+                "attestation": self.webauthn.b64e(made)}
+
+    def get(self, options: Dict[str, Any], origin: str) -> Dict[str, str]:
+        import hashlib
+
+        public = options["publicKey"]
+        client = self.client("webauthn.get", public["challenge"], origin)
+        device = self.device(public["rpId"])
+        b64e = self.webauthn.b64e
+        return {"id": b64e(self.ident), "client": b64e(client), "device": b64e(device),
+                "signature": b64e(self.sign(device + hashlib.sha256(client).digest()))}

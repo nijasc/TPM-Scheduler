@@ -28,6 +28,7 @@ import hashlib
 import hmac
 import ipaddress
 import json
+import logging
 import math
 import os
 import secrets as secrets_mod
@@ -38,7 +39,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Deque, Dict, List, Optional, Tuple, Union
 
 from . import REPO_URL, TPM_SOURCE_URL, __version__, flipclock, json5, panel, settings as settings_mod, stats as stats_mod
-from . import licenses, liquidate, report, tpmconfig, worth as worth_mod
+from . import licenses, liquidate, report, tpmconfig, webauthn, worth as worth_mod
 from . import tunnel as tunnel_mod
 from .fsutil import atomic_write, mask_webhook
 from .httpd import LOOPBACK, BadRequest, EventStream, Request, Response
@@ -48,6 +49,7 @@ from .tunnel import load_secrets
 from .webhook import validate_webhook_url
 
 _SESSION_ID = re.compile(r"^[A-Za-z0-9-]{8,128}$")
+log = logging.getLogger("nijasc_tpm")
 _HOST = re.compile(r"^[A-Za-z0-9.-]{1,253}(?::[0-9]{1,5})?$")
 
 
@@ -70,6 +72,9 @@ COOKIE = "nt_session"
 MAX_FAILURES = 8            # wrong passwords from one visitor ...
 MAX_FAILURES_TOTAL = 40     # ... and from everybody together
 FAILURE_WINDOW = 600.0      # ... within ten minutes
+MAX_PASSKEYS = 10
+CHALLENGE_LIFETIME = 180.0  # how long a passkey has to answer
+MAX_CHALLENGES = 64         # ... and how many may wait for their answer at once
 HIDDEN = "•••••• hidden (leave as is to keep it)"
 SECRET_KEYS = ("session", "webhook", "sendAllFlips")
 # Keys of TPM's config that the dashboard shows and never changes (see the top of this file).
@@ -203,6 +208,13 @@ def unmask_config(edited: Dict[str, Any], original: Dict[str, Any]) -> Dict[str,
     return result
 
 
+def _plain_name(value: Any, limit: int = 40) -> str:
+    """A name somebody typed, as it is kept and shown: one line of ordinary characters."""
+    if not isinstance(value, str):
+        return ""
+    return " ".join("".join(ch for ch in value if ch.isprintable()).split())[:limit].strip()
+
+
 class WebApp:
     def __init__(self, supervisor: Any):
         self.sup = supervisor
@@ -219,6 +231,8 @@ class WebApp:
         self._last_lookup = 0.0
         self._ids: Dict[str, str] = {}      # Minecraft name -> id, of the accounts here, as Mojang said
         self._reports: Dict[str, Tuple[float, Dict[str, Any]]] = {}     # the public report per period, and when it was made
+        # What a passkey is asked to sign: the challenge -> (until when it is good, what for, the page's address)
+        self._challenges: Dict[str, Tuple[float, str, str]] = {}
 
     # -- helpers --------------------------------------------------------
 
@@ -411,10 +425,16 @@ class WebApp:
             return Response.json({
                 "authenticated": authenticated,
                 "password_set": bool(self._password_hash()),
+                # a passkey may sign in here: the sign-in form then offers that too
+                "passkey": bool(self._password_hash() and self._passkeys()),
                 "version": __version__ if authenticated else "",
             }, headers=no_store)
         if path == "/api/login" and request.method == "POST":
             return await self._login(request)
+        if path == "/api/passkey/login" and request.method == "POST":
+            return await self._passkey_login(request)
+        if path == "/api/passkey/options" and request.method == "POST":
+            return await self._passkey_options(request)
         if path == "/api/logout" and request.method == "POST":
             token = request.cookie(COOKIE)
             if token:
@@ -464,6 +484,8 @@ class WebApp:
                 return Response.json(self.sup.liquidation_view(), headers=no_store)
             if path == "/api/screens":
                 return Response.json(self._screens_view(self._pick(wanted)), headers=no_store)
+            if path == "/api/passkeys":
+                return Response.json(self._passkeys_view(), headers=no_store)
             if path == "/api/screen":
                 shot = self._pick(wanted).shots.get(request.query.get("id"))
                 if shot is None:
@@ -473,6 +495,8 @@ class WebApp:
             body = self._body(request)
             if path == "/api/accounts":
                 return Response.json(await self._change_accounts(body), headers=no_store)
+            if path in ("/api/passkey/add", "/api/passkey/remove"):
+                return self._passkey_change(request, body, path.rsplit("/", 1)[1])
             if path == "/api/screens":
                 return Response.json(await self._screens(body), headers=no_store)
             if path == "/api/reset":
@@ -501,6 +525,30 @@ class WebApp:
 
     # -- login ----------------------------------------------------------
 
+    def _sign_in_closed(self, visitor: str) -> Optional[Response]:
+        """Why nobody can sign in right now: too many wrong tries, or no password yet. None if
+        the sign-in is open. (Called with the lock held: see _wrong_password.)"""
+        no_store = [("Cache-Control", "no-store")]
+        # The password was set anew on the server (nijasc-tpm web password): only the owner
+        # can do that, so what was counted against the old one is forgotten. That is the
+        # way out when somebody else's guessing has locked the sign-in.
+        tag = self._tag(self._password_hash())
+        if tag != self._failures_tag:
+            self._failures.clear()
+            self._failures_tag = tag
+        locked = self._locked_for(visitor)
+        if locked:
+            minutes = int(math.ceil(locked / 60))
+            return Response.json(
+                {"error": "Too many wrong passwords. Try again in %d minute%s."
+                          % (minutes, "" if minutes == 1 else "s")},
+                429, no_store + [("Retry-After", str(int(locked)))])
+        if not self._password_hash():
+            return Response.json(
+                {"error": "No password is set yet. On the server run: nijasc-tpm web password"},
+                403, no_store)
+        return None
+
     async def _wrong_password(self, request: Request, password: str, wrong: int = 401) -> Optional[Response]:
         """Check the dashboard password. None if it is right, otherwise the answer that says what
         is wrong. Wrong ones are counted per visitor, and too many of them lock that visitor out
@@ -508,25 +556,10 @@ class WebApp:
         no_store = [("Cache-Control", "no-store")]
         visitor = self._visitor(request)
         async with self._verify_lock:
-            # The password was set anew on the server (nijasc-tpm web password): only the owner
-            # can do that, so what was counted against the old one is forgotten. That is the
-            # way out when somebody else's guessing has locked the sign-in.
-            tag = self._tag(self._password_hash())
-            if tag != self._failures_tag:
-                self._failures.clear()
-                self._failures_tag = tag
-            locked = self._locked_for(visitor)
-            if locked:
-                minutes = int(math.ceil(locked / 60))
-                return Response.json(
-                    {"error": "Too many wrong passwords. Try again in %d minute%s."
-                              % (minutes, "" if minutes == 1 else "s")},
-                    429, no_store + [("Retry-After", str(int(locked)))])
+            closed = self._sign_in_closed(visitor)
+            if closed is not None:
+                return closed
             stored = self._password_hash()
-            if not stored:
-                return Response.json(
-                    {"error": "No password is set yet. On the server run: nijasc-tpm web password"},
-                    403, no_store)
             loop = asyncio.get_running_loop()
             valid = await loop.run_in_executor(None, verify_password, password, stored)
             if not valid:
@@ -546,6 +579,11 @@ class WebApp:
         refused = await self._wrong_password(request, password)
         if refused is not None:
             return refused
+        return self._signed_in(request)
+
+    def _signed_in(self, request: Request) -> Response:
+        """Somebody showed that they are the owner: a session, and its cookie."""
+        no_store = [("Cache-Control", "no-store")]
         stored = self._password_hash()
         now = time.time()
         for key in [key for key, (expires, _tag) in self._sessions.items() if expires < now]:
@@ -560,6 +598,159 @@ class WebApp:
         cookie = "%s=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=%d%s" % (
             COOKIE, token, SESSION_LIFETIME, secure)
         return Response.json({"ok": True}, headers=no_store + [("Set-Cookie", cookie)])
+
+    # -- passkeys (webauthn.py) -------------------------------------------
+    #
+    # A passkey signs in like the password does, and is added by somebody who is signed in
+    # and types the password once more: a session that fell into other hands cannot leave a
+    # key of its own behind. A passkey works at the address it was made at and nowhere else.
+    # Setting a new password on the server removes them all (webcli.set_password).
+
+    def _passkeys(self) -> List[Dict[str, Any]]:
+        """The passkeys that may sign in, as they are kept. What is no passkey is left out."""
+        kept = load_secrets(self.paths).get("passkeys")
+        found = []
+        for entry in kept if isinstance(kept, list) else []:
+            if (isinstance(entry, dict) and isinstance(entry.get("id"), str) and 1 <= len(entry["id"]) <= 1400
+                    and isinstance(entry.get("origin"), str) and webauthn.rp_of(entry["origin"]) is not None
+                    and webauthn.rp_of(entry["origin"]) == entry.get("rp") and webauthn.good_key(entry.get("key"))):
+                found.append(entry)
+        return found[:MAX_PASSKEYS]
+
+    def _passkeys_view(self) -> Dict[str, Any]:
+        def stamp(value: Any) -> Optional[int]:
+            return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else None
+
+        return {"limit": MAX_PASSKEYS, "passkeys": [
+            {"id": entry["id"], "name": _plain_name(entry.get("name")) or "Passkey", "origin": entry["origin"],
+             "added": stamp(entry.get("added")), "used": stamp(entry.get("used"))} for entry in self._passkeys()]}
+
+    @staticmethod
+    def _page(request: Request) -> str:
+        """The address of the page a request was sent from, as the browser states it, if
+        passkeys can be had there at all ("" otherwise)."""
+        origin = request.headers.get("origin", "")
+        return origin if webauthn.rp_of(origin) is not None else ""
+
+    def _challenge(self, kind: str, origin: str) -> str:
+        """Something new for a passkey to sign: good once, for a few minutes, for this page."""
+        now = time.monotonic()
+        for key in [key for key, entry in self._challenges.items() if entry[0] < now]:
+            del self._challenges[key]
+        while len(self._challenges) >= MAX_CHALLENGES:
+            del self._challenges[next(iter(self._challenges))]          # the oldest gives way
+        challenge = webauthn.b64e(secrets_mod.token_bytes(32))
+        self._challenges[challenge] = (now + CHALLENGE_LIFETIME, kind, origin)
+        return challenge
+
+    def _answered(self, client: bytes, kind: str, origin: str) -> bytes:
+        """The challenge a browser says it answered, if it is one that waits: handed out for
+        this, to this page, not long ago, and not answered before."""
+        claimed = webauthn.challenge_of(client)
+        entry = self._challenges.pop(claimed, None) if claimed else None
+        if entry is None or entry[0] < time.monotonic() or entry[1] != kind or entry[2] != origin:
+            raise webauthn.Refused("That took too long. Try again.")
+        return webauthn.b64d(claimed, 128)
+
+    async def _passkey_options(self, request: Request) -> Response:
+        """What the browser hands to the device: to sign in (anybody may ask), or to make a
+        new passkey (only who is signed in and knows the password)."""
+        no_store = [("Cache-Control", "no-store")]
+        body = self._body(request)
+        origin = self._page(request)
+        if not origin:
+            return Response.json({"error": "Passkeys need https (or http://localhost) and an address that is a name."}, 400, no_store)
+        rp_id = webauthn.rp_of(origin)
+        here = [entry for entry in self._passkeys() if entry["origin"] == origin]
+        if body.get("for") == "login":
+            if not self._password_hash() or not here:
+                return Response.json({"error": "No passkey was added for this address. Sign in with the password."}, 404, no_store)
+            return Response.json({"publicKey": {
+                "challenge": self._challenge("login", origin), "rpId": rp_id, "timeout": int(CHALLENGE_LIFETIME * 1000),
+                "userVerification": "required",
+                "allowCredentials": [{"type": "public-key", "id": entry["id"]} for entry in here]}}, headers=no_store)
+        if body.get("for") != "add":
+            return Response.json({"error": "Unknown request."}, 400, no_store)
+        if not self._authenticated(request):
+            return Response.json({"error": "Please log in."}, 401, no_store)
+        password = body.get("password")
+        if not isinstance(password, str) or not password or len(password) > 200:
+            return Response.json({"error": "Type the dashboard password."}, 400, no_store)
+        refused = await self._wrong_password(request, password, wrong=403)
+        if refused is not None:
+            return refused
+        if len(self._passkeys()) >= MAX_PASSKEYS:
+            return Response.json({"error": "There are %d passkeys already. Remove one first." % MAX_PASSKEYS}, 409, no_store)
+        user = load_secrets(self.paths).get("passkey_user")
+        if not isinstance(user, str) or not re.fullmatch(r"[A-Za-z0-9_-]{16,64}", user):
+            user = webauthn.b64e(secrets_mod.token_bytes(16))
+            tunnel_mod.update_secrets(self.paths, passkey_user=user)
+        return Response.json({"publicKey": {
+            "challenge": self._challenge("add", origin), "timeout": int(CHALLENGE_LIFETIME * 1000),
+            "rp": {"id": rp_id, "name": "nijasc-tpm"},
+            "user": {"id": user, "name": "dashboard", "displayName": "nijasc-tpm dashboard"},
+            "pubKeyCredParams": [{"type": "public-key", "alg": algorithm} for algorithm in webauthn.ALGORITHMS],
+            "authenticatorSelection": {"residentKey": "preferred", "userVerification": "required"},
+            "attestation": "none",
+            "excludeCredentials": [{"type": "public-key", "id": entry["id"]} for entry in here]}}, headers=no_store)
+
+    def _passkey_change(self, request: Request, body: Dict[str, Any], what: str) -> Response:
+        """Keep the passkey the browser just made, or remove one. For who is signed in."""
+        no_store = [("Cache-Control", "no-store")]
+        kept = self._passkeys()
+        if what == "remove":
+            left = [entry for entry in kept if entry["id"] != body.get("id")]
+            if len(left) == len(kept):
+                return Response.json({"error": "That passkey is not there any more."}, 404, no_store)
+            tunnel_mod.update_secrets(self.paths, passkeys=left or None)
+            log.warning("dashboard: a passkey was removed")
+            return Response.json(dict(self._passkeys_view(), ok=True), headers=no_store)
+        origin = self._page(request)
+        try:
+            if not origin:
+                raise webauthn.Refused("Passkeys need https (or http://localhost) and an address that is a name.")
+            client = webauthn.b64d(body.get("client"))
+            made = webauthn.registration(client, webauthn.b64d(body.get("attestation")), self._answered(client, "add", origin), origin)
+        except webauthn.Refused as exc:
+            return Response.json({"error": str(exc)}, 400, no_store)
+        if any(entry["id"] == made["id"] for entry in kept):
+            return Response.json({"error": "That passkey is here already."}, 409, no_store)
+        if len(kept) >= MAX_PASSKEYS:
+            return Response.json({"error": "There are %d passkeys already. Remove one first." % MAX_PASSKEYS}, 409, no_store)
+        made.update(origin=origin, name=_plain_name(body.get("name")) or "Passkey %d" % (len(kept) + 1), added=int(time.time()), used=None)
+        tunnel_mod.update_secrets(self.paths, passkeys=kept + [made])
+        log.warning("dashboard: a passkey was added for %s", origin)
+        return Response.json(dict(self._passkeys_view(), ok=True), headers=no_store)
+
+    async def _passkey_login(self, request: Request) -> Response:
+        """Sign in with a passkey. A try that fails counts like a wrong password does."""
+        no_store = [("Cache-Control", "no-store")]
+        body = self._body(request)
+        visitor = self._visitor(request)
+        origin = self._page(request)
+        async with self._verify_lock:
+            closed = self._sign_in_closed(visitor)
+            if closed is not None:
+                return closed
+            kept = self._passkeys()
+            try:
+                if not origin:
+                    raise webauthn.Refused("Passkeys need https (or http://localhost) and an address that is a name.")
+                client = webauthn.b64d(body.get("client"))
+                challenge = self._answered(client, "login", origin)
+                found = next((entry for entry in kept if entry["id"] == body.get("id") and entry["origin"] == origin), None)
+                if found is None:
+                    raise webauthn.Refused("That passkey is not known here.")
+                count = webauthn.assertion(found, client, webauthn.b64d(body.get("device")), webauthn.b64d(body.get("signature"), 1024),
+                                           challenge, origin)
+            except webauthn.Refused as exc:
+                self._failures.append((time.monotonic(), visitor))
+                await asyncio.sleep(0.4)
+                return Response.json({"error": str(exc)}, 401, no_store)
+            found.update(count=count, used=int(time.time()))
+            tunnel_mod.update_secrets(self.paths, passkeys=kept)
+        self._failures = collections.deque((item for item in self._failures if item[1] != visitor), maxlen=400)
+        return self._signed_in(request)
 
     # -- reading --------------------------------------------------------
 

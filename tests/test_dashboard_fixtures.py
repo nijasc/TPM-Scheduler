@@ -166,7 +166,7 @@ class FixtureSet:
 
 
 ONE_ACCOUNT = ("/api/session", "/api/state", "/api/items", "/api/worth", "/api/flipping", "/api/screens", "/api/network", "/api/settings",
-               "/api/tunnel", "/api/account", "/api/tpm-config", "/api/update", "/api/public", "/api/liquidation")
+               "/api/tunnel", "/api/account", "/api/tpm-config", "/api/update", "/api/public", "/api/liquidation", "/api/passkeys")
 
 
 class OneAccount(FixtureSet, WebBase):

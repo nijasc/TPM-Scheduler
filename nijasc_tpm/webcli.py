@@ -72,7 +72,13 @@ def set_password(paths: Paths, ui: UI, *, generate: Optional[bool] = None,
                 raise NoInput("no usable password was entered")
     else:
         password = check_new_password(password)
-    tunnel.update_secrets(paths, password=hash_password(password))
+    # A new password is the lever that locks everything: sessions end with it (they are tied to
+    # it), and passkeys go too. Whoever knew the old password could have added one of their own.
+    kept = tunnel.load_secrets(paths).get("passkeys")
+    tunnel.update_secrets(paths, password=hash_password(password), passkeys=None)
+    if isinstance(kept, list) and kept:
+        ui.note("The %d passkey%s that could sign in to the dashboard %s removed with the old password. "
+                "Add them again under Settings." % (len(kept), "" if len(kept) == 1 else "s", "was" if len(kept) == 1 else "were"))
     return shown
 
 
