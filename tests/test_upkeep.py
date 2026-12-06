@@ -183,6 +183,8 @@ class RunningTests(unittest.IsolatedAsyncioTestCase):
             support.write_panel(paths, "Notch", inventory=data["inventory"], bids={"at": int(time.time()), "items": [bid]})
             await wait_for(lambda: len(self.typed(sup)) >= 4, 10, "a whole round")
             self.assertEqual(self.typed(sup)[:4], ["/nt collect", "/nt sell bought", "/nt bids", "/nt relist"])
+            # the stand-in says that it got a command before it has done it: wait for what the last one does
+            await wait_for(lambda: all(item["status"] == "active" for item in on_disk(paths)["auctions"]["items"]), 5, "the relisting")
             after = on_disk(paths)
             self.assertEqual(after["purse"], 87322384 + 900000)                         # the sold auction was collected
             self.assertEqual(after["bids"]["items"], [])                                # what had ended was claimed
@@ -211,7 +213,7 @@ class RunningTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(json.loads((paths.runtime / "upkeep.json").read_text()), {"sell_inventory": True})
             support.write_panel(paths, "Notch")
             await wait_for(lambda: "/nt sell all" in self.typed(sup), 10, "the inventory to be listed")
-            self.assertFalse(any(item["tag"] == "HYPERION" for item in on_disk(paths)["inventory"]["items"]))
+            await wait_for(lambda: not any(item["tag"] == "HYPERION" for item in on_disk(paths)["inventory"]["items"]), 5, "the Hyperion to be listed")
         # the scheduler is started again: the switch is still on
         self.assertTrue(sup_mod.Supervisor(paths).primary.regular_sell)
         (paths.runtime / "upkeep.json").write_text("{ not json")

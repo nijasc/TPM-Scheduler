@@ -325,8 +325,10 @@ class FlippingApiTests(WebBase):
         # the same in short with every account, for today
         status, state, _ = await self.call("GET", "/api/state")
         flip = state["instances"][0]["flip"]
-        self.assertEqual(sorted(flip), ["flipping", "per_hour", "profit", "seconds"])
+        self.assertEqual(sorted(flip), ["flipping", "measured", "per_hour", "profit", "seconds"])
         self.assertTrue(flip["flipping"])
+        # the flipping time the rate was measured over is never more than all of it
+        self.assertLessEqual(flip["measured"], flip["seconds"] + 1)
         self.assertTrue(state["status"]["flipping"])
         # an unknown period is today; an unknown account is said to be gone
         self.assertEqual((await self.call("GET", "/api/flipping?span=forever"))[1]["span"], "today")
