@@ -33,27 +33,33 @@ jobs:
             exit 1
           fi
 
+  # Building TPM runs other people's code (the install scripts of its dependencies, the
+  # packager): this job can read the repository and nothing else, and keeps no credentials.
   tpm:
     name: Build TPM
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write     # only for the lock file below
+    outputs:
+      lock: ${{ steps.lock.outputs.created }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/build-tpm
-      # package.json was changed and the lock file removed with it: keep the versions
+      # package.json was changed and the lock file removed with it: hand on the versions
       # this build resolved (and proved to start), so that later builds use the same.
-      - name: Commit the lock file if this build created it
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      - name: A lock file this build created
+        id: lock
         run: |
           set -euo pipefail
           if [ -n "$(git status --porcelain tpm/package-lock.json)" ]; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add tpm/package-lock.json
-            git commit -m "build(tpm): lock the dependency versions"
-            git push
+            echo "created=true" >> "$GITHUB_OUTPUT"
           fi
+      - uses: actions/upload-artifact@v7
+        if: steps.lock.outputs.created == 'true'
+        with:
+          name: tpm-lock
+          path: tpm/package-lock.json
+          retention-days: 3
       # The program built from this very commit, to try a change before it is released.
       - uses: actions/upload-artifact@v7
         with:
@@ -61,11 +67,41 @@ jobs:
           path: TPM-rewrite-linux
           retention-days: 14
 
+  # The lock file the build above created is committed by a job of its own: this one may
+  # write to the repository and runs nothing but git.
+  lock:
+    name: Lock TPM's dependency versions
+    needs: tpm
+    if: needs.tpm.outputs.lock == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write     # only for the lock file
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: tpm-lock
+          path: tpm
+      - name: Commit the lock file
+        run: |
+          set -euo pipefail
+          # the one file, and only if it is a lock file at all
+          python3 -I -c 'import json; data = json.load(open("tpm/package-lock.json")); assert isinstance(data.get("lockfileVersion"), int)'
+          if [ -n "$(git status --porcelain tpm/package-lock.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add tpm/package-lock.json
+            git commit -m "build(tpm): lock the dependency versions"
+            git push
+          fi
+
   dashboard:
     name: Dashboard (its script, run)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -91,6 +127,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 22

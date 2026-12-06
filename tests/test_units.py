@@ -913,6 +913,24 @@ class ReleaseToolingTests(unittest.TestCase):
             self.assertIn(needed, release, needed)
         # TPM is attached after the scheduler's archive, so a failed TPM build cannot hold that back.
         self.assertLess(release.index("nijasc-tpm.tar.gz --clobber"), release.index("TPM-rewrite-linux --clobber"))
+        # Building TPM runs other people's code (npm's install scripts, the packager). No job
+        # that does so may write to the repository or to a release, in either workflow, and
+        # none keeps credentials; the packager is a fixed version, not "the newest 6".
+        for name, text in (("release.yml", release), ("ci.yml", (support.REPO / ".github" / "workflows" / "ci.yml").read_text())):
+            jobs = re.split(r"(?m)^  (?=[a-z][a-z-]*:\n)", text[text.index("\njobs:\n"):])[1:]
+            self.assertGreaterEqual(len(jobs), 4, name)
+            for job in jobs:
+                title = job.split(":", 1)[0]
+                if "uses: ./.github/actions/build-tpm" in job or "npm " in job or "npx " in job:
+                    self.assertNotIn(": write", job, "%s: the job %s builds and can write" % (name, title))
+                    self.assertIn("persist-credentials: false", job, "%s: the job %s keeps credentials" % (name, title))
+                if ": write" in job:
+                    for never in ("npm ", "npx ", "build-tpm", "node "):
+                        self.assertNotIn(never, job, "%s: the job %s can write and runs %s" % (name, title, never.strip()))
+        self.assertRegex(release, r"(?m)^permissions:\n  contents: read\n")           # nothing may write unless its job says so
+        self.assertEqual(release.count("contents: write"), 2)                          # the release itself, and attaching TPM
+        self.assertIn("needs: [release, build]", release)
+        self.assertIn("uses: actions/download-artifact@v8", release)
         # Nothing is released unless TPM built: its build is a job of its own that the release waits for.
         self.assertIn("  release:\n    needs: tpm\n", release)
         gate = release[release.index("  tpm:\n"):release.index("  release:\n")]
@@ -924,6 +942,7 @@ class ReleaseToolingTests(unittest.TestCase):
         for needed in ["working-directory: tpm", "npm ci", "--targets node22-linux-x64", "TPM-rewrite-linux",
                        "Trying to log into nijasc_ci_smoke"]:
             self.assertIn(needed, build, needed)
+        self.assertRegex(build, r"npx --yes @yao-pkg/pkg@\d+\.\d+\.\d+ ")               # one version, named in full
         # The build must work without tpm/package-lock.json too (it is removed whenever the
         # dependencies change): nothing in it may require that file.
         self.assertNotIn("cache-dependency-path", build)

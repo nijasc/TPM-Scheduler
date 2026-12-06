@@ -58,7 +58,7 @@ runs:
       run: |
         set -euo pipefail
         # Compressed: uncompressed the program is about 335 MB, and every scheduler downloads it.
-        npx --yes @yao-pkg/pkg@6 . --targets node22-linux-x64 --compress GZip --output "$GITHUB_WORKSPACE/TPM-rewrite-linux"
+        npx --yes @yao-pkg/pkg@6.26.3 . --targets node22-linux-x64 --compress GZip --output "$GITHUB_WORKSPACE/TPM-rewrite-linux"
         ls -l "$GITHUB_WORKSPACE/TPM-rewrite-linux"
         echo "path=$GITHUB_WORKSPACE/TPM-rewrite-linux" >> "$GITHUB_OUTPUT"
 

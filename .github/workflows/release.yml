@@ -15,6 +15,12 @@
 # release without the TPM program (2.2.0, 2.3.0, 2.8.0 and 2.9.0 were such) is worse
 # than a release one push later: merging the release PR while the build is broken
 # leaves the release waiting, and the next push that builds publishes it.
+#
+# Who may write: building TPM runs other people's code (the install scripts of its
+# dependencies, the packager). The jobs that build can read the repository and nothing
+# else, and keep no credentials. The two jobs that can write (the release itself, and
+# attaching TPM) run none of that code: a dependency that turned bad cannot change a
+# release that every scheduler then downloads and starts.
 name: Release
 
 on:
@@ -22,9 +28,7 @@ on:
     branches: [main]
 
 permissions:
-  contents: write
-  issues: write
-  pull-requests: write
+  contents: read
 
 concurrency:
   group: release
@@ -39,11 +43,20 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/build-tpm
 
   release:
     needs: tpm
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    outputs:
+      created: ${{ steps.release.outputs.release_created }}
+      tag: ${{ steps.release.outputs.tag_name }}
     steps:
       - uses: googleapis/release-please-action@v5
         id: release
@@ -52,6 +65,7 @@ jobs:
         if: ${{ steps.release.outputs.release_created }}
         with:
           ref: ${{ steps.release.outputs.tag_name }}
+          persist-credentials: false
 
       - name: Attach the program archive
         if: ${{ steps.release.outputs.release_created }}
@@ -66,18 +80,47 @@ jobs:
           # The archive has to install and start before anybody is offered it.
           tar -xzf nijasc-tpm.tar.gz
           python3 -I "nijasc-tpm-${TAG#v}/nijasc-tpm" --version | grep -F "${TAG#v}"
-          gh release upload "$TAG" nijasc-tpm.tar.gz --clobber
+          gh release upload "$TAG" nijasc-tpm.tar.gz --clobber --repo "$GITHUB_REPOSITORY"
 
-      - name: Build TPM
-        if: ${{ steps.release.outputs.release_created }}
-        uses: ./.github/actions/build-tpm
+  # Built a second time, from the tag, so that what is attached is exactly what was tagged.
+  # By a job that can only read: see "Who may write" at the top.
+  build:
+    name: TPM for the release
+    needs: release
+    if: ${{ needs.release.outputs.created }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release.outputs.tag }}
+          persist-credentials: false
+      - uses: ./.github/actions/build-tpm
+      - uses: actions/upload-artifact@v7
+        with:
+          name: TPM-for-the-release
+          path: TPM-rewrite-linux
+          retention-days: 3
+          if-no-files-found: error
 
-      # Built a second time, from the tag, so that what is attached is exactly what was
-      # tagged. Schedulers pick it up by themselves before the next start of TPM; until
-      # it is attached they keep the TPM they have.
+  # Schedulers pick TPM up by themselves before its next start; until it is attached they
+  # keep the TPM they have. This job takes the program the job above built and runs nothing.
+  attach:
+    name: Attach TPM
+    needs: [release, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: TPM-for-the-release
       - name: Attach TPM
-        if: ${{ steps.release.outputs.release_created }}
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ steps.release.outputs.tag_name }}
-        run: gh release upload "$TAG" TPM-rewrite-linux --clobber
+          TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          ls -l TPM-rewrite-linux
+          gh release upload "$TAG" TPM-rewrite-linux --clobber --repo "$GITHUB_REPOSITORY"
