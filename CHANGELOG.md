@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.22.1](https://github.com/nijasc/TPM-Scheduler/compare/v2.22.0...v2.22.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* a line from outside cannot pose as one of the bot's own ([d290d9f](https://github.com/nijasc/TPM-Scheduler/commit/d290d9f134d3ee648bd7d972808531f9bfd40c03))
+* secrets the scheduler knows are taken out of the console ([d290d9f](https://github.com/nijasc/TPM-Scheduler/commit/d290d9f134d3ee648bd7d972808531f9bfd40c03))
+* **tpm:** what another Coflnet user writes is printed as one line ([74af13f](https://github.com/nijasc/TPM-Scheduler/commit/74af13fadac20bb51c190c1b9f59612ef4b4cf67))
+
 ## [2.22.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.21.2...v2.22.0) (2026-12-06)
 
 
