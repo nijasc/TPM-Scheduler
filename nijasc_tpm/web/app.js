@@ -1143,10 +1143,14 @@
     const listed = [fmt.plural(money.listed_count, 'auction')];
     if (money.sold_count) listed.push(fmt.coins(money.sold) + ' to collect');
     if (money.expired_count) listed.push(money.expired_count + ' expired');
+    // coins that are bid are out of the purse and not lost: they stand with what is on the auction house
+    const bid = money.bid_coins || 0;
+    if (bid) listed.push(fmt.coins(bid) + ' bid');
+    const there = money.listed + money.sold + money.expired + bid;
     return h('div', { class: 'grid cols-3 tight' },
       statTile('Purse', 'wallet', coinsOrDash(money.purse), purseSub, money.purse === null ? null : fmt.int(money.purse) + ' coins'),
-      statTile('On auction', 'tag', fmt.coins(money.listed + money.sold + money.expired), listed.join(' \u00b7 '), fmt.int(money.listed + money.sold + money.expired) + ' coins asked'),
-      statTile('Total', 'coins', fmt.coins(money.total), 'purse + auctions', fmt.int(money.total) + ' coins, if everything on the auction house sells as priced'));
+      statTile('On auction', 'tag', fmt.coins(there), listed.join(' \u00b7 '), fmt.int(there) + ' coins' + (bid ? ': asked for the auctions, and bid on others' : ' asked')),
+      statTile('Total', 'coins', fmt.coins(money.total), bid ? 'purse + auctions + bids' : 'purse + auctions', fmt.int(money.total) + ' coins, if everything on the auction house sells as priced'));
   }
 
   async function loadItems() {

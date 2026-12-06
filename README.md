@@ -236,7 +236,7 @@ TPM writes down what it has every quarter of a minute, and the dashboard shows i
 | Purse | The scoreboard |
 | Inventory | The items the bot carries. Each gets Coflnet's price for it (looked up one at a time, kept for half an hour) |
 | Auction house | The account's own auctions as *Manage Auctions* shows them. The bot looks after joining, every 30 minutes (`panelRefreshMinutes` in the TPM config, `0` = never by itself) and when you press **Refresh**; what it lists, sells and collects in between is added as it happens |
-| Total worth | Purse + asking prices of the running and expired auctions + sold auctions not collected yet. It is what there would be if everything on the auction house sold as priced, not a promise. The inventory is shown with Coflnet's prices but is not part of the total: what lies there is not on offer |
+| Total worth | Purse + asking prices of the running and expired auctions + sold auctions not collected yet + the coins that are bid on auctions that are not claimed yet (they are out of the purse and come back as coins or as the item). It is what there would be if everything on the auction house sold as priced, not a promise. The inventory is shown with Coflnet's prices but is not part of the total: what lies there is not on offer |
 | Flip settings | What Coflnet reports for the connection: minimum profit, finders, the lists and the rest |
 
 The buttons type a command into TPM's console, the same you could type yourself:

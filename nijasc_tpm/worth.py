@@ -1,7 +1,7 @@
 """What the accounts are worth, over time.
 
 The total worth the dashboard shows (the purse plus everything on the auction house at
-its asking price) is written down every ten minutes while a bot is online. What lies
+its asking price, plus the coins that are bid) is written down every ten minutes while a bot is online. What lies
 in the inventory is kept next to it but is not part of the sum. Two days are kept at that
 resolution, after that one sample an hour for ninety days. The Overview draws them
 as a line: a bot that buys a lot and sells little shows up there long before the
@@ -127,7 +127,9 @@ class History:
         parts = [_coins(totals.get(key)) for key in ("listed", "sold", "expired")]
         if purse is None or any(part is None for part in parts):
             return False            # not all of it is known: no sample rather than one that is too low
-        auctions = sum(part or 0 for part in parts)
+        # on the auction house: what is asked for the account's own auctions, and the coins it
+        # bid on other people's (they are out of the purse until the auction is claimed)
+        auctions = sum(part or 0 for part in parts) + (_coins(totals.get("bid_coins")) or 0)
         sample = {"t": int(now), "total": purse + auctions, "purse": purse,
                   "auctions": auctions, "inventory": _coins(totals.get("inventory")) or 0}
         self.samples.append(sample)  # type: ignore[arg-type]

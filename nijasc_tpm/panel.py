@@ -265,12 +265,16 @@ def totals(view: Dict[str, Any]) -> Dict[str, Any]:
     expired    asking prices of expired auctions (the items are still the account's)
     inventory  Coflnet's prices of the items in the inventory that can be sold (shown, not summed)
     total      purse and everything on the auction house: what there would be if all of it
-               sold as priced. The inventory is not part of it: what lies there is not on
-               offer, and its price is Coflnet's guess rather than something the bot asked for.
+               sold as priced, and the coins that are bid (bid_coins). The inventory is not
+               part of it: what lies there is not on offer, and its price is Coflnet's guess
+               rather than something the bot asked for.
+    bid_coins  the coins the account has put on auctions that are not claimed yet: they are
+               out of the purse, and come back as coins or as the item. A bid that was beaten
+               is left out: what was bid there is not what the menu shows.
     unpriced   sellable inventory items whose price is still being looked up
     bids       what the items the account bid on would sell for (Coflnet's price). Where that
-               is not known yet, the bid itself: those coins come back or turn into the item.
-               Not part of the total either: nothing of it is the account's yet.
+               is not known yet, the bid itself. That is what selling out would raise; the
+               total counts the coins that were bid instead (bid_coins).
     """
     auctions = (view.get("auctions") or {}).get("items") or []
     inventory = (view.get("inventory") or {}).get("items") or []
@@ -295,8 +299,9 @@ def totals(view: Dict[str, Any]) -> Dict[str, Any]:
         "bids": sum(item["value"] if item["value"] is not None else (item["price"] or 0) for item in bids),
         "bids_count": len(bids),
         "bids_known": view.get("bids") is not None,
+        "bid_coins": sum(item["price"] or 0 for item in bids if item["mine"] is not False),
     }
-    result["total"] = (result["purse"] or 0) + result["listed"] + result["sold"] + result["expired"]
+    result["total"] = (result["purse"] or 0) + result["listed"] + result["sold"] + result["expired"] + result["bid_coins"]
     return result
 
 
@@ -314,7 +319,7 @@ def overview(saved_data: Path, names: Sequence[str], now: Optional[float] = None
 
 
 SUMMED = ("listed", "listed_count", "sold", "sold_count", "expired", "expired_count",
-          "inventory", "inventory_count", "unpriced", "total", "bids", "bids_count")
+          "inventory", "inventory_count", "unpriced", "total", "bids", "bids_count", "bid_coins")
 
 
 def merged(views: Sequence[Dict[str, Any]]) -> Dict[str, Any]:

@@ -1132,7 +1132,12 @@ class PanelTests(unittest.TestCase):
                          [("Hyperion", "active", 1000, True, 900000, True), ("Stick", "ended", 868, None, None, False)])
         # what it would sell for where Coflnet has a price, the bid itself where it has none yet
         self.assertEqual((view["totals"]["bids"], view["totals"]["bids_count"], view["totals"]["bids_known"]), (900000 + 868, 2, True))
-        self.assertEqual(view["totals"]["total"], 87322384 + 1250000 + 900000 + 2000000)       # not part of the worth
+        # the coins that are bid are out of the purse and still the account's: they count towards its worth
+        self.assertEqual(view["totals"]["bid_coins"], 1000 + 868)
+        self.assertEqual(view["totals"]["total"], 87322384 + 1250000 + 900000 + 2000000 + 1868)
+        beaten = dict(bid, slot=12, uuid="cccc1111-2222", price=5_000_000, mine=False)       # somebody bid more: what was bid there is not known
+        support.write_panel(self.paths, "Notch", at=self.now, bids={"at": self.now, "items": [bid, beaten]})
+        self.assertEqual(panel.read(self.paths.saved_data, "Notch", self.now)["totals"]["bid_coins"], 1000)
         # only a clear "true" is a hold; a list of bids that is no list is none
         for hold in ("yes", 1, None, [True]):
             support.write_panel(self.paths, "Notch", at=self.now, hold=hold, bids="many")
@@ -1183,7 +1188,7 @@ class PanelTests(unittest.TestCase):
             "purse": 87322384, "listed": 1250000, "listed_count": 1, "sold": 900000, "sold_count": 1,
             "expired": 2000000, "expired_count": 1, "inventory": 880000000, "inventory_count": 2, "unpriced": 1,
             "auctions_known": True, "total": 87322384 + 1250000 + 900000 + 2000000,                   # without the inventory
-            "bids": 0, "bids_count": 0, "bids_known": False})                                         # TPM has not looked at its bids
+            "bids": 0, "bids_count": 0, "bids_known": False, "bid_coins": 0})                         # TPM has not looked at its bids
         # "unpriced" is about prices that are still being looked up; an item Coflnet has no price for is not waiting
         self.assertEqual([item["priced"] for item in view["inventory"]["items"]], [True, True, False, True])
         data = support.panel_data(at=self.now)
@@ -1334,6 +1339,11 @@ class WorthTests(unittest.TestCase):
             self.assertFalse(book.add(broken, start + 99999), broken)
         self.assertTrue(book.add(whole, start + 1200))
         self.assertEqual(book.samples[-1], {"t": int(start) + 1200, "total": 11, "purse": 5, "auctions": 6, "inventory": 0})
+        # coins that are bid are out of the purse and on the auction house: they count with the auctions
+        self.assertTrue(book.add(dict(whole, bid_coins=100), start + 1800))
+        self.assertEqual(book.samples[-1], {"t": int(start) + 1800, "total": 111, "purse": 5, "auctions": 106, "inventory": 0})
+        self.assertTrue(book.add(dict(whole, bid_coins="many"), start + 2400))      # nonsense there is no bid, not no sample
+        self.assertEqual(book.samples[-1]["total"], 11)
         again = worth.History(self.path)
         self.assertEqual(again.samples, book.samples)
         self.assertEqual(again.view()["samples"], book.samples)
