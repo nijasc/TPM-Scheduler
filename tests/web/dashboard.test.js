@@ -516,6 +516,50 @@ test('an account says where it is in the game: its island, the hub, a lobby, lim
     });
 });
 
+test('the Coflnet page says what became of the flips of the last hour, and why none was bought', async () => {
+    await withDashboard('one', {}, async (dashboard) => {
+        await dashboard.open('Coflnet');
+        const state = JSON.parse(JSON.stringify(ANSWERS.one['/api/state']));
+        const card = () => Array.from(dashboard.document.querySelectorAll('.card')).find((box) => box.textContent.includes('Flips in the last'));
+        const rows = () => {
+            const found = {};
+            for (const term of card().querySelectorAll('dt')) found[term.textContent] = term.nextElementSibling.textContent;
+            return found;
+        };
+        const show = async (flow) => {
+            state.status.flow = Object.assign({ offered: 0, blocked: 0, bought: 0, lost: 0, busy: 0, away: 0, poor: 0, minutes: 60 }, flow);
+            dashboard.push('state', state);
+            await pause(40);
+        };
+        // an hour of flipping: every count in a row, and the rare ones only where there are any
+        await show({ offered: 40, blocked: 1350, bought: 3, lost: 30, busy: 4, poor: 1 });
+        dashboard.says('Flips in the last hour');
+        assert.deepStrictEqual(rows(), { 'Sent by Coflnet': '40', 'Blocked by your settings': '1,350', 'Bought': '3', 'Somebody else was faster': '30',
+            'Came while the bot was busy': '4', 'Not enough coins': '1' });
+        assert.strictEqual(card().querySelector('p'), null, 'something was bought: there is nothing to explain');
+        // the scheduler started a quarter of an hour ago: the card says how much it counted
+        await show({ offered: 2, bought: 1, minutes: 15 });
+        dashboard.says('Flips in the last 15 minutes');
+        assert.deepStrictEqual(Object.keys(rows()), ['Sent by Coflnet', 'Blocked by your settings', 'Bought', 'Somebody else was faster']);
+        // nothing was bought: the card says what the numbers mean
+        await show({ blocked: 500 });
+        dashboard.says('your settings blocked every one of them');
+        await show({});
+        dashboard.says('Coflnet sent no flips');
+        await show({ offered: 10, lost: 8 });
+        dashboard.says('Others were faster');
+        await show({ offered: 10, busy: 3, away: 3 });
+        dashboard.says('Most flips came while the bot was doing something else');
+        await show({ offered: 10, lost: 1, poor: 2 });
+        dashboard.says('The purse was too small');
+        // too early to say anything
+        await show({ minutes: 5 });
+        assert.strictEqual(card().querySelector('p'), null);
+        await show({ minutes: 0 });
+        dashboard.says('Counted from now on');
+    });
+});
+
 test('a step of the upkeep that keeps failing in the game is told on the first page', async () => {
     const trouble = [{ account: 'Notch', step: 'bids', times: 3, text: 'Could not look at the bids: "Some Menu" opened instead of the list of bids', at: 1800000000 }];
     for (const set of ['one', 'two']) {

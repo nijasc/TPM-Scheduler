@@ -194,8 +194,9 @@ small row below it.
   - *Accounts*: add or remove accounts; and per account its Minecraft name, Discord ID and
     webhooks, and the Coflnet session (replace it to reuse a linked account, or reset it).
   - *TPM config*: every TPM setting as a form, or the whole file as text.
-  - *Coflnet*: connection, plan, the flip settings Coflnet uses, and which account has which
-    plan. See [Coflnet plans](#coflnet-plans-across-accounts).
+  - *Coflnet*: connection, plan, the flip settings Coflnet uses, what became of the flips of
+    the last hour, and which account has which plan. See [why no flips arrive](#why-no-flips-arrive)
+    and [Coflnet plans](#coflnet-plans-across-accounts).
   - *Danger zone*: reset what was collected. See [resetting data](#resetting-data).
 - Buttons for **restart**, **pause** and **resume**, and the Microsoft sign-in code when one is
   needed. **Update** does what `update.sh` does: it installs the newest nijasc-tpm if there is
@@ -505,6 +506,27 @@ It is read off the scoreboard TPM writes down every quarter of a minute for the
 [screenshots](#screenshots), so it can be that much behind. SkyBlock's scoreboard has a line
 with the area, a lobby has a scoreboard of its own, and limbo has none and says so in the chat.
 Where none of that is there (between two servers, or not in the game) nothing is shown.
+
+### Why no flips arrive
+
+A bot can be online for an hour and buy nothing. *Settings > Coflnet* has the numbers that say
+why, for the last hour:
+
+| Row | What it counts |
+| --- | --- |
+| Sent by Coflnet | Flips that passed your settings and reached the bot |
+| Blocked by your settings | Coflnet's own count of flips it found and your filters, blacklist or minimum profit kept back |
+| Bought | Purchases |
+| Somebody else was faster | The auction was gone when the bot opened it. The [Network tab](#what-the-network-tab-measures) says what holds the bot back |
+| Came while the bot was busy | It was listing, collecting or in a menu; such a flip is tried afterwards and is mostly gone by then |
+| Came while it was on its way | Not on its island yet, or still getting ready after a start |
+| Not enough coins | The purse was too small for the price |
+
+The last three only show when they are not zero. When nothing was bought, a sentence below
+says what the numbers mean ("your settings blocked every one of them"). Everything is counted
+from lines TPM, Coflnet and the game print anyway: nothing is asked of the bot for it. The count
+is kept in memory and starts over with the scheduler; until an hour has passed the card says how
+many minutes it covers.
 
 ### Coflnet plans across accounts
 

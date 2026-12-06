@@ -942,6 +942,7 @@
     const columns = keyed(view, 'columns', 0, () => h('div', { class: 'grid cols-2 halves' }, h('div', { class: 'stack', dataset: { key: 'left' } }), h('div', { class: 'stack', dataset: { key: 'right' } })));
     const [left, right] = columns.children;
     keyed(left, 'cofl', [stats.cofl, st.state], () => coflCard(stats.cofl));
+    keyed(left, 'flow', st.flow || null, () => (st.flow ? flowCard(st.flow) : h('div', { hidden: true })));
     keyed(right, 'flipsettings', st.cofl_settings ? [st.cofl_settings.main, st.cofl_settings.whitelist, st.cofl_settings.blacklist, st.cofl_settings.account] : null,
       () => (st.cofl_settings ? coflSettingsCard(st.cofl_settings)
         : card('Flip settings', null, h('div', { class: 'empty', text: 'Coflnet sends them once an account is connected.' }))));
@@ -1653,6 +1654,38 @@
       cofl.until ? h('dt', { text: 'Valid until' }) : null, cofl.until ? h('dd', { text: cofl.until }) : null,
       h('dt', { text: 'Account' }), h('dd', null, badge(linked, linked === 'Linked' ? 'ok' : linked === 'Not linked' ? 'warn' : 'outline'))),
       coflVerifyNote(cofl)), { footer });
+  }
+
+  /* What became of the flips of the last hour: how many Coflnet sent, how many the account's
+     own settings blocked, how many were bought, and why the others were not. A bot that is
+     online and buys nothing explains itself here. */
+  function flowNote(flow) {
+    if (flow.minutes < 15 || flow.bought) return '';
+    if (!flow.offered) {
+      return flow.blocked ? 'Coflnet found flips, and your settings blocked every one of them.'
+        : 'Coflnet sent no flips. That is usual for a while at a time, and all the time without a paid plan.';
+    }
+    if (flow.lost * 2 >= flow.offered) return 'Others were faster. The Network page shows what holds the bot back.';
+    if ((flow.busy + flow.away) * 2 >= flow.offered) return 'Most flips came while the bot was doing something else.';
+    if (flow.poor) return 'The purse was too small for what came.';
+    return '';
+  }
+
+  function flowCard(flow) {
+    const title = flow.minutes >= 60 ? 'Flips in the last hour' : 'Flips in the last ' + fmt.plural(flow.minutes, 'minute');
+    if (!flow.minutes) return card('Flips in the last hour', null, h('div', { class: 'empty', text: 'Counted from now on: what Coflnet sends, what your settings block and what is bought.' }));
+    const row = (label, value, title) => [h('dt', { text: label, title: title }), h('dd', { class: 'tabular', text: fmt.int(value) })];
+    const rows = [
+      row('Sent by Coflnet', flow.offered, 'Flips that passed your settings and reached the bot'),
+      row('Blocked by your settings', flow.blocked, 'What Coflnet itself counts: flips it found that your filters, blacklist or minimum profit kept back'),
+      row('Bought', flow.bought),
+      row('Somebody else was faster', flow.lost, 'The auction was gone when the bot opened it'),
+    ];
+    if (flow.busy) rows.push(row('Came while the bot was busy', flow.busy, 'It was listing, collecting or in a menu. Such a flip is tried afterwards, and is mostly gone by then.'));
+    if (flow.away) rows.push(row('Came while it was on its way', flow.away, 'Not on its island yet, or still getting ready after a start'));
+    if (flow.poor) rows.push(row('Not enough coins', flow.poor, 'The purse was too small for the price'));
+    const note = flowNote(flow);
+    return card(title, null, h('div', { class: 'stack' }, h('dl', { class: 'kv' }, rows), note ? h('p', { class: 'muted small', text: note }) : null));
   }
 
   function tunnelRows(tunnel) {
