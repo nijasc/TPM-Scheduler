@@ -366,15 +366,6 @@ of them in the README.
 
 Effort S. No risk.
 
-### 37. A root setup into somebody else's folder
-
-`nijasc-tpm setup --run-as NAME` as root takes that user's home folder for the bot. If the
-folder is a link the user made to an empty folder of root's, root hands that folder over. It
-needs a local user who plans for it; the fix is to refuse a home that is a link when root sets
-up for another user.
-
-Effort S. No risk.
-
 ---
 
 ## Built from the last list

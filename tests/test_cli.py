@@ -404,6 +404,33 @@ class GuidedSetupTests(CliBase):
         self.assertIn("The dashboard is off", self.cli("web").stdout)
 
 
+class LinkedHomeTests(unittest.TestCase):
+    """Root setting the bot up for another user does not follow a link that user made: the
+    folder behind it is handed over, and it could be an empty folder of root's."""
+
+    def setUp(self):
+        self.root = support.make_home("link")
+
+    def tearDown(self):
+        support.cleanup(self.root)
+
+    def test_a_link_in_a_folder_that_is_not_roots_is_found(self):
+        from nijasc_tpm import wizard
+
+        real = self.root / "real"
+        (real / "deeper").mkdir(parents=True)
+        self.assertIsNone(wizard.user_made_link(real))
+        self.assertIsNone(wizard.user_made_link(real / "deeper" / "not-there-yet"))
+        os.symlink(str(real), str(self.root / "bot"))
+        self.assertEqual(wizard.user_made_link(self.root / "bot"), self.root / "bot")
+        self.assertEqual(wizard.user_made_link(self.root / "bot" / "deeper"), self.root / "bot")       # also when it is on the way
+        os.symlink("/etc", str(self.root / "elsewhere"))
+        self.assertEqual(wizard.user_made_link(self.root / "elsewhere" / "tmpfiles.d"), self.root / "elsewhere")
+        # what root itself linked is fine: its folders are nobody else's to change
+        self.assertIsNone(wizard.user_made_link(Path("/")))
+        self.assertIsNone(wizard.user_made_link(Path("/usr/bin")))
+
+
 class FakeSystemdTests(CliBase):
     """The systemd user-service path, with stand-ins for systemctl and loginctl."""
 

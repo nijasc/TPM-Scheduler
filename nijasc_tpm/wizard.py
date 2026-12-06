@@ -120,6 +120,21 @@ def _read_json_files(folder: Path, limit: int = 300) -> Dict[str, bytes]:
     return found
 
 
+def user_made_link(path: Path) -> Optional[Path]:
+    """The first symbolic link on the way to ``path`` that lies in a folder which does not
+    belong to root, or None. (Links root made, such as /var on some systems, are fine.)"""
+    current = Path(path.anchor)
+    for part in path.parts[1:]:
+        candidate = current / part
+        try:
+            if candidate.is_symlink() and os.lstat(str(current)).st_uid != 0:
+                return candidate
+        except OSError:
+            return None
+        current = candidate
+    return None
+
+
 class Wizard:
     def __init__(self, options: Options, ui: UI):
         self.o = options
@@ -352,6 +367,15 @@ class Wizard:
                 home = user_default_home()
             self.user = fsutil.username_of(os.getuid())
             self.paths = Paths(home)
+        # Root setting the bot up for somebody else does not follow a link that somebody else
+        # made: the folder below is handed over to that user, and a link in the user's own home
+        # could point it at an empty folder of root's.
+        if os.geteuid() == 0 and self.user != "root":
+            planted = user_made_link(Path(os.path.abspath(str(self.paths.home))))
+            if planted is not None:
+                raise SetupError(
+                    "%s is a link that was not made by root. The setup does not follow it as root: "
+                    "name the folder it points to with --home, or remove the link." % planted)
         # Work with the real location (no symlink surprises) and refuse folders
         # that already hold something else: the bot folder is taken over completely.
         home = Path(os.path.realpath(str(self.paths.home)))
