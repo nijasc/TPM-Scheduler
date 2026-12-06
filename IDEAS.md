@@ -295,6 +295,24 @@ program and the logs), keep the last seven, and offer the newest as a download u
 Effort S. The archive contains the login, so it must be written with the same rights as the
 folder and never leave the machine by itself.
 
+### 29. The Network charts show the period that is chosen
+
+A line chart runs from its first measurement to its last. With "Last 2 hours" chosen and one
+measurement taken, both ends of the axis read the same minute and the chart is a dot at its
+left edge. Let the axis be the chosen period instead (two hours, a day): a new install shows
+where its first values lie in it, and a gap in the measuring shows as a gap.
+
+Effort S. No risk.
+
+### 30. One way to write coins
+
+"900.0M" stands next to "900K" and "1.20B": below 10M a number has two decimals, above it one,
+whatever it needs. Three significant digits everywhere ("900M", "87.3M", "4.15M") would read
+more evenly. It changes the largest numbers on the page ("166.6M" becomes "167M"), so it is a
+matter of what you want to see; the exact figure stays in the tooltip either way.
+
+Effort S. No risk.
+
 ---
 
 ## Built from the last list
@@ -324,5 +342,6 @@ For the record, what was on this list before and exists now:
 - **The booster cookie**: the next one is got while the last still runs, and an account
   without one says "Action required".
 - Every page is opened in a real browser before a release, at the size of a desktop and of a
-  phone, and its layout measured.
+  phone, and its layout measured; the pictures are kept on the branch `dashboard-pages`, and
+  were looked at page by page once, which found and fixed some forty faults of placement.
 - The dashboard's script is run before every release (in jsdom, against recorded answers).
