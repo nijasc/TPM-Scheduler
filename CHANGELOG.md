@@ -1,5 +1,43 @@
 # Changelog
 
+## [2.25.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.24.0...v2.25.0) (2026-12-06)
+
+
+### Features
+
+* **dashboard:** a Leaderboard tab with the best flips, items and accounts ([6833a15](https://github.com/nijasc/TPM-Scheduler/commit/6833a15a899afb2227a4a78fde39eaad8b7ed27f))
+* **dashboard:** a switch records the game's menus, and a button downloads them ([4d51728](https://github.com/nijasc/TPM-Scheduler/commit/4d5172832f033b2ca09bc50c75e073920748fcfa))
+* **dashboard:** a total that is not of this moment says so ([bd597b1](https://github.com/nijasc/TPM-Scheduler/commit/bd597b1130d459f0288893e7def11b45b1e08f38))
+* **stats:** the best flips, items and days are kept for a leaderboard ([3bcf94d](https://github.com/nijasc/TPM-Scheduler/commit/3bcf94dc064f6a00a5b064842cc619a2c6635345))
+* the game's menus are recorded with one request and handed out as one archive ([a6e833b](https://github.com/nijasc/TPM-Scheduler/commit/a6e833b67ff8805eb15ba8e6fffe57cfc506180b))
+
+
+### Bug Fixes
+
+* **dashboard:** "1,500k" is asked for again instead of being read as 1,500 coins ([5c49924](https://github.com/nijasc/TPM-Scheduler/commit/5c499243126a0716d97915db5b2e0e2f5e62c977))
+* **dashboard:** a button pressed right after typing an amount is pressed ([27406e4](https://github.com/nijasc/TPM-Scheduler/commit/27406e44afc913156abf792deee4ef618c55f7e2))
+* **dashboard:** a page that could not be loaded says so and offers to try again ([5c49924](https://github.com/nijasc/TPM-Scheduler/commit/5c499243126a0716d97915db5b2e0e2f5e62c977))
+* **dashboard:** a page that lost the server asks again until it answers ([5c49924](https://github.com/nijasc/TPM-Scheduler/commit/5c499243126a0716d97915db5b2e0e2f5e62c977))
+* **dashboard:** a picture asked for under another account is not shown under this one ([5c49924](https://github.com/nijasc/TPM-Scheduler/commit/5c499243126a0716d97915db5b2e0e2f5e62c977))
+* **dashboard:** a question starts with the cursor on Cancel, keeps the keyboard inside and takes Enter in its field ([5c49924](https://github.com/nijasc/TPM-Scheduler/commit/5c499243126a0716d97915db5b2e0e2f5e62c977))
+* **dashboard:** a switch the server refused goes back to what is ([5c49924](https://github.com/nijasc/TPM-Scheduler/commit/5c499243126a0716d97915db5b2e0e2f5e62c977))
+* **dashboard:** an account is shown only once the server has answered for it ([5c49924](https://github.com/nijasc/TPM-Scheduler/commit/5c499243126a0716d97915db5b2e0e2f5e62c977))
+* **dashboard:** changing the account forgets what was loaded for the one before ([27406e4](https://github.com/nijasc/TPM-Scheduler/commit/27406e44afc913156abf792deee4ef618c55f7e2))
+* **dashboard:** Enter in a question's first field goes to the next one, not to the answer ([27406e4](https://github.com/nijasc/TPM-Scheduler/commit/27406e44afc913156abf792deee4ef618c55f7e2))
+* **dashboard:** on a phone the three figures of an account stand on one line ([7cabdf8](https://github.com/nijasc/TPM-Scheduler/commit/7cabdf88f862d61ca05f748d318246b28e54973c))
+* **dashboard:** the console empties its field when Enter is pressed, and keeps its filter ([5c49924](https://github.com/nijasc/TPM-Scheduler/commit/5c499243126a0716d97915db5b2e0e2f5e62c977))
+* **dashboard:** the menus card asks again when the page is opened, and the Items page says "not online" too ([27406e4](https://github.com/nijasc/TPM-Scheduler/commit/27406e44afc913156abf792deee4ef618c55f7e2))
+* **dashboard:** the Microsoft code is not repeated in the account's row under the alert that has it ([7cabdf8](https://github.com/nijasc/TPM-Scheduler/commit/7cabdf88f862d61ca05f748d318246b28e54973c))
+* **dashboard:** the sign-in button is not left switched off when the session cookie was not kept ([27406e4](https://github.com/nijasc/TPM-Scheduler/commit/27406e44afc913156abf792deee4ef618c55f7e2))
+* **dashboard:** the sign-in form is not emptied by requests that come back late ([5c49924](https://github.com/nijasc/TPM-Scheduler/commit/5c499243126a0716d97915db5b2e0e2f5e62c977))
+* **dashboard:** the theme button, a renamed account and the passkeys card no longer empty the forms on the page ([5c49924](https://github.com/nijasc/TPM-Scheduler/commit/5c499243126a0716d97915db5b2e0e2f5e62c977))
+* **security:** a new password ends every sign-in that was under way ([3bf40d5](https://github.com/nijasc/TPM-Scheduler/commit/3bf40d568058dfd6772fa1a6ae0ec416543f8936))
+* **security:** a number too large to be one is refused like Infinity ([206e4b8](https://github.com/nijasc/TPM-Scheduler/commit/206e4b84228e7411095ffb517d7c541907859ec2))
+* **security:** the menus archive leaves out players' skins and files that are no menu ([5278682](https://github.com/nijasc/TPM-Scheduler/commit/52786826613e6d52109289c92d6980c9121fd4e8))
+* **setup:** a piped installer takes nothing from the folder somebody stands in ([04c01ce](https://github.com/nijasc/TPM-Scheduler/commit/04c01ce95ecc9e75030768a00b9c392c34d9e9ac))
+* **setup:** root does not follow a link somebody else made to the bot's folder ([6a01018](https://github.com/nijasc/TPM-Scheduler/commit/6a010187059be40c277e1ab9e167f40249ca3927))
+* **tpm:** recording menus stays out of the way of a purchase ([a6e833b](https://github.com/nijasc/TPM-Scheduler/commit/a6e833b67ff8805eb15ba8e6fffe57cfc506180b))
+
 ## [2.24.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.23.0...v2.24.0) (2026-12-06)
 
 
