@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.21.2](https://github.com/nijasc/TPM-Scheduler/compare/v2.21.1...v2.21.2) (2026-12-06)
+
+
+### Bug Fixes
+
+* **dashboard:** rows of numbers use a phone's width ([90b2a8b](https://github.com/nijasc/TPM-Scheduler/commit/90b2a8b7a1cb8a1a3e7b0234670e74a5a3ebe2dd))
+* **dashboard:** the auctions on the Items tab show their names on a phone ([90b2a8b](https://github.com/nijasc/TPM-Scheduler/commit/90b2a8b7a1cb8a1a3e7b0234670e74a5a3ebe2dd))
+* **dashboard:** what a last look at every page still found ([2029953](https://github.com/nijasc/TPM-Scheduler/commit/2029953dfcaaad041080abe4d4a3aaa234d7a7b2))
+* **dashboard:** what the second look at the pictures still found ([90b2a8b](https://github.com/nijasc/TPM-Scheduler/commit/90b2a8b7a1cb8a1a3e7b0234670e74a5a3ebe2dd))
+* **report:** its charts can be read on a phone ([1dadeb6](https://github.com/nijasc/TPM-Scheduler/commit/1dadeb68b410473c1260cb6de0931d0a06b19c29))
+* **report:** the public report says over how much flipping its rate was measured ([1dadeb6](https://github.com/nijasc/TPM-Scheduler/commit/1dadeb68b410473c1260cb6de0931d0a06b19c29))
+
 ## [2.21.1](https://github.com/nijasc/TPM-Scheduler/compare/v2.21.0...v2.21.1) (2026-12-06)
 
 
