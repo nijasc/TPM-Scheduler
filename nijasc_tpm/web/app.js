@@ -1214,8 +1214,19 @@
       return;
     }
     keyed(view, 'money', data.totals, () => moneyTiles(Object.assign({ per_account: data.accounts.map((account) => ({ name: account.name, purse: account.purse })) }, data.totals)));
+    // every account at once: one switch for all of them (also for those that have nothing to show yet)
+    keyed(view, 'regular', showingAll() ? instances().map((entry) => entry.regular_sell) : null, () => {
+      if (!showingAll()) return h('div', { hidden: true });
+      const everyone = instances();
+      const some = everyone.filter((entry) => entry.regular_sell).length;
+      const all = some === everyone.length;
+      const master = switchControl(all, (next) => setRegularSell('all', next, ''));
+      master.setAttribute('aria-label', 'Sell the inventory of every account regularly');
+      return h('div', { class: 'row' }, h('label', { class: 'liq-toggle' }, master, h('span', null, h('span', { class: 'strong', text: 'Sell regularly, all accounts' }),
+        h('span', { class: 'muted small', text: ' \u00b7 ' + (all ? 'on for every account' : (some ? 'on for ' + some + ' of ' + everyone.length : 'every quarter of an hour, what can be sold is listed')) }))));
+    });
     for (const account of data.accounts) {
-      const node = keyed(view, 'account-' + account.name, [account.live, data.running, account.purse, account.slots, account.note, account.cuts,
+      const node = keyed(view, 'account-' + account.name, [account.live, data.running, account.purse, account.slots, account.note, account.cuts, account.regular_sell,
         account.inventory && account.inventory.items, account.auctions && account.auctions.items, account.running], () => accountSection(account, accountRuns(account, data)));
       const asOf = node.querySelector('[data-asof]');
       if (asOf) asOf.dataset.since = account.at;
@@ -1308,11 +1319,27 @@
     for (let slot = 36; slot <= 44; slot++) cells.push(cell(slot));
     const worth = account.totals.inventory;
     const about = worth ? h('span', { class: 'muted small nowrap', text: 'about ' + fmt.coins(worth), title: fmt.int(worth) + ' coins at Coflnet\'s prices, for the items that can be sold' }) : null;
-    const footer = sellable.length ? [sellChosen,
-      button('Sell all ' + sellable.length, { variant: 'ghost sm', disabled: !can, onclick: () => sellItems(account, sellable) })] : null;
+    // "Sell regularly": every quarter of an hour the bot lists what can be sold here, by itself
+    const regular = switchControl(account.regular_sell, (next) => setRegularSell(account.instance, next, account.name));
+    regular.setAttribute('aria-label', 'Sell the inventory of ' + account.name + ' regularly');
+    const footer = [sellable.length ? sellChosen : null,
+      sellable.length ? button('Sell all ' + sellable.length, { variant: 'ghost sm', disabled: !can, onclick: () => sellItems(account, sellable) }) : null,
+      h('span', { class: 'spacer' }),
+      h('label', { class: 'liq-toggle small', title: 'Every quarter of an hour, everything here that can be sold is listed at Coflnet\'s price. What the bot itself bought is listed either way.' },
+        regular, h('span', { text: 'Sell regularly' }))];
     const note = account.live ? null : h('p', { class: 'muted small', text: 'Not online: this is what it had when it was last seen.' });
     return card(heading, null, h('div', { class: 'stack' }, h('div', { class: 'inv', role: 'group', 'aria-label': 'Inventory of ' + account.name }, cells), detail, note),
       { footer: footer, action: about });
+  }
+
+  /* "Sell regularly" for one account (its instance) or, with 'all', for every account. */
+  async function setRegularSell(instance, on, name) {
+    const done = on ? 'The inventory' + (name ? ' of ' + name : ' of every account') + ' is sold every quarter of an hour.'
+      : 'The inventory' + (name ? ' of ' + name : '') + ' is no longer sold by itself.';
+    const changed = await run(api('/api/items', { action: 'regular', instance: instance, on: on }), done);
+    // the page knows at once, without waiting for the next news from the server
+    if (changed) for (const entry of instances()) if (instance === 'all' || entry.id === instance) entry.regular_sell = on;
+    loadItems();
   }
 
   async function sellItems(account, items) {
@@ -2922,6 +2949,7 @@
     kick_restart_delay: 'Reconnect after a kick in', other_location_delay: 'Stay offline when I log in elsewhere',
     max_backoff: 'Longest wait between retries', stop_timeout: 'Time TPM gets to stop', tpm_log_retention_days: 'Keep TPM\'s dated logs (days)',
     check_for_updates: 'Look for nijasc-tpm updates', network_checks: 'Measure the connection',
+    upkeep: 'Collect, claim and relist by itself',
     screenshot_every: 'Take a screenshot every',
   };
 

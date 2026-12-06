@@ -691,6 +691,7 @@ img.head { flex: none; }
 .liq-who { display: flex; align-items: center; gap: 12px; flex: 1 1 260px; min-width: 0; }
 .liq-sell { flex: 1 1 300px; min-width: 0; display: grid; gap: 8px; }
 .liq-toggle { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.liq-toggle.small { font-size: 13px; gap: 8px; }
 /* the inventory, small: only what is there, in the order it lies */
 .liq-inv { display: flex; flex-wrap: wrap; gap: 3px; }
 .liq-inv .inv-cell { width: 30px; height: 30px; cursor: default; }

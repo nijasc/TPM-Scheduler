@@ -172,7 +172,7 @@ async function withDashboard(set, options, run) {
 // when it has drawn what the recorded data holds.
 const PAGES = [
     ['Overview', ['Purse', 'On auction', 'Total', 'Flipping time', 'Per hour', 'Inventory', 'Recent flips', 'Hyperion']],
-    ['Items', ['Auction house', 'Relist expired', 'Collect sold (1)', 'Treecapitator']],
+    ['Items', ['Auction house', 'Relist expired', 'Collect sold (1)', 'Treecapitator', 'Sell regularly']],
     ['Liquidate', ['In the purse', 'Still to come', 'End value', 'Sell inventory', 'Stop at', 'Start selling out']],
     ['Statistics', ['Bought today', 'Profit', 'Flips per day', 'Worth over time']],
     ['Network', ['What holds the bot back', 'Ping to Hypixel']],
@@ -421,6 +421,29 @@ test('how an amount of coins may be written', async () => {
         for (const text of ['lots', '5x', '-5m', '1e9', 'm', '1.2.3b']) assert.strictEqual(await said(text), 'Write it like 500m, 1.5b or 250000000.', text);
         assert.strictEqual(await said(''), 'Empty: until everything is sold.');
         assert.strictEqual(await said('   '), 'Empty: until everything is sold.');
+    });
+});
+
+test('"Sell regularly" is switched for one account, and for all of them at once', async () => {
+    await withDashboard('one', {}, async (dashboard) => {
+        await dashboard.open('Items');
+        const own = dashboard.document.querySelector('button[aria-label="Sell the inventory of Notch regularly"]');
+        assert.ok(own, 'the inventory has no switch for selling it regularly');
+        assert.strictEqual(own.getAttribute('aria-checked'), 'false');
+        // one account: no switch "for all"
+        assert.strictEqual(dashboard.document.querySelector('button[aria-label="Sell the inventory of every account regularly"]'), null);
+        own.click();
+        await pause(60);
+        assert.deepStrictEqual(dashboard.posted().map((request) => request.body), [{ action: 'regular', instance: 'main', on: true }]);
+    });
+    await withDashboard('two', {}, async (dashboard) => {
+        await dashboard.open('Items');
+        const all = dashboard.document.querySelector('button[aria-label="Sell the inventory of every account regularly"]');
+        assert.ok(all, 'with several accounts there is no switch for all of them');
+        dashboard.says('Sell regularly, all accounts');
+        all.click();
+        await pause(60);
+        assert.deepStrictEqual(dashboard.posted().map((request) => request.body), [{ action: 'regular', instance: 'all', on: true }]);
     });
 });
 
