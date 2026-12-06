@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.19.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.18.2...v2.19.0) (2026-12-06)
+
+
+### Features
+
+* coins that are bid count towards the worth ([8b9d9bf](https://github.com/nijasc/TPM-Scheduler/commit/8b9d9bf00a7696a88814d411534c41095110d35d))
+
+
+### Bug Fixes
+
+* **dashboard:** four layouts that did not fit a phone ([d367453](https://github.com/nijasc/TPM-Scheduler/commit/d367453fc396853fa80880479bce572beae7fb20))
+
 ## [2.18.2](https://github.com/nijasc/TPM-Scheduler/compare/v2.18.1...v2.18.2) (2026-12-05)
 
 
