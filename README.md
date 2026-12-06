@@ -162,7 +162,8 @@ small row below it.
 
 - **Overview**: only what you look at every time. State, account and uptime with the buttons
   for pause, restart and **Update**, and [where the account is](#where-an-account-is) in the
-  game; three numbers (purse, on auction, total); **how long the
+  game; three numbers (purse, on auction, total), which say so when they are not of this
+  moment ("as of 14:32, not online", "auctions not read yet"); **how long the
   bot flipped**, what that earned and what it makes per hour, over the line of its worth (see
   [flipping time](#flipping-time-and-profit-per-hour)); today in one
   line; the **inventory**, laid out as in the game, where pressing items chooses them for
@@ -963,12 +964,15 @@ browser, against answers recorded from the real API (`tests/web/`; `cd tests/web
 
 CI also opens every page in Chromium, at the size of a desktop and of a phone, and measures it
 (`tests/browser/`): nothing out of the screen, no text cut off or squeezed to a word a line, no
-control on top of text, no chart label outside its chart. What it finds shows as a warning on
-the commit. The pictures it takes are an artefact of the run and, so that they can be looked at
+control on top of text, no chart label outside its chart. It does so for pages as they are
+opened and for pages after something was pressed or went wrong (a question that asks for the
+password, an amount typed in, a page that could not be loaded). What it finds fails the build.
+The pictures it takes are an artefact of the run and, so that they can be looked at
 without signing in, the content of the branch
 [`dashboard-pages`](../../tree/dashboard-pages): one commit, replaced on every push to `main`,
 drawn from the made-up data in `tests/web/fixtures.json`. That branch is not part of the
-program and can be deleted at any time; the next push makes it again.
+program and can be deleted at any time; the next push makes it again. The pictures are as tall
+as their pages; `tools/cut_png.py` cuts one into parts that can be read.
 
 ### Commits and releases
 
