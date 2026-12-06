@@ -352,6 +352,23 @@ test('a step of the upkeep that keeps failing', async () => {
     }
 });
 
+test('the public report in the dark, for one account, and before there is anything to show', async () => {
+    const told = ANSWERS.two['/api/public'];
+    // as a visitor sees it whose device is set to dark
+    await each('two', [['report dark', '/public', ['Flipping report', 'Export PDF']]], { answers: { '/api/public': told }, dark: true });
+    // one account: no "all accounts together", one row
+    const one = JSON.parse(JSON.stringify(told));
+    one.accounts = one.accounts.slice(0, 1);
+    await each('two', [['report one account', '/public', ['1 account', 'Account']]], { answers: { '/api/public': one } });
+    // a new install: nothing was earned or written down yet
+    const empty = JSON.parse(JSON.stringify(told));
+    Object.assign(empty.totals, { profit: null, per_hour: null, seconds: 0, measured: 0, worth: null, start: null, bought: 0, sold: 0, earned: 0 });
+    empty.line = [];
+    empty.days = empty.days.map((day) => Object.assign({}, day, { bought: 0, sold: 0, earned: 0 }));
+    empty.accounts = empty.accounts.map((account) => Object.assign({}, account, { worth: null, profit: null, per_hour: null, seconds: 0, measured: 0, bought: 0, sold: 0 }));
+    await each('two', [['report empty', '/public', ['Flipping report', 'The line starts once the worth was written down twice']]], { answers: { '/api/public': empty } });
+});
+
 test('the public report, on the screen and as the PDF "Export PDF" makes', async () => {
     const told = ANSWERS.two['/api/public'];
     assert.ok(told && told.accounts.length === 2, 'the recorded data has no report');
