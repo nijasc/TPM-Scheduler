@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.23.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.22.1...v2.23.0) (2026-12-06)
+
+
+### Features
+
+* **dashboard:** each account on the Overview says where it is in the game ([b52d7a8](https://github.com/nijasc/TPM-Scheduler/commit/b52d7a86da54ffaaea5834b62961af7235a9d397))
+* the scheduler knows where each account is in the game ([ab79527](https://github.com/nijasc/TPM-Scheduler/commit/ab7952776a02e234e8741f002035686aeb4ae9c7))
+
+
+### Bug Fixes
+
+* nothing ([6f6b130](https://github.com/nijasc/TPM-Scheduler/commit/6f6b130da8746b5eb10bf2d2e6c4543ee8be8547))
+
 ## [2.22.1](https://github.com/nijasc/TPM-Scheduler/compare/v2.22.0...v2.22.1) (2026-12-06)
 
 
