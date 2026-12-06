@@ -209,7 +209,7 @@ class SettingsTests(unittest.TestCase):
     def test_defaults_when_missing(self):
         loaded, problems = settings.load(self.path)
         self.assertEqual(problems, [])
-        self.assertEqual(loaded.restart_every, 3600)
+        self.assertEqual(loaded.restart_every, 6 * 3600)
         self.assertTrue(loaded["auto_update"])
         self.assertFalse(loaded["web_enabled"])
 
@@ -218,7 +218,7 @@ class SettingsTests(unittest.TestCase):
                                          "typo_key": 1, "max_backoff": "off", "web_port": 80,
                                          "webhook_url": "http://evil.example/api/webhooks/1/x"}))
         loaded, problems = settings.load(self.path)
-        self.assertEqual(loaded.restart_every, 3600)
+        self.assertEqual(loaded.restart_every, 6 * 3600)
         self.assertEqual(loaded["web_port"], 8717)
         self.assertEqual(loaded["webhook_url"], "")
         self.assertEqual(len(problems), 6)
@@ -227,7 +227,7 @@ class SettingsTests(unittest.TestCase):
     def test_broken_file_does_not_raise(self):
         self.path.write_text("{ not json")
         loaded, problems = settings.load(self.path)
-        self.assertEqual(loaded.restart_every, 3600)
+        self.assertEqual(loaded.restart_every, 6 * 3600)
         self.assertEqual(len(problems), 1)
         self.path.write_text("[1,2]")
         self.assertEqual(len(settings.load(self.path)[1]), 1)
@@ -240,6 +240,70 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(loaded.restart_every, 21600)
         self.assertFalse(loaded["ping_on_alert"])
         self.assertEqual(loaded["tunnel"], "quick")
+
+    def test_an_installation_on_the_old_default_takes_the_new_one_once(self):
+        # Every setting is written into the file, chosen or not: a file of an earlier version
+        # says "1h" for the planned restart whether anybody wanted that or not.
+        old = {"//": "a note", "restart_every": "1h", "stall_timeout": "30m", "typo_key": 1, "auto_update": "maybe"}
+        self.path.write_text(json.dumps(old))
+        os.chmod(str(self.path), 0o644)
+        changed = settings.adopt_new_defaults(self.path)
+        self.assertEqual(len(changed), 1)
+        self.assertIn("restart_every is 6h now (it was 1h", changed[0])
+        self.assertIn("nijasc-tpm config set restart_every 1h", changed[0])             # ... and how to have it back
+        kept = json.loads(self.path.read_text())
+        # nothing else in the file was touched, not even what is not understood
+        self.assertEqual(kept, dict(old, restart_every="6h", _defaults=settings.DEFAULTS))
+        self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
+        loaded, problems = settings.load(self.path)
+        self.assertEqual((loaded.restart_every, loaded.stall_timeout), (6 * 3600, 1800))
+        self.assertEqual(len(problems), 2)                                              # the mark itself is no "unknown setting"
+        # once: set back to an hour, it stays an hour
+        settings.update(self.path, {"restart_every": "1h"})
+        self.assertEqual(settings.adopt_new_defaults(self.path), [])
+        self.assertEqual(settings.load(self.path)[0].restart_every, 3600)
+        self.assertEqual(json.loads(self.path.read_text())["_defaults"], settings.DEFAULTS)
+
+        # however the hour was written, and whatever else was chosen
+        for value, expected in (("60m", "6h"), (3600, "6h"), ("1h0m", "6h"), ("2h", "2h"), ("off", "off"), ("30m", "30m"), ("soon", "soon"), (None, None)):
+            self.path.write_text(json.dumps({"restart_every": value}))
+            said = settings.adopt_new_defaults(self.path)
+            self.assertEqual((json.loads(self.path.read_text())["restart_every"], len(said)), (expected, 1 if expected == "6h" and value != "6h" else 0), value)
+            self.assertEqual(json.loads(self.path.read_text())["_defaults"], settings.DEFAULTS)
+        # a file that never said it gets the new default anyway, and is marked
+        self.path.write_text(json.dumps({"stall_timeout": "30m"}))
+        self.assertEqual(settings.adopt_new_defaults(self.path), [])
+        self.assertEqual(json.loads(self.path.read_text()), {"stall_timeout": "30m", "_defaults": settings.DEFAULTS})
+        self.assertEqual(settings.load(self.path)[0].restart_every, 6 * 3600)
+        # a change from the command line or the dashboard right after the update does not skip it
+        self.path.write_text(json.dumps({"restart_every": "1h", "stall_timeout": "20m"}))
+        settings.update(self.path, {"stall_timeout": "25m"})
+        self.assertEqual((settings.load(self.path)[0].restart_every, settings.load(self.path)[0].stall_timeout), (6 * 3600, 1500))
+        # ... unless the change is that very setting
+        self.path.write_text(json.dumps({"restart_every": "1h"}))
+        settings.update(self.path, {"restart_every": "1h"})
+        self.assertEqual(settings.load(self.path)[0].restart_every, 3600)
+
+    def test_a_settings_file_that_cannot_be_read_is_left_alone(self):
+        self.assertEqual(settings.adopt_new_defaults(self.path), [])                    # none yet: nothing is made
+        self.assertFalse(self.path.exists())
+        for junk in ("{ not json", "[1, 2]", "", '"text"'):
+            self.path.write_text(junk)
+            self.assertEqual(settings.adopt_new_defaults(self.path), [])
+            self.assertEqual(self.path.read_text(), junk)
+        # a new installation is written with the mark, and is never looked at for this
+        settings.save(self.path, {})
+        before = self.path.read_text()
+        self.assertEqual(json.loads(before)["_defaults"], settings.DEFAULTS)
+        self.assertEqual(json.loads(before)["restart_every"], "6h")
+        self.assertEqual(settings.adopt_new_defaults(self.path), [])
+        self.assertEqual(self.path.read_text(), before)
+        # a file nobody may write to: nothing is said to have changed
+        self.path.write_text(json.dumps({"restart_every": "1h"}))
+        from unittest import mock
+        with mock.patch.object(settings, "atomic_write", side_effect=PermissionError("read-only")):
+            self.assertEqual(settings.adopt_new_defaults(self.path), [])
+        self.assertEqual(json.loads(self.path.read_text()), {"restart_every": "1h"})
 
     def test_minimums_apply_outside_test_mode(self):
         with support.env(NIJASC_TPM_TEST_MODE=None):

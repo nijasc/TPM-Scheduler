@@ -45,6 +45,28 @@ class Base(unittest.IsolatedAsyncioTestCase):
 
 
 class LifecycleTests(Base):
+    async def test_an_installation_of_an_earlier_version_restarts_every_six_hours_from_now_on(self):
+        paths = self.configure("try:Notch; in:Notch; chat")
+        # the settings as a version before 2.26 wrote them: every setting is in the file, also the
+        # ones nobody chose, and nothing says which defaults it was written with
+        kept = json.loads(paths.settings.read_text())
+        del kept["_defaults"]
+        kept["restart_every"] = "1h"
+        paths.settings.write_text(json.dumps(kept))
+        with self.assertLogs("nijasc_tpm", level="WARNING") as logged:
+            async with RunningSupervisor(paths) as running:
+                await running.state(sup_mod.ONLINE)
+                self.assertEqual(running.sup.settings.restart_every, 6 * 3600)
+                left = running.sup.primary.next_restart_at - time.time()
+                self.assertTrue(6 * 3600 - 60 < left <= 6 * 3600, left)
+        self.assertEqual(len([line for line in logged.output if "restart_every is 6h now (it was 1h" in line]), 1)
+        self.assertEqual(json.loads(paths.settings.read_text())["restart_every"], "6h")
+        # the owner sets it back: it stays that way over the next start
+        settings_mod.update(paths.settings, {"restart_every": "1h"})
+        async with RunningSupervisor(paths) as running:
+            await running.state(sup_mod.ONLINE)
+            self.assertEqual(running.sup.settings.restart_every, 3600)
+
     async def test_login_planned_restart_and_clean_stop(self):
         paths = self.configure("try:Notch; sleep:0.2; in:Notch; chat", settings={"restart_every": "2s"})
         async with RunningSupervisor(paths) as running:

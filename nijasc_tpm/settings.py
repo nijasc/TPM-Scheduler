@@ -36,7 +36,10 @@ class Spec:
 
 SPECS: "OrderedDict[str, Spec]" = OrderedDict(
     [
-        ("restart_every", Spec("1h", "duration",
+        # Six hours, not one (the default until 2.25): a planned restart costs about a minute of
+        # flipping, and what it was there for is watched for by itself (a TPM that says nothing,
+        # one that cannot flip, one whose memory grows).
+        ("restart_every", Spec("6h", "duration",
             "Planned restart of TPM. 'off' disables planned restarts.", minimum=60)),
         ("auto_update", Spec(True, "bool",
             "Download new TPM releases automatically before each start.")),
@@ -110,6 +113,14 @@ _TRUE = {"true", "yes", "y", "on", "1", "enable", "enabled"}
 _FALSE = {"false", "no", "n", "off", "0", "disable", "disabled"}
 _NOTE_KEY = "//"
 _NOTE = "Settings for nijasc-tpm. Docs: %s#settings  Apply changes with: nijasc-tpm restart" % REPO_URL
+# Which defaults a settings file was written with. Every setting is written into the file,
+# also the ones nobody chose, so a default that changes would never reach an installation
+# that exists. A file without this entry is from before the number was kept (the first set
+# of defaults); see adopt_new_defaults().
+_DEFAULTS_KEY = "_defaults"
+DEFAULTS = 2
+# A default that changed: the setting -> (what it was, in seconds; what it is now).
+_CHANGED_DEFAULTS = {"restart_every": (3600.0, "6h")}
 
 
 def normalize(key: str, value: Any) -> Any:
@@ -290,13 +301,46 @@ def save(path: Path, values: Dict[str, Any]) -> None:
     """Write settings (validated, in a stable order, private to the owner)."""
     ordered: "OrderedDict[str, Any]" = OrderedDict()
     ordered[_NOTE_KEY] = _NOTE
+    ordered[_DEFAULTS_KEY] = DEFAULTS
     for key, spec in SPECS.items():
         ordered[key] = normalize(key, values.get(key, spec.default))
     atomic_write(Path(path), json.dumps(ordered, indent=4, ensure_ascii=False) + "\n", 0o600)
 
 
+def adopt_new_defaults(path: Path) -> List[str]:
+    """Once for an installation that was made by an older version: where its settings file
+    still holds a default that has changed since, take the new one. Returns what was
+    changed, in words for the log.
+
+    Only what equals the old default is touched, and only this once: the file is marked, and
+    a value that is set back afterwards stays. Everything else in the file is left exactly
+    as it is, also what is not understood. A file that cannot be read is left alone."""
+    raw = read_raw(path)
+    if not raw or raw.get(_DEFAULTS_KEY) == DEFAULTS:
+        return []
+    changed: List[str] = []
+    for key, (was, now) in _CHANGED_DEFAULTS.items():
+        if key not in raw:
+            continue                    # never written down: the default of this version applies anyway
+        try:
+            current = parse_duration(normalize(key, raw[key]))
+        except (SettingError, DurationError):
+            continue
+        if current == was:
+            changed.append("%s is %s now (it was %s, the default of earlier versions). To have it as before: "
+                           "nijasc-tpm config set %s %s" % (key, now, format_duration(was), key, format_duration(was)))
+            raw[key] = now
+    raw[_DEFAULTS_KEY] = DEFAULTS
+    try:
+        atomic_write(Path(path), json.dumps(raw, indent=4, ensure_ascii=False) + "\n", 0o600)
+    except OSError:
+        return []                       # not writable: tried again at the next start
+    return changed
+
+
 def update(path: Path, changes: Dict[str, Any]) -> Settings:
     """Apply validated changes on top of what is stored."""
+    adopt_new_defaults(path)        # before the file is written anew, and marked as being of this version
     current, _ = load(path)
     values = current.to_dict()
     for key, value in changes.items():

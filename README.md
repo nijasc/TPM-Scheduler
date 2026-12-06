@@ -398,7 +398,7 @@ you press **Flip again**, which lets them buy again. Auctions that are still lis
 
 Things to know:
 
-- The hold is kept across the hourly restart and across updates, and a bot on hold does not
+- The hold is kept across planned restarts and across updates, and a bot on hold does not
   count as flipping: the time does not go into [profit per hour](#flipping-time-and-profit-per-hour).
 - An account that is offline is waited for. An item Coflnet has no price for is not listed and
   does not keep the liquidation from ending.
@@ -781,7 +781,7 @@ Times are written like `30s`, `5m`, `1h`, `1h30m`, or `off`.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `restart_every` | `1h` | Planned restart of TPM. `off` disables it |
+| `restart_every` | `6h` | Planned restart of TPM. `off` disables it. See [planned restarts](#planned-restarts) |
 | `auto_update` | `true` | Download new TPM releases before each start |
 | `check_for_updates` | `true` | Look for new versions of nijasc-tpm itself and offer them on the dashboard |
 | `network_checks` | `true` | Measure the connection to Hypixel and Coflnet for the Network tab |

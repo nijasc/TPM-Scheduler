@@ -32,7 +32,7 @@ from .instance import (CRASH_LOOP_AT, HALTED, INIT, LOGIN, ONLINE, PAUSED, START
                        UPDATING, WAITING, Instance, Refused, RunEnd, _PrivateRotatingFileHandler)
 from .paths import Paths
 from .settings import Settings
-from .settings import load as load_settings
+from .settings import adopt_new_defaults, load as load_settings
 from .tunnel import DomainSetup, TunnelManager, load_secrets
 
 log = logging.getLogger("nijasc_tpm")
@@ -54,6 +54,7 @@ class Supervisor:
         self.host = socket.gethostname()
         self.settings = Settings()
         self.setting_problems: List[str] = []
+        self._defaults_adopted = False
         self.started_at = time.time()
 
         self._loop: Optional[asyncio.AbstractEventLoop] = None
@@ -166,6 +167,12 @@ class Supervisor:
 
     def load_settings(self) -> None:
         """Read nijasc-tpm.json again (the settings every account shares)."""
+        if not self._defaults_adopted:
+            # once per start: an installation made by an older version takes the defaults
+            # that have changed since, where it still has the old ones
+            self._defaults_adopted = True
+            for change in adopt_new_defaults(self.paths.settings):
+                log.warning("settings: %s", change)
         self.settings, problems = load_settings(self.paths.settings)
         if problems != self.setting_problems:
             for problem in problems:

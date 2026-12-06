@@ -3917,7 +3917,7 @@
       error.textContent = '';
       start.disabled = true;
       try {
-        const changes = { restart_every: model.every || '1h' };
+        const changes = { restart_every: model.every || '6h' };
         if (model.alerts === 'none') changes.notifications = false;
         else { changes.notifications = true; changes.webhook_url = model.alerts === 'other' ? model.alertsUrl : ''; }
         await api('/api/settings', { changes });
@@ -3929,8 +3929,8 @@
       }
     } });
     body.append(
-      wizardHeading('Planned restarts', 'Restarting TPM now and then keeps it fresh. Crashes, kicks and freezes are handled separately, the moment they happen.'),
-      field('Restart TPM every', 'Examples: 1h, 6h, off.', every),
+      wizardHeading('Planned restarts', 'Restarting TPM now and then keeps it fresh. Crashes, kicks, freezes and a bot that cannot flip are handled separately, the moment they happen.'),
+      field('Restart TPM every', 'Examples: 6h, 12h, off.', every),
       h('p', { class: 'help', text: 'Next, TPM is downloaded and started for ' + model.igns.map((entry) => entry.name).join(', ') + '.' }),
       error,
       wizardNav(button('Back', { variant: 'ghost', onclick: () => wizardGo(1) }), start));
@@ -4047,7 +4047,7 @@
   function renderSetup(main) {
     // Before an account exists only the input steps make sense.
     if (S.wizard === null || (S.data.setup_needed && S.wizard >= WIZARD_START)) S.wizard = 0;
-    if (!S.wizardModel) S.wizardModel = { igns: [], discord: '', webhook: '', alerts: 'same', alertsUrl: '', every: '1h' };
+    if (!S.wizardModel) S.wizardModel = { igns: [], discord: '', webhook: '', alerts: 'same', alertsUrl: '', every: '6h' };
     saveWizard();
     main.append(h('div', { class: 'card center-card wide', id: 'setup' },
       h('div', { class: 'card-header' }, h('div', { class: 'titles' }, h('h1', { class: 'page-title', text: 'Set up your bot' }),

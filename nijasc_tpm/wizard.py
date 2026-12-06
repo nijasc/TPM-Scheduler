@@ -819,8 +819,8 @@ class Wizard:
         else:
             values["restart_every"] = ui.ask(
                 "Restart TPM every", default=str(values["restart_every"]), validate=check_cycle,
-                hint="A planned restart keeps TPM fresh. Crashes, kicks and freezes are handled "
-                     "separately, right when they happen.\nExamples: 1h, 6h, 12h, or off.")
+                hint="A planned restart keeps TPM fresh. Crashes, kicks, freezes and a bot that cannot "
+                     "flip are handled separately, right when they happen.\nExamples: 6h, 12h, 1h, or off.")
 
         tpm_hooks = tpmconfig.webhooks(self.tpm_config)
         if o.alerts_webhook is not None:
