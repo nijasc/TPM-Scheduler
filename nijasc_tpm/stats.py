@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import collections
 import contextlib
-import datetime
 import json
 import re
 import time
@@ -18,6 +17,7 @@ from pathlib import Path
 from typing import Any, Deque, Dict, List, Optional, Sequence, Tuple
 
 from .fsutil import atomic_write
+from .leaderboard import Board, days_back      # noqa: F401  (days_back is used here and by others through this module)
 
 _BOUGHT = re.compile(r"^You purchased (.+?) for ([\d,]{1,20}) coins!\Z")
 _SOLD = re.compile(r"^\[Auction\] (.+?) bought (.+?) for ([\d,]{1,20}) coins CLICK\Z")
@@ -70,14 +70,6 @@ def _clean_item(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()[:80]
 
 
-def days_back(now: float, count: int) -> List[str]:
-    """The last ``count`` days of this machine's calendar, newest first: today, yesterday, ...
-    Counted in days and not in 86400 seconds: when the clocks change a day has 23 or 25
-    hours, and stepping back by seconds then names one day twice or leaves one out."""
-    today = datetime.date.fromtimestamp(now)
-    return [(today - datetime.timedelta(days=offset)).isoformat() for offset in range(count)]
-
-
 class Stats:
     def __init__(self, path: Optional[Path] = None):
         self.path = path
@@ -103,6 +95,16 @@ class Stats:
             # Whatever is in the file: it is the scheduler's own notes, and a note that cannot
             # be read must never be the reason the bot does not start. What was read so far stays.
             pass
+        # The rankings of the leaderboard (leaderboard.py): every sale that is booked below is
+        # handed on to them, once. Their file is written less often than this one. So the sales
+        # in the list of recent flips that are later than the last one they know are handed on
+        # now: after a scheduler that was killed nothing is missing, and where the rankings
+        # are new (the version before kept none) they start with what is still remembered.
+        self.board = Board(path.with_name("leaderboard.json") if path is not None else None)
+        for entry in list(self.recent):
+            if entry["kind"] == "sold" and "real" in entry and entry["t"] > self.board.latest:
+                self.board.sale(entry)
+        self.board.save(force=True)
 
     # -- persistence ----------------------------------------------------
 
@@ -148,6 +150,7 @@ class Stats:
                     self.recent.append(loaded)
 
     def save(self, force: bool = False) -> None:
+        self.board.save(force)
         if self.path is None or not self._dirty:
             return
         now = time.monotonic()
@@ -255,6 +258,7 @@ class Stats:
             bucket["sold"] += 1
             bucket["profit"] += details["real"]
             bucket["held"] += details.get("held", 0)
+            self.board.sale(entry)
             if len(self.profit) > KEEP_DAYS:
                 for old in sorted(self.profit)[: len(self.profit) - KEEP_DAYS]:
                     del self.profit[old]
@@ -324,6 +328,7 @@ class Stats:
         self.recent.clear()
         self.speeds.clear()
         self._pending.clear()
+        self.board.clear()
         self._dirty = True
         self.save(force=True)
 

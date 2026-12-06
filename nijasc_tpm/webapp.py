@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Deque, Dict, List, Optional, Tuple, Union
 
 from . import REPO_URL, TPM_SOURCE_URL, __version__, flipclock, json5, panel, settings as settings_mod, stats as stats_mod
-from . import licenses, liquidate, menus as menus_mod, report, tpmconfig, webauthn, worth as worth_mod
+from . import leaderboard as leaderboard_mod, licenses, liquidate, menus as menus_mod, report, tpmconfig, webauthn, worth as worth_mod
 from . import tunnel as tunnel_mod
 from .fsutil import atomic_write, mask_webhook
 from .httpd import LOOPBACK, BadRequest, EventStream, Request, Response
@@ -489,6 +489,8 @@ class WebApp:
                 return Response.json(self._worth_view(wanted), headers=no_store)
             if path == "/api/flipping":
                 return Response.json(self._flipping_view(wanted, str(request.query.get("span", ""))), headers=no_store)
+            if path == "/api/leaderboard":
+                return Response.json(self._leaderboard_view(wanted, str(request.query.get("span", ""))), headers=no_store)
             if path == "/api/liquidation":
                 return Response.json(self.sup.liquidation_view(), headers=no_store)
             if path == "/api/screens":
@@ -974,6 +976,25 @@ class WebApp:
         how long at least one account flipped, and what all of them earned together."""
         chosen = list(self.sup.instances.values()) if wanted == "all" else [self._pick(wanted)]
         return self._flipping(chosen, span)
+
+    def _leaderboard_view(self, wanted: Any, span: str) -> Dict[str, Any]:
+        """The rankings (leaderboard.py) over a period: the best flips, the items that were
+        flipped most and what earned most, of one account or ("all") of every account
+        together; and every account next to the others, the best one first."""
+        everyone = list(self.sup.instances.values())
+        chosen = everyone if wanted == "all" else [self._pick(wanted)]
+        now = time.time()
+        view = leaderboard_mod.view([(instance.label, instance.flips.board) for instance in chosen], span, now)
+        accounts = []
+        for instance in everyone:
+            own = leaderboard_mod.view([(instance.label, instance.flips.board)], view["span"], now)
+            faces = [name for name in instance.names if tpmconfig.IGN_RE.match(name)]
+            accounts.append({"id": instance.id, "label": instance.label, "head": faces[0] if faces else "",
+                             "sold": own["sold"], "won": own["won"], "profit": own["profit"], "paid": own["paid"], "held": own["held"],
+                             "best": own["flips"][0]["real"] if own["flips"] else None})
+        accounts.sort(key=lambda row: (-row["profit"], -row["sold"], row["label"]))
+        view["accounts"] = accounts
+        return view
 
     def _worth_view(self, wanted: Any) -> Dict[str, Any]:
         if wanted != "all":
