@@ -1,5 +1,45 @@
 # Changelog
 
+## [2.24.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.23.0...v2.24.0) (2026-12-06)
+
+
+### Features
+
+* **dashboard:** sign in with a passkey, and look after passkeys under Settings ([6e2de60](https://github.com/nijasc/TPM-Scheduler/commit/6e2de60207ba0a67bb9057f8996c243e96ff4c66))
+* **dashboard:** the Coflnet page says why no flips arrive ([9a54e88](https://github.com/nijasc/TPM-Scheduler/commit/9a54e88ba8d523e252a036780a3c1cb092a0153b))
+* the dashboard's server takes a passkey in the place of the password ([1a30037](https://github.com/nijasc/TPM-Scheduler/commit/1a30037a5fac3ddb27f6a7652462913286cee728))
+* the scheduler counts what became of the flips of the last hour ([ed8755a](https://github.com/nijasc/TPM-Scheduler/commit/ed8755ab3c321a3641d3de2d3e6a25cbfe5c50ae))
+
+
+### Bug Fixes
+
+* a bot with several accounts is counted while one of them is away ([045faef](https://github.com/nijasc/TPM-Scheduler/commit/045faef94a62df924ec760772d20f5a197a5d2f8))
+* a Coflnet session TPM makes up at its first start is kept out of the console ([56b3780](https://github.com/nijasc/TPM-Scheduler/commit/56b37803cf6314ffe7dc2fa180db477e5ada8bc0))
+* a download GitHub publishes no checksum for is not used ([80fa21c](https://github.com/nijasc/TPM-Scheduler/commit/80fa21c7f07c88c376d1c63fa7892f772696626b))
+* a name, an id or an address that ends in a line break is not a valid one ([aca85de](https://github.com/nijasc/TPM-Scheduler/commit/aca85de2372b2b6ad6513173c5f18bd43574b850))
+* a worth sample is the middle one of three looks ([4e37f32](https://github.com/nijasc/TPM-Scheduler/commit/4e37f328f14cddd621d93e91af76495f81eee05c))
+* account names from the config carry nothing a terminal would act on ([56b3780](https://github.com/nijasc/TPM-Scheduler/commit/56b37803cf6314ffe7dc2fa180db477e5ada8bc0))
+* an account without a history is not all profit when all accounts are shown ([3cea91b](https://github.com/nijasc/TPM-Scheduler/commit/3cea91b44ca7f02f833185b766ef6880a94d48bd))
+* an auction of a co-op counts once over the accounts that share it ([6d1c424](https://github.com/nijasc/TPM-Scheduler/commit/6d1c424d39b34f9eb3e4b1b556701c757c6b3bef))
+* **dashboard:** a request made to trip the server gets an answer, and the log one line ([56b3780](https://github.com/nijasc/TPM-Scheduler/commit/56b37803cf6314ffe7dc2fa180db477e5ada8bc0))
+* **installer:** a program laid next to the installer in a shared folder is not installed ([316aebf](https://github.com/nijasc/TPM-Scheduler/commit/316aebf6af7c01b410f7cddfbdbbb2393c226dfb))
+* **installer:** GitHub not answering no longer installs the unreleased version ([80fa21c](https://github.com/nijasc/TPM-Scheduler/commit/80fa21c7f07c88c376d1c63fa7892f772696626b))
+* profit over 7 and 30 days counts every day once when the clocks change ([243ccb7](https://github.com/nijasc/TPM-Scheduler/commit/243ccb7c95547663e87c1707a63733b6836bd7bf))
+* **report:** the public report's sums are rounded once ([3cea91b](https://github.com/nijasc/TPM-Scheduler/commit/3cea91b44ca7f02f833185b766ef6880a94d48bd))
+* the total counts every item once ([6d1c424](https://github.com/nijasc/TPM-Scheduler/commit/6d1c424d39b34f9eb3e4b1b556701c757c6b3bef))
+* **tpm:** a login token given in the place of a name is not written to the log ([43bfd01](https://github.com/nijasc/TPM-Scheduler/commit/43bfd01d1cec4336cf3e6246300b2523cca736b6))
+* **tpm:** a menu left open with nothing going on is closed ([57ec6aa](https://github.com/nijasc/TPM-Scheduler/commit/57ec6aa21f01e2f86a138342558c085afc346c20))
+* **tpm:** a message from Coflnet that cannot be read no longer ends the program ([43bfd01](https://github.com/nijasc/TPM-Scheduler/commit/43bfd01d1cec4336cf3e6246300b2523cca736b6))
+* **tpm:** an item first listed through "/nt sell" keeps what it cost ([57ec6aa](https://github.com/nijasc/TPM-Scheduler/commit/57ec6aa21f01e2f86a138342558c085afc346c20))
+* **tpm:** claiming bids stops when it changes nothing ([57ec6aa](https://github.com/nijasc/TPM-Scheduler/commit/57ec6aa21f01e2f86a138342558c085afc346c20))
+* **tpm:** on hold nothing is bought, however the auction was opened ([43bfd01](https://github.com/nijasc/TPM-Scheduler/commit/43bfd01d1cec4336cf3e6246300b2523cca736b6))
+* **tpm:** only Coflnet's own request starts a verification bid ([ba7d5c3](https://github.com/nijasc/TPM-Scheduler/commit/ba7d5c3b604082c9bdce204b2ef2f29f52e21278))
+* **tpm:** the Coflnet connection is never moved to an address in the clear ([43bfd01](https://github.com/nijasc/TPM-Scheduler/commit/43bfd01d1cec4336cf3e6246300b2523cca736b6))
+* **tpm:** what TPM lists, takes back and collects is written down once ([57ec6aa](https://github.com/nijasc/TPM-Scheduler/commit/57ec6aa21f01e2f86a138342558c085afc346c20))
+* **tpm:** without a booster cookie the auction house is not asked for ([57ec6aa](https://github.com/nijasc/TPM-Scheduler/commit/57ec6aa21f01e2f86a138342558c085afc346c20))
+* what stands in the place of TPM's files stops nothing ([274510c](https://github.com/nijasc/TPM-Scheduler/commit/274510c13e9e7a150b1877703e52de4eb0d22dea))
+* what waits to be collected counts with what will arrive ([6d1c424](https://github.com/nijasc/TPM-Scheduler/commit/6d1c424d39b34f9eb3e4b1b556701c757c6b3bef))
+
 ## [2.23.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.22.1...v2.23.0) (2026-12-06)
 
 
