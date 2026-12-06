@@ -161,7 +161,8 @@ The top row has five places; what belongs together shares one of them and is rea
 small row below it.
 
 - **Overview**: only what you look at every time. State, account and uptime with the buttons
-  for pause, restart and **Update**; three numbers (purse, on auction, total); **how long the
+  for pause, restart and **Update**, and [where the account is](#where-an-account-is) in the
+  game; three numbers (purse, on auction, total); **how long the
   bot flipped**, what that earned and what it makes per hour, over the line of its worth (see
   [flipping time](#flipping-time-and-profit-per-hour)); today in one
   line; the **inventory**, laid out as in the game, where pressing items chooses them for
@@ -488,6 +489,23 @@ per account are kept, about four days; single ones can be deleted.
 The pictures stay on the server and behind the dashboard's password. The chat on them is other
 people's text and is only ever shown as text. It needs the TPM that comes with this version.
 
+### Where an account is
+
+Next to an account's state the Overview says where it is in the game right now:
+
+| Shown | Where that is |
+| --- | --- |
+| Private Island | On its own island, where it flips with a booster cookie |
+| Hub | In the hub, where it flips without a cookie. The tooltip has the area ("Village") |
+| Visiting an island | On somebody else's island (`visitFriend`) |
+| Any other name | Elsewhere in SkyBlock, as the game calls the area |
+| Lobby, Limbo | Not in SkyBlock, and so not flipping; in the colour of a warning. TPM goes back by itself: this is what to look for when an account is "online" and buys nothing |
+
+It is read off the scoreboard TPM writes down every quarter of a minute for the
+[screenshots](#screenshots), so it can be that much behind. SkyBlock's scoreboard has a line
+with the area, a lobby has a scoreboard of its own, and limbo has none and says so in the chat.
+Where none of that is there (between two servers, or not in the game) nothing is shown.
+
 ### Coflnet plans across accounts
 
 A paid Coflnet plan belongs to your Coflnet account, not to a Minecraft account. It covers one
@@ -577,8 +595,9 @@ accounts Coflnet says it covers: that is decided on Coflnet's side.
 **Looking at them:** with more than one account the top bar of the dashboard gets a switch.
 
 - *All accounts*: the Overview shows what they have together (purse, on auction, total), and
-  every account in a row with its skin, its state, what it is worth and what it earned today,
-  with buttons to pause or restart that one. Items and Statistics show all accounts too.
+  every account in a row with its skin, its state, where it is in the game, what it is worth
+  and what it earned today, with buttons to pause or restart that one. Items and Statistics
+  show all accounts too.
 - *One account*: every page is about that account alone, as it always was.
 
 **Removing one:** *Settings > Accounts > Remove*, or `nijasc-tpm account remove NAME`. Its TPM is

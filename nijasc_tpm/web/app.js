@@ -81,6 +81,7 @@
     tag: [['path', { d: 'M12.59 2.59A2 2 0 0 0 11.17 2H4a2 2 0 0 0-2 2v7.17a2 2 0 0 0 .59 1.42l8.7 8.7a2.43 2.43 0 0 0 3.42 0l6.58-6.58a2.43 2.43 0 0 0 0-3.42z' }], ['circle', { cx: 7.5, cy: 7.5, r: 0.5 }]],
     image: [['rect', { width: 18, height: 18, x: 3, y: 3, rx: 2 }], ['circle', { cx: 9, cy: 9, r: 2 }], ['path', { d: 'm21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21' }]],
     trash: [['path', { d: 'M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2' }]],
+    pin: [['path', { d: 'M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0' }], ['circle', { cx: 12, cy: 10, r: 3 }]],
   };
 
   function icon(name) {
@@ -635,6 +636,29 @@
     return ends && ends - now() < 2 * 86400 ? ends : 0;
   }
 
+  /* Where an account is in the game, as its scoreboard says: on its island, in the hub, in a
+     lobby, in limbo. Outside of SkyBlock the bot cannot flip, so those two are said in the
+     colour of a warning. null where nothing is known: not in the game, or between two servers. */
+  const PLACE_WORDS = {
+    island: 'On its own island', visit: 'On somebody else\u2019s island', hub: 'In the hub', skyblock: 'In SkyBlock',
+    lobby: 'In a lobby', limbo: 'In limbo, where Hypixel puts players who are idle',
+  };
+  function whereabouts(entry) {
+    const places = (entry && entry.locations) || [];
+    if (!places.length) return null;
+    const box = h('span');
+    places.forEach((place, index) => {
+      if (index) box.append(', ');
+      const away = place.kind === 'lobby' || place.kind === 'limbo';
+      // what the scoreboard itself says, where the place is called something else here ("Hub": "Village")
+      const said = place.kind !== 'island' && place.area && place.area !== place.label ? ' (' + place.area + ')' : '';
+      const title = (PLACE_WORDS[place.kind] || 'Where it is in the game') + said + (away ? '. TPM brings it back to SkyBlock by itself.' : '');
+      box.append(h('span', { class: 'place' + (away ? ' away' : ''), title: title },
+        icon('pin'), (places.length > 1 ? place.name + ': ' : '') + place.label));
+    });
+    return box;
+  }
+
   function cookieAlert(entry) {
     const names = cookieless(entry);
     if (!names.length) return null;
@@ -706,6 +730,8 @@
       const meta = h('span', { class: 'account-meta muted small' });
       const parts = [];
       const flip = entry.flip || { seconds: 0, profit: null, per_hour: null, flipping: false };
+      const where = whereabouts(entry);
+      if (where) parts.push(where);
       if (entry.state !== 'online' && entry.detail) parts.push(entry.detail);
       if (flip.seconds >= 1) parts.push('flipped ' + fmt.dur(flip.seconds) + ' today');
       if (entry.next_restart_at) parts.push(h('span', null, 'restart in ', h('span', { dataset: { until: entry.next_restart_at }, text: fmt.dur(entry.next_restart_at - now()) })));
@@ -751,7 +777,7 @@
     if (money && Date.now() - S.flip.at > 30000) loadFlipping();
     keyed(view, 'flipping', money ? [S.flip.at, S.flip.span] : null, () => (money ? flippingCard() : h('div', { hidden: true })));
     keyed(view, 'today', stats ? [stats.today, stats.profit && stats.profit.today] : null, () => (stats ? todayLine(stats) : h('div', { hidden: true })));
-    keyed(view, 'accounts', instances().map((entry) => [entry.id, entry.label, entry.head, entry.state, entry.detail, entry.paused, entry.next_restart_at, entry.money, entry.hold, entry.cookies,
+    keyed(view, 'accounts', instances().map((entry) => [entry.id, entry.label, entry.head, entry.state, entry.detail, entry.paused, entry.next_restart_at, entry.money, entry.hold, entry.cookies, entry.locations,
       entry.flip && [Math.floor(entry.flip.seconds / 60), entry.flip.profit, entry.flip.per_hour]]), accountsCard);
     keyed(view, 'latest', stats ? stats.recent : null, () => recentCard(stats ? stats.recent : [], false));
   }
@@ -810,10 +836,13 @@
     const names = st.logged_in.length ? st.logged_in : st.accounts;
     const held = Boolean(current() && current().hold);       // on hold it buys nothing (a liquidation)
     const noCookie = cookieless(current()).length > 0, cookieEnds = cookieSoon(current());
-    keyed(view, 'hero', [st.state, names, st.tpm_version, st.online_since, st.next_restart_at, st.detail, st.restart_every, st.paused, held, noCookie, cookieEnds], () => {
+    keyed(view, 'hero', [st.state, names, st.tpm_version, st.online_since, st.next_restart_at, st.detail, st.restart_every, st.paused, held, noCookie, cookieEnds,
+      current() && current().locations], () => {
       const [label, kind, dot] = STATE_BADGES[st.state] || [st.state, '', true];
       const head = names.length === 1 && IGN.test(names[0]) ? h('img', { src: 'https://mc-heads.net/head/' + names[0] + '/96', alt: '', referrerPolicy: 'no-referrer' }) : icon('user');
       const meta = [];
+      const where = whereabouts(current());
+      if (where) meta.push(where);
       if (st.tpm_version) meta.push('TPM ' + st.tpm_version);
       if (st.state === 'online' && st.online_since) meta.push(h('span', null, 'online for ', h('span', { dataset: { since: st.online_since }, text: fmt.dur(now() - st.online_since) })));
       if (st.next_restart_at) meta.push(h('span', null, 'planned restart in ', h('span', { dataset: { until: st.next_restart_at }, text: fmt.dur(st.next_restart_at - now()) })));

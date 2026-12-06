@@ -467,6 +467,55 @@ test('an account without a booster cookie says "Action required", and one that r
     });
 });
 
+test('an account says where it is in the game: its island, the hub, a lobby, limbo', async () => {
+    await withDashboard('two', {}, async (dashboard) => {
+        const rows = () => Array.from(dashboard.document.querySelectorAll('.account-row'));
+        const places = (row) => Array.from(row.querySelectorAll('.place')).map((place) => place.textContent);
+        // the recorded data has Notch on its island; Steve waits for his sign-in and is nowhere
+        assert.deepStrictEqual(rows().map(places), [['Private Island'], []]);
+        assert.strictEqual(rows()[0].querySelector('.place.away'), null);
+        const state = JSON.parse(JSON.stringify(ANSWERS.two['/api/state']));
+        // sent to limbo: set apart, and the tooltip says what that means
+        state.instances[0].locations = [{ name: 'Notch', kind: 'limbo', label: 'Limbo', area: '' }];
+        dashboard.push('state', state);
+        await pause(40);
+        assert.deepStrictEqual(rows().map(places), [['Limbo'], []]);
+        const limbo = rows()[0].querySelector('.place.away');
+        assert.ok(limbo, 'limbo is not set apart from the places where the bot flips');
+        assert.ok(limbo.title.includes('In limbo'), limbo.title);
+        // in the hub: the tooltip has what the scoreboard itself says
+        state.instances[0].locations = [{ name: 'Notch', kind: 'hub', label: 'Hub', area: 'Village' }];
+        dashboard.push('state', state);
+        await pause(40);
+        const hub = rows()[0].querySelector('.place');
+        assert.deepStrictEqual([hub.textContent, hub.title, hub.classList.contains('away')], ['Hub', 'In the hub (Village)', false]);
+        // a bot that plays several accounts says whose place is which
+        state.instances[0].locations = [{ name: 'Notch', kind: 'island', label: 'Private Island', area: 'Your Island' }, { name: 'Alex', kind: 'lobby', label: 'Lobby', area: '' }];
+        dashboard.push('state', state);
+        await pause(40);
+        assert.deepStrictEqual(rows().map(places), [['Notch: Private Island', 'Alex: Lobby'], []]);
+        // nothing is known: nothing is said
+        state.instances[0].locations = [];
+        dashboard.push('state', state);
+        await pause(40);
+        assert.deepStrictEqual(rows().map(places), [[], []]);
+    });
+    // one account: the same, in the line under its name
+    await withDashboard('one', {}, async (dashboard) => {
+        const place = () => dashboard.document.querySelector('.hero .place');
+        assert.strictEqual(place().textContent, 'Private Island');
+        const state = JSON.parse(JSON.stringify(ANSWERS.one['/api/state']));
+        state.instances[0].locations = [{ name: 'Notch', kind: 'lobby', label: 'Lobby', area: '' }];
+        dashboard.push('state', state);
+        await pause(40);
+        assert.deepStrictEqual([place().textContent, place().classList.contains('away')], ['Lobby', true]);
+        state.instances[0].locations = [];
+        dashboard.push('state', state);
+        await pause(40);
+        assert.strictEqual(place(), null);
+    });
+});
+
 test('a step of the upkeep that keeps failing in the game is told on the first page', async () => {
     const trouble = [{ account: 'Notch', step: 'bids', times: 3, text: 'Could not look at the bids: "Some Menu" opened instead of the list of bids', at: 1800000000 }];
     for (const set of ['one', 'two']) {

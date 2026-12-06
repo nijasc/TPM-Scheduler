@@ -704,6 +704,10 @@ img.head { flex: none; }
 .account-meta { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .account-figure { text-align: right; min-width: 76px; }
 .account-actions { display: flex; gap: 2px; }
+/* where an account is in the game, in the line under its name: a pin and the place */
+.place { white-space: nowrap; }
+.place svg.icon { width: 1em; height: 1em; margin-right: 0.25em; vertical-align: -0.125em; }
+.place.away { color: hsl(var(--warn)); }
 
 @media (max-width: 640px) {
   .has-switch .brand-name, .has-switch .brand-version { display: none; }
