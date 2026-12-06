@@ -1086,6 +1086,32 @@ class ReleaseToolingTests(unittest.TestCase):
             self.assertNotIn(never, pictures, never)
         # ... and the branch can never be the one the program is on
         self.assertNotIn(" main\n", pictures[pictures.index("git push"):])
+        # git never works inside what the browser job handed over (a ".git" in there would be
+        # obeyed, with this job's right to write): only pictures are copied into a new folder
+        for needed in ["find pages -type f", "cp -t publish/shots --", "cd publish\n", "group: dashboard-pictures"]:
+            self.assertIn(needed, pictures, needed)
+        self.assertNotIn("cd pages", pictures)
+        self.assertLess(pictures.index("cd publish\n"), pictures.index("git init"))
+        # A lock file is only ever added where the commit has none, and only one that names what
+        # package.json asks for: a build that ran other people's code does not get to rewrite it.
+        tpm_job = ci[ci.index("  tpm:\n"):ci.index("  lock:\n")]
+        lock_job = ci[ci.index("  lock:\n"):ci.index("  dashboard:\n")]
+        self.assertIn("! git ls-files --error-unmatch tpm/package-lock.json", tpm_job)
+        self.assertNotIn("git status --porcelain", tpm_job)
+        for needed in ["git ls-files --error-unmatch tpm/package-lock.json", "if: steps.there.outputs.already != 'true'",
+                       'source.startswith("https://registry.npmjs.org/") or source in named', '.startswith("sha512-")']:
+            self.assertIn(needed, lock_job, needed)
+        # ... and a release is never built without one
+        self.assertEqual(release.count("require-lock: 'true'"), 2)
+        self.assertIn('elif [ "$REQUIRE_LOCK" = "true" ]; then', build)
+        # the one place where the program of the tree is started in the job that can publish has no token
+        started = release[release.index("- name: Make the program archive"):release.index("- name: Attach the program archive")]
+        self.assertIn("--version", started)
+        self.assertNotIn("GH_TOKEN", started)
+        # every job gives up after a while: a browser that hangs would hold a runner for six hours
+        for name, text in (("release.yml", release), ("ci.yml", ci)):
+            jobs = re.split(r"(?m)^  (?=[a-z][a-z-]*:\n)", text[text.index("\njobs:\n"):])[1:]
+            self.assertEqual([job.split(":", 1)[0] for job in jobs if "timeout-minutes:" not in job], [], name)
         browser = ci[ci.index("  browser:\n"):ci.index("  pictures:\n")]
         self.assertNotIn("contents: write", browser)
         self.assertEqual(ci.count("contents: write"), 2)        # the lock file, and the pictures

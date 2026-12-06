@@ -39,6 +39,7 @@ jobs:
   tpm:
     name: TPM builds
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -46,10 +47,13 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/build-tpm
+        with:
+          require-lock: 'true'      # nothing is released that was built from versions nobody wrote down
 
   release:
     needs: tpm
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: write
       issues: write
@@ -90,10 +94,10 @@ jobs:
           ref: ${{ steps.release.outputs.tag_name }}
           persist-credentials: false
 
-      - name: Attach the program archive
+      # The program is started here, once, to see that it does: in a step that has no token.
+      - name: Make the program archive
         if: ${{ steps.release.outputs.release_created }}
         env:
-          GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.release.outputs.tag_name }}
         run: |
           set -euo pipefail
@@ -103,6 +107,14 @@ jobs:
           # The archive has to install and start before anybody is offered it.
           tar -xzf nijasc-tpm.tar.gz
           python3 -I "nijasc-tpm-${TAG#v}/nijasc-tpm" --version | grep -F "${TAG#v}"
+
+      - name: Attach the program archive
+        if: ${{ steps.release.outputs.release_created }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag_name }}
+        run: |
+          set -euo pipefail
           gh release upload "$TAG" nijasc-tpm.tar.gz --clobber --repo "$GITHUB_REPOSITORY"
 
   # Built a second time, from the tag, so that what is attached is exactly what was tagged.
@@ -112,6 +124,7 @@ jobs:
     needs: release
     if: ${{ needs.release.outputs.tag != '' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -120,6 +133,8 @@ jobs:
           ref: ${{ needs.release.outputs.tag }}
           persist-credentials: false
       - uses: ./.github/actions/build-tpm
+        with:
+          require-lock: 'true'
       - uses: actions/upload-artifact@v7
         with:
           name: TPM-for-the-release
@@ -133,6 +148,7 @@ jobs:
     name: Attach TPM
     needs: [release, build]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:

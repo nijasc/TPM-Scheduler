@@ -8,10 +8,13 @@ on:
 permissions:
   contents: read
 
+# Every job has a time limit: a browser or a test that hangs would otherwise hold a runner for
+# six hours.
 jobs:
   tests:
     name: Tests (Python ${{ matrix.python }})
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -38,6 +41,7 @@ jobs:
   tpm:
     name: Build TPM
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     outputs:
       lock: ${{ steps.lock.outputs.created }}
     steps:
@@ -51,7 +55,10 @@ jobs:
         id: lock
         run: |
           set -euo pipefail
-          if [ -n "$(git status --porcelain tpm/package-lock.json)" ]; then
+          # Only where the commit has none. A lock file that is there is never replaced by
+          # what a build left behind: that would let anything that ran in this job choose
+          # what every later build installs.
+          if ! git ls-files --error-unmatch tpm/package-lock.json >/dev/null 2>&1 && [ -f tpm/package-lock.json ]; then
             echo "created=true" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/upload-artifact@v7
@@ -74,19 +81,58 @@ jobs:
     needs: tpm
     if: needs.tpm.outputs.lock == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     permissions:
       contents: write     # only for the lock file
     steps:
       - uses: actions/checkout@v7
+      - name: Only where the repository has no lock file
+        id: there
+        run: |
+          set -euo pipefail
+          if git ls-files --error-unmatch tpm/package-lock.json >/dev/null 2>&1; then
+            echo "The repository has a lock file: it stays as it is."
+            echo "already=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/download-artifact@v8
+        if: steps.there.outputs.already != 'true'
         with:
           name: tpm-lock
           path: tpm
       - name: Commit the lock file
+        if: steps.there.outputs.already != 'true'
         run: |
           set -euo pipefail
-          # the one file, and only if it is a lock file at all
-          python3 -I -c 'import json; data = json.load(open("tpm/package-lock.json")); assert isinstance(data.get("lockfileVersion"), int)'
+          # The one file, and only if it is a lock file that names nothing but what
+          # package.json asks for: every package from npm's registry or from an address
+          # package.json itself names, each with its checksum. The file was made by a job
+          # that ran other people's code; what it says decides what every later build installs.
+          python3 -I - <<'CHECK'
+          import json
+          import sys
+
+          lock = json.load(open("tpm/package-lock.json"))
+          asked = json.load(open("tpm/package.json"))
+          if not isinstance(lock.get("lockfileVersion"), int) or not isinstance(lock.get("packages"), dict):
+              sys.exit("that is not a lock file")
+
+          def addresses(value):
+              if isinstance(value, str):
+                  return {value} if value.startswith("https://") else set()
+              if isinstance(value, dict):
+                  return set().union(*[addresses(item) for item in value.values()]) if value else set()
+              return set()
+
+          named = addresses(asked)
+          for where, package in lock["packages"].items():
+              if not where:
+                  continue                # the program itself
+              source = package.get("resolved") if isinstance(package, dict) else None
+              known = isinstance(source, str) and (source.startswith("https://registry.npmjs.org/") or source in named)
+              if not known or not str(package.get("integrity") or "").startswith("sha512-"):
+                  sys.exit("the lock file names %s from %r: not committed" % (where, source))
+          print("%d packages, each from the registry or from package.json, each with its checksum" % (len(lock["packages"]) - 1))
+          CHECK
           if [ -n "$(git status --porcelain tpm/package-lock.json)" ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -98,6 +144,7 @@ jobs:
   dashboard:
     name: Dashboard (its script, run)
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
@@ -125,6 +172,7 @@ jobs:
   browser:
     name: Dashboard (in a real browser)
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
         with:
@@ -191,6 +239,11 @@ jobs:
     needs: browser
     if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # one at a time, and the newest wins: two pushes in a row must not leave the older pictures there
+    concurrency:
+      group: dashboard-pictures
+      cancel-in-progress: true
     permissions:
       contents: write     # only for the branch "dashboard-pages"
     steps:
@@ -204,17 +257,20 @@ jobs:
           TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # the artefact holds "shots/" and the findings; with only pictures in it, they lie at its top
-          mkdir -p pages
-          if [ ! -d pages/shots ]; then
-            mkdir pages/shots
-            find pages -maxdepth 1 -type f \( -name '*.png' -o -name '*.pdf' \) -exec mv {} pages/shots/ \;
+          # What the job above handed over is taken for pictures and for nothing else: the
+          # ordinary files in it that are pictures, and the list of findings, are copied into
+          # a folder that is new, and git works there. In the folder as it came, git would
+          # obey a ".git" that somebody had put into it, with the right to write this job has.
+          mkdir -p pages publish/shots
+          find pages -type f \( -name '*.png' -o -name '*.pdf' \) -size -20000k -print0 | head -z -n 400 | xargs -0 -r cp -t publish/shots --
+          if [ -f pages/findings.txt ] && [ ! -L pages/findings.txt ]; then
+            head -c 200000 pages/findings.txt > publish/findings.txt
           fi
-          if [ -z "$(ls -A pages/shots)" ]; then
+          if [ -z "$(ls -A publish/shots)" ]; then
             echo "::notice title=Pictures::This run made none."
             exit 0
           fi
-          cd pages
+          cd publish
           {
             echo "# The dashboard, as drawn"
             echo
@@ -238,6 +294,7 @@ jobs:
   commits:
     name: Commit messages
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:

@@ -3,6 +3,11 @@
 name: Build TPM
 description: Package tpm/ into the single program TPM-rewrite-linux and smoke-test it
 
+inputs:
+  require-lock:
+    description: Fail where tpm/package-lock.json is missing, instead of resolving the dependencies anew
+    default: 'false'
+
 outputs:
   path:
     description: Where the program was written
@@ -20,13 +25,21 @@ runs:
     # With a lock file: exactly the versions it names. Without one (after the
     # dependencies in package.json were changed): resolve them now; CI then commits
     # the lock file it gets, so every later build is the same again.
+    # What is released is built from the versions the lock file names and from nothing else:
+    # there, a missing lock file stops the build ("require-lock") instead of taking whatever
+    # the newest versions are that day, with no record of what went into the program.
     - name: Install the dependencies
       shell: bash
       working-directory: tpm
+      env:
+        REQUIRE_LOCK: ${{ inputs.require-lock }}
       run: |
         set -euo pipefail
         if [ -f package-lock.json ]; then
           npm ci
+        elif [ "$REQUIRE_LOCK" = "true" ]; then
+          echo "::error title=No lock file::tpm/package-lock.json is missing. A release is only built from the versions it names; CI commits a new one after package.json was changed, and the push after that can be released."
+          exit 1
         else
           npm install --no-audit --no-fund
         fi
