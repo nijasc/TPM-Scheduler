@@ -188,9 +188,9 @@ small row below it.
   - *Screenshots*: what the bot has on its screen, kept every quarter of an hour and whenever
     you press the button. See [screenshots](#screenshots).
 - **Settings**
-  - *General*: restart schedule, alerts, the watchdog timings, the tunnel, the
-    [public report](#the-public-report), the installed version of nijasc-tpm with **Update
-    everything**, and links.
+  - *General*: restart schedule, alerts, the watchdog timings, the tunnel,
+    [passkeys](#passkeys), the [public report](#the-public-report), the installed version of
+    nijasc-tpm with **Update everything**, and links.
   - *Accounts*: add or remove accounts; and per account its Minecraft name, Discord ID and
     webhooks, and the Coflnet session (replace it to reuse a linked account, or reset it).
   - *TPM config*: every TPM setting as a form, or the whole file as text.
@@ -654,6 +654,29 @@ Changing the tunnel while you are looking at the dashboard *through* it cuts tha
 the page asks first; the new address is posted to your Discord alerts and shown by
 `nijasc-tpm web` on the server.
 
+### Passkeys
+
+Instead of typing the password you can sign in with a fingerprint, a face, the PIN of your
+computer or a security key. Under **Settings > Passkeys** press *Add a passkey*, give it a name,
+type the dashboard password once more, and confirm on the device. From then on the sign-in form
+has a second button, *Sign in with a passkey*.
+
+- A passkey works at the address it was added at and nowhere else. That is what makes it safe
+  against a look-alike page, and it means that a quick tunnel link (which changes with every
+  restart of the tunnel) is a poor place for one: use your own domain, or `http://localhost`
+  on the server.
+- Browsers only offer passkeys over https, or on the machine itself as `http://localhost`.
+  Under an address that is a number (`http://127.0.0.1:8717`) there are none.
+- The device has to check who you are (fingerprint, face or PIN). A security key without a PIN
+  is refused.
+- The password stays, and still signs in. Setting a new one (`nijasc-tpm web password`) removes
+  every passkey along with every session: whoever knew the old password could have added one.
+- Up to ten passkeys; each shows when it was added and last used, and can be removed there.
+  A wrong passkey counts towards the sign-in lock like a wrong password.
+
+Nothing is installed for it: the signatures (ECDSA P-256 and RSA, which covers phones, computers
+and security keys) are checked by nijasc-tpm itself, and its tests check that against OpenSSL.
+
 ## What it watches for
 
 TPM only says what is going on through what it prints, so nijasc-tpm reads every line.
@@ -852,6 +875,11 @@ the old service. What changed:
   on. It is not the dashboard with things hidden: it is built from a short list of rounded
   numbers, and names, items and single flips are never sent to it. See
   [the public report](#the-public-report).
+- **Passkeys**, if you add any, sign in like the password does. The server keeps only public
+  keys. A passkey is bound to the address it was made at, has to be confirmed with a
+  fingerprint, face or PIN, answers a challenge that is good once and for three minutes, and
+  can only be added by somebody who is signed in and types the password again. See
+  [passkeys](#passkeys).
 - **The dashboard** has one password (stored as a PBKDF2 hash), an HttpOnly/SameSite cookie,
   refuses cross-site requests, locks the login after repeated wrong passwords, sends a strict
   Content-Security-Policy, and never lets the browser change the start command, its password,

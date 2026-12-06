@@ -81,6 +81,7 @@
     tag: [['path', { d: 'M12.59 2.59A2 2 0 0 0 11.17 2H4a2 2 0 0 0-2 2v7.17a2 2 0 0 0 .59 1.42l8.7 8.7a2.43 2.43 0 0 0 3.42 0l6.58-6.58a2.43 2.43 0 0 0 0-3.42z' }], ['circle', { cx: 7.5, cy: 7.5, r: 0.5 }]],
     image: [['rect', { width: 18, height: 18, x: 3, y: 3, rx: 2 }], ['circle', { cx: 9, cy: 9, r: 2 }], ['path', { d: 'm21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21' }]],
     trash: [['path', { d: 'M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2' }]],
+    key: [['path', { d: 'm15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4M21 2l-9.6 9.6' }], ['circle', { cx: 7.5, cy: 15.5, r: 5.5 }]],
     pin: [['path', { d: 'M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0' }], ['circle', { cx: 12, cy: 10, r: 3 }]],
   };
 
@@ -187,6 +188,7 @@
     account: storedAccount(), epoch: 0,   // which account is shown ('' = all of them), and a count of how often that changed
     lines: [], history: [], historyIndex: -1, chartAsTable: false, menu: null, forms: {},
     wizard: null, wizardModel: null,   // first-time set-up: the step shown (null = not running) and what was typed
+    passkey: false,                    // a passkey may sign in to this dashboard (the sign-in form then offers it)
     net: { data: null, at: 0, range: 'recent', table: false, loading: false, error: '' },
     items: { data: null, at: 0, loading: false, error: '', selected: {} },   // selected: account -> Set of inventory keys
     worth: { data: null, at: 0, loading: false, span: '2d', lines: { purse: false, auctions: false } },
@@ -317,7 +319,7 @@
     let data = null;
     try { data = await response.json(); } catch (_) { /* not JSON */ }
     if (!response.ok) {
-      if (response.status === 401 && path !== '/api/login') showLogin();
+      if (response.status === 401 && path !== '/api/login' && path !== '/api/passkey/login') showLogin();
       throw new ApiError((data && data.error) || 'Request failed (' + response.status + ').', response.status);
     }
     return data || {};
@@ -371,6 +373,61 @@
   applyTheme(storedTheme());
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme(storedTheme()));
 
+  // ----------------------------------------------------------------- passkeys
+  //
+  // Signing in with a fingerprint, a face or a security key (WebAuthn). The server makes up
+  // what is to be signed and checks the answer (nijasc_tpm/webauthn.py); the browser only
+  // carries both between the server and the device. Bytes travel as base64url text.
+
+  function textToBytes(text) {
+    const raw = atob(String(text).replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((String(text).length + 3) % 4));
+    const bytes = new Uint8Array(raw.length);
+    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
+    return bytes;
+  }
+
+  function bytesToText(buffer) {
+    const bytes = new Uint8Array(buffer);
+    let raw = '';
+    for (let i = 0; i < bytes.length; i++) raw += String.fromCharCode(bytes[i]);
+    return btoa(raw).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  /* True where this browser can use a passkey for this page: it knows passkeys, the page came
+     over https (or from this machine), and its address is a name, not a number. */
+  function passkeysPossible() {
+    const host = location.hostname;
+    return Boolean(window.PublicKeyCredential && navigator.credentials) && window.isSecureContext !== false
+      && !/^[0-9.]+$/.test(host) && host.indexOf(':') === -1 && (location.protocol === 'https:' || host === 'localhost');
+  }
+
+  /* What the device said when no passkey came of it, in words. */
+  function passkeyTrouble(failure) {
+    if (failure instanceof ApiError) return failure.message;
+    if (failure && failure.name === 'InvalidStateError') return 'This device has a passkey for the dashboard already.';
+    return 'No passkey was used: it was cancelled, or took too long.';
+  }
+
+  const passkeyIds = (list) => (list || []).map((entry) => ({ type: entry.type, id: textToBytes(entry.id) }));
+
+  async function passkeySignIn() {
+    const asked = (await api('/api/passkey/options', { for: 'login' })).publicKey;
+    asked.challenge = textToBytes(asked.challenge);
+    asked.allowCredentials = passkeyIds(asked.allowCredentials);
+    const answer = await navigator.credentials.get({ publicKey: asked });
+    await api('/api/passkey/login', { id: bytesToText(answer.rawId), client: bytesToText(answer.response.clientDataJSON),
+      device: bytesToText(answer.response.authenticatorData), signature: bytesToText(answer.response.signature) });
+  }
+
+  async function passkeyAdd(name, password) {
+    const asked = (await api('/api/passkey/options', { for: 'add', password: password })).publicKey;
+    asked.challenge = textToBytes(asked.challenge);
+    asked.user.id = textToBytes(asked.user.id);
+    asked.excludeCredentials = passkeyIds(asked.excludeCredentials);
+    const made = await navigator.credentials.create({ publicKey: asked });
+    return api('/api/passkey/add', { name: name, client: bytesToText(made.response.clientDataJSON), attestation: bytesToText(made.response.attestationObject) });
+  }
+
   // -------------------------------------------------------------------- login
 
   function showLogin(message) {
@@ -392,6 +449,21 @@
         input.select();
       }
     } }, h('div', { class: 'field' }, input), error, submit);
+    // a passkey was added for the dashboard, and this browser can use one here
+    if (S.passkey && passkeysPossible()) {
+      const withKey = button('Sign in with a passkey', { variant: 'outline', icon: 'key', onclick: async () => {
+        withKey.disabled = true;
+        error.textContent = '';
+        try {
+          await passkeySignIn();
+          boot();
+        } catch (failure) {
+          error.textContent = passkeyTrouble(failure);
+          withKey.disabled = false;
+        }
+      } });
+      form.append(withKey);
+    }
     fill(app, h('div', { class: 'center-page' }, h('div', { class: 'card center-card' },
       h('div', { class: 'card-header' }, h('div', { class: 'titles' },
         h('div', { class: 'brand' }, h('span', { class: 'brand-mark', text: 'nt' }), 'nijasc-tpm'),
@@ -478,6 +550,7 @@
       setTimeout(boot, 4000);
       return;
     }
+    S.passkey = Boolean(session.passkey);
     if (!session.authenticated) {
       showLogin(session.password_set ? '' : 'No password is set yet. On the server run: nijasc-tpm web password');
       return;
@@ -3257,6 +3330,44 @@
           h('a', { class: 'btn sm', href: '/public', target: '_blank', rel: 'noopener' }, icon('external'), 'Open')) : null));
   }
 
+  /* The passkeys that may sign in: each with where it works and when it was last used, a
+     button to remove it, and one to add the device in front of the page. */
+  function passkeysCard(data, view) {
+    const possible = passkeysPossible();
+    const when = (stamp) => (stamp ? new Date(stamp * 1000).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' }) : '');
+    const rows = data.passkeys.map((entry) => h('div', { class: 'list-item' },
+      icon('key'),
+      h('div', { class: 'grow' }, h('div', { class: 'strong truncate', text: entry.name }),
+        h('div', { class: 'muted small' }, (entry.added ? 'added ' + when(entry.added) : 'added') + (entry.used ? ' \u00b7 last used ' + when(entry.used) : ' \u00b7 not used yet')
+          + (entry.origin !== location.origin ? ' \u00b7 works at ' + entry.origin.replace(/^https?:\/\//, '') : ''))),
+      button('Remove', { variant: 'ghost sm', label: 'Remove the passkey ' + entry.name, onclick: async () => {
+        if (!await confirmDialog({ title: 'Remove the passkey \u201c' + entry.name + '\u201d?', text: 'It can no longer sign in to the dashboard. The password still can.', confirm: 'Remove', destructive: true })) return;
+        if (await run(api('/api/passkey/remove', { id: entry.id }), 'The passkey was removed.')) mountSettings(view);
+      } })));
+    const add = button('Add a passkey', { variant: 'sm', icon: 'plus', disabled: !possible || data.passkeys.length >= data.limit, onclick: async () => {
+      const name = h('input', { class: 'input', maxLength: 40, placeholder: 'A name for it, such as "My phone"', 'aria-label': 'Name of the passkey' });
+      const password = h('input', { class: 'input', type: 'password', autocomplete: 'current-password', placeholder: 'Dashboard password', 'aria-label': 'Dashboard password' });
+      if (!await confirmDialog({ title: 'Add a passkey', text: 'Your browser then asks for the fingerprint, face, PIN or security key of this device. The password is asked for once more, so that nobody else at an open dashboard can add theirs.',
+        confirm: 'Continue', body: h('div', { class: 'stack' }, name, password) })) return;
+      if (!password.value) { toast('Type the dashboard password.', 'bad'); return; }
+      add.disabled = true;
+      try {
+        await passkeyAdd(name.value, password.value);
+        toast('The passkey was added. It can sign in from now on.');
+        mountSettings(view);
+      } catch (failure) {
+        toast(passkeyTrouble(failure), 'bad');
+        add.disabled = false;
+      }
+    } });
+    const why = possible ? '' : 'Passkeys need https and an address that is a name: open the dashboard through the tunnel, or as http://localhost on the server itself.';
+    return card('Passkeys', 'Sign in with a fingerprint, a face or a security key instead of typing the password.',
+      h('div', { class: 'stack' },
+        rows.length ? h('div', { class: 'list' }, rows) : h('div', { class: 'empty', text: 'No passkey yet. The password is the only way in.' }),
+        why ? h('p', { class: 'muted small', text: why }) : null),
+      { action: add });
+  }
+
   async function mountSettings(view) {
     view.dataset.kind = 'settings';
     fill(view, h('div', { class: 'empty', text: 'Loading…' }));
@@ -3264,6 +3375,9 @@
     if (!data) return;
     const tunnelInfo = await run(api('/api/tunnel'));
     if (!tunnelInfo || S.tab !== 'settings') return;
+    const keys = await run(api('/api/passkeys'));
+    if (!keys || S.tab !== 'settings') return;
+    S.passkey = keys.passkeys.length > 0;       // what the sign-in form offers the next time it shows
     const about = h('div', { id: 'about-update' });
     renderAbout(about);
     const changes = {};
@@ -3296,6 +3410,7 @@
           if (await run(api('/api/settings', { changes }), 'Saved.')) mountSettings(view);
         } })),
       tunnelCard(tunnelInfo, view),
+      passkeysCard(keys, view),
       shared ? publicReportCard(shared, view) : null,
       card('About nijasc-tpm', 'This program. New versions are offered at the top of the page.', about, {
         // the button stands out only while there is something to update to

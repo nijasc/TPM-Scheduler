@@ -37,6 +37,7 @@ class Dashboard {
     constructor(set, options = {}) {
         this.answers = Object.assign({}, ANSWERS[set], options.answers || {});
         this.posts = options.posts || {};
+        this.failing = options.failing || {};       // a path -> [status, what the server says]: a request that is refused
         this.problems = [];
         this.requests = [];
         this.streams = [];
@@ -75,6 +76,7 @@ class Dashboard {
         window.EventSource.OPEN = 1;
         window.EventSource.CLOSED = 2;
         window.fetch = (address, init) => this.answer(address, init || {});
+        if (options.before) options.before(window);     // what a test needs in the browser before the script runs
 
         window.eval(SCRIPT);
     }
@@ -87,6 +89,8 @@ class Dashboard {
         const instance = url.searchParams.get('instance') || '';
         this.requests.push({ method: method, path: url.pathname, instance: instance || (body && body.instance) || '', span: url.searchParams.get('span') || '', body: body });
         let data;
+        const failure = this.failing[url.pathname];
+        if (failure) return { ok: false, status: failure[0], json: async () => ({ error: failure[1] }) };
         if (method === 'POST') {
             data = this.posts[url.pathname] || { ok: true };
         } else {
@@ -178,7 +182,7 @@ const PAGES = [
     ['Network', ['What holds the bot back', 'Ping to Hypixel']],
     ['Console', ['TPM console', 'Quick commands:']],
     ['Screenshots', ['Take screenshot', 'Library', 'Asked for', 'Auction House', 'Purse:']],
-    ['Settings', ['Scheduler settings', 'Reaching the dashboard', 'Public report', 'Share the report', 'About nijasc-tpm']],
+    ['Settings', ['Scheduler settings', 'Reaching the dashboard', 'Passkeys', 'Public report', 'Share the report', 'About nijasc-tpm']],
     ['Accounts', ['Every account is a bot of its own', 'Minecraft account', 'Coflnet account']],
     ['TPM config', ['Save and restart TPM']],
     ['Coflnet', ['Flip settings', 'Premium Plus', 'Plans', 'Read from Coflnet']],
@@ -238,6 +242,136 @@ test('nobody signed in: the sign-in form and nothing else', async () => {
         assert.ok(dashboard.document.querySelector('input[type="password"]'));
         assert.deepStrictEqual(dashboard.requests.map((request) => request.path), ['/api/session']);
         assert.strictEqual(dashboard.streams.length, 0);
+    });
+});
+
+// A stand-in for the phone or security key behind WebAuthn's two calls. It answers with fixed
+// bytes and keeps what it was asked; "refuses" makes it behave like somebody pressing Cancel.
+function passkeyDevice(window, device) {
+    const bytes = (text) => Uint8Array.from(Buffer.from(text)).buffer;
+    const call = (kind, answer) => async (options) => {
+        device.asked.push([kind, options.publicKey]);
+        if (device.refuses) throw Object.assign(new Error('The operation either timed out or was not allowed.'), { name: 'NotAllowedError' });
+        return answer;
+    };
+    window.PublicKeyCredential = function PublicKeyCredential() {};
+    Object.defineProperty(window.navigator, 'credentials', { configurable: true, value: {
+        create: call('create', { rawId: bytes('new-key'), response: { clientDataJSON: bytes('client data'), attestationObject: bytes('what was made') } }),
+        get: call('get', { rawId: bytes('key-one'), response: { clientDataJSON: bytes('client data'), authenticatorData: bytes('device data'), signature: bytes('signed') } }),
+    } });
+}
+const asText = (text) => Buffer.from(text).toString('base64url');
+const fromBytes = (bytes) => Buffer.from(Array.from(new Uint8Array(bytes))).toString();
+
+test('a passkey signs in where one was added, and the form says when none was used', async () => {
+    const signedOut = { authenticated: false, password_set: true, passkey: true, version: '' };
+    const login = { publicKey: { challenge: 'AAEC', rpId: 'tpm.example', timeout: 180000, userVerification: 'required', allowCredentials: [{ type: 'public-key', id: asText('key-one') }] } };
+    const device = { asked: [], refuses: true };
+    await withDashboard('one', { answers: { '/api/session': signedOut }, posts: { '/api/passkey/options': login }, before: (window) => passkeyDevice(window, device) }, async (dashboard) => {
+        const withKey = dashboard.button('Sign in with a passkey');
+        assert.ok(withKey, 'the sign-in form does not offer the passkey');
+        // cancelled on the device: the form says so and can be used again
+        withKey.click();
+        await pause(60);
+        dashboard.says('No passkey was used');
+        assert.strictEqual(withKey.disabled, false);
+        assert.deepStrictEqual(dashboard.posted().map((request) => request.path), ['/api/passkey/options']);
+        // the device answers: what it is asked are bytes, and its answer goes to the server as text
+        device.refuses = false;
+        device.asked.length = 0;
+        dashboard.requests.length = 0;
+        dashboard.answers['/api/session'] = ANSWERS.one['/api/session'];        // the server lets it in
+        withKey.click();
+        await pause(150);
+        assert.strictEqual(device.asked.length, 1);
+        const [kind, asked] = device.asked[0];
+        assert.strictEqual(kind, 'get');
+        assert.deepStrictEqual(Array.from(new Uint8Array(asked.challenge)), [0, 1, 2]);
+        assert.deepStrictEqual([asked.rpId, asked.userVerification, asked.allowCredentials.length, fromBytes(asked.allowCredentials[0].id)], ['tpm.example', 'required', 1, 'key-one']);
+        assert.deepStrictEqual(dashboard.posted().map((request) => [request.path, request.body]), [
+            ['/api/passkey/options', { for: 'login' }],
+            ['/api/passkey/login', { id: asText('key-one'), client: asText('client data'), device: asText('device data'), signature: asText('signed') }]]);
+        dashboard.says('Notch', 'the dashboard after the sign-in');
+        assert.strictEqual(dashboard.document.querySelector('input[type="password"]'), null);
+    });
+    // the server does not take it: its words are shown, and the form stays
+    await withDashboard('one', { answers: { '/api/session': signedOut }, posts: { '/api/passkey/options': login }, failing: { '/api/passkey/login': [401, 'That passkey is not known here.'] },
+        before: (window) => passkeyDevice(window, { asked: [] }) }, async (dashboard) => {
+        await dashboard.press('Sign in with a passkey');
+        await pause(60);
+        dashboard.says('That passkey is not known here.');
+        assert.ok(dashboard.document.querySelector('input[type="password"]'), 'the sign-in form is gone');
+    });
+    // no passkey was added, or the browser knows none: only the password
+    await withDashboard('one', { answers: { '/api/session': Object.assign({}, signedOut, { passkey: false }) }, before: (window) => passkeyDevice(window, { asked: [] }) }, async (dashboard) => {
+        assert.strictEqual(dashboard.button('Sign in with a passkey'), null);
+    });
+    await withDashboard('one', { answers: { '/api/session': signedOut } }, async (dashboard) => {
+        assert.strictEqual(dashboard.button('Sign in with a passkey'), null);
+        assert.ok(dashboard.document.querySelector('input[type="password"]'));
+    });
+});
+
+test('passkeys are added with the password and removed after a yes, under Settings', async () => {
+    const one = { id: asText('key-one'), name: 'My phone', origin: ORIGIN, added: 1800000000, used: null };
+    const adding = { publicKey: { challenge: 'AAEC', timeout: 180000, rp: { id: 'tpm.example', name: 'nijasc-tpm' }, user: { id: asText('the owner'), name: 'dashboard', displayName: 'nijasc-tpm dashboard' },
+        pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }], authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' },
+        attestation: 'none', excludeCredentials: [{ type: 'public-key', id: one.id }] } };
+    const device = { asked: [] };
+    const posts = { '/api/passkey/options': adding };
+    await withDashboard('one', { answers: { '/api/passkeys': { limit: 10, passkeys: [one] } }, posts: posts, before: (window) => passkeyDevice(window, device) }, async (dashboard) => {
+        await dashboard.open('Settings');
+        const card = () => Array.from(dashboard.document.querySelectorAll('.card')).find((box) => box.querySelector('.card-title') && box.querySelector('.card-title').textContent === 'Passkeys');
+        const dialog = () => dashboard.document.querySelector('.dialog');
+        assert.ok(card(), 'Settings has no card for passkeys');
+        assert.ok(card().textContent.includes('My phone') && card().textContent.includes('not used yet'), card().textContent);
+        // adding one: a name, the password, then the device
+        await dashboard.press('Add a passkey', card());
+        assert.ok(dialog().querySelector('input[type="password"]'), 'the dialog does not ask for the password');
+        await dashboard.press('Continue', dialog());
+        await pause(40);
+        assert.deepStrictEqual(dashboard.posted(), [], 'something was sent without the password');
+        await dashboard.press('Add a passkey', card());
+        dialog().querySelector('input[aria-label="Name of the passkey"]').value = 'Laptop';
+        dialog().querySelector('input[type="password"]').value = 'correct horse';
+        await dashboard.press('Continue', dialog());
+        await pause(150);
+        const [kind, asked] = device.asked[0];
+        assert.strictEqual(kind, 'create');
+        assert.deepStrictEqual([fromBytes(asked.user.id), Array.from(new Uint8Array(asked.challenge)), fromBytes(asked.excludeCredentials[0].id), asked.rp.id, asked.attestation],
+            ['the owner', [0, 1, 2], 'key-one', 'tpm.example', 'none']);
+        assert.deepStrictEqual(dashboard.posted().map((request) => [request.path, request.body]), [
+            ['/api/passkey/options', { for: 'add', password: 'correct horse' }],
+            ['/api/passkey/add', { name: 'Laptop', client: asText('client data'), attestation: asText('what was made') }]]);
+        dashboard.says('The passkey was added');
+        // removing one asks first
+        dashboard.requests.length = 0;
+        card().querySelector('button[aria-label="Remove the passkey My phone"]').click();
+        await pause(30);
+        await dashboard.press('Cancel', dialog());
+        assert.deepStrictEqual(dashboard.posted(), []);
+        card().querySelector('button[aria-label="Remove the passkey My phone"]').click();
+        await pause(30);
+        await dashboard.press('Remove', dialog());
+        await pause(60);
+        assert.deepStrictEqual(dashboard.posted().map((request) => [request.path, request.body]), [['/api/passkey/remove', { id: one.id }]]);
+    });
+    // the password was wrong: said, and the button can be pressed again
+    await withDashboard('one', { failing: { '/api/passkey/options': [403, 'Wrong password.'] }, before: (window) => passkeyDevice(window, { asked: [] }) }, async (dashboard) => {
+        await dashboard.open('Settings');
+        await dashboard.press('Add a passkey');
+        dashboard.document.querySelector('.dialog input[type="password"]').value = 'not it';
+        await dashboard.press('Continue', dashboard.document.querySelector('.dialog'));
+        await pause(80);
+        dashboard.says('Wrong password.');
+        assert.strictEqual(dashboard.button('Add a passkey').disabled, false);
+    });
+    // a browser without passkeys: the card says where they can be had, and offers nothing to press
+    await withDashboard('one', {}, async (dashboard) => {
+        await dashboard.open('Settings');
+        dashboard.says('No passkey yet. The password is the only way in.');
+        dashboard.says('Passkeys need https and an address that is a name');
+        assert.strictEqual(dashboard.button('Add a passkey').disabled, true);
     });
 });
 
