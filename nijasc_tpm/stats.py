@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import collections
 import contextlib
+import datetime
 import json
 import re
 import time
@@ -67,6 +68,14 @@ def _coins(text: str) -> Optional[int]:
 
 def _clean_item(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()[:80]
+
+
+def days_back(now: float, count: int) -> List[str]:
+    """The last ``count`` days of this machine's calendar, newest first: today, yesterday, ...
+    Counted in days and not in 86400 seconds: when the clocks change a day has 23 or 25
+    hours, and stepping back by seconds then names one day twice or leaves one out."""
+    today = datetime.date.fromtimestamp(now)
+    return [(today - datetime.timedelta(days=offset)).isoformat() for offset in range(count)]
 
 
 class Stats:
@@ -250,19 +259,16 @@ class Stats:
         """What sales really earned: today, the last 7 and 30 days, and per finder."""
         now = time.time() if now is None else now
 
-        def days_back(count: int) -> List[str]:
-            return [time.strftime("%Y-%m-%d", time.localtime(now - offset * 86400)) for offset in range(count)]
-
         def total(count: int) -> Dict[str, int]:
             sold = profit = 0
-            for day in days_back(count):
+            for day in days_back(now, count):
                 for values in self.profit.get(day, {}).values():
                     sold += values["sold"]
                     profit += values["profit"]
             return {"sold": sold, "profit": profit}
 
         finders: Dict[str, Dict[str, int]] = {}
-        for day in days_back(PROFIT_DAYS):
+        for day in days_back(now, PROFIT_DAYS):
             for finder, values in self.profit.get(day, {}).items():
                 merged = finders.setdefault(finder, {"sold": 0, "profit": 0, "held": 0})
                 for key in merged:
@@ -347,8 +353,7 @@ class Stats:
         today = time.strftime("%Y-%m-%d")
         series: List[Dict[str, Any]] = []
         now = time.time()
-        for offset in range(days - 1, -1, -1):
-            day = time.strftime("%Y-%m-%d", time.localtime(now - offset * 86400))
+        for day in reversed(days_back(now, days)):
             values = self.days.get(day, _EMPTY)
             known = self.profit.get(day, {}).values()
             series.append({"day": day, **values, "profit": sum(value["profit"] for value in known),

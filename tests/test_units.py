@@ -581,6 +581,30 @@ class StatsTests(unittest.TestCase):
             self.assertFalse(book.feed_flip(line))
         self.assertEqual(book.total["sold"], 3)
 
+    def test_days_are_days_when_the_clocks_change(self):
+        """Stepping back by 86400 seconds names a day twice in autumn and leaves one out in spring."""
+        before = os.environ.get("TZ")
+        os.environ["TZ"] = "Europe/Berlin"
+        time.tzset()
+        try:
+            autumn = time.mktime((2026, 10, 28, 23, 30, 0, 0, 0, -1))        # three days after a day of 25 hours
+            self.assertEqual(stats.days_back(autumn, 7), ["2026-10-28", "2026-10-27", "2026-10-26", "2026-10-25", "2026-10-24", "2026-10-23", "2026-10-22"])
+            spring = time.mktime((2026, 4, 1, 0, 30, 0, 0, 0, -1))           # three days after a day of 23 hours
+            self.assertEqual(stats.days_back(spring, 7), ["2026-04-01", "2026-03-31", "2026-03-30", "2026-03-29", "2026-03-28", "2026-03-27", "2026-03-26"])
+            # what was earned on each of the seven days is counted once, and what was earned before is not
+            counted = stats.Stats()
+            for day in stats.days_back(autumn, 9):
+                counted.profit[day] = {"SNIPER": {"sold": 1, "profit": 1_000_000, "held": 60}}
+            self.assertEqual(counted.profit_view(autumn)["week"], {"sold": 7, "profit": 7_000_000})
+            counted.profit = {"2026-03-29": {"SNIPER": {"sold": 1, "profit": 50_000_000, "held": 60}}}
+            self.assertEqual(counted.profit_view(spring)["week"], {"sold": 1, "profit": 50_000_000})
+        finally:
+            if before is None:
+                os.environ.pop("TZ", None)
+            else:
+                os.environ["TZ"] = before
+            time.tzset()
+
     def test_profit_file_is_checked_on_the_way_in(self):
         path = self.home / "stats.json"
         path.write_text(json.dumps({"profit": {
