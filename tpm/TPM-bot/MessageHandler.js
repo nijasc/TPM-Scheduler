@@ -156,6 +156,8 @@ class MessageHandler {
                 const price = boughtMatch[2];
                 const priceNoCommas = price.replace(/,/g, '');
                 const weirdBought = stripItemName(item);
+                //nijasc-tpm: the coins are gone and the item is here: until it is listed it counts at what it cost
+                try { if (this.panel) this.panel.bought(item, Number(priceNoCommas)); } catch (e) { debug(`could not note the purchase: ${e}`); }
                 const objectIntance = this.webhookObject[`${weirdBought}:${priceNoCommas}`];
                 debug(JSON.stringify(objectIntance));
                 debug(`${weirdBought}:${priceNoCommas}`);

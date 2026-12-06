@@ -994,3 +994,141 @@ test('the coins of sold auctions are collected; expired ones are left for relist
     assert.strictEqual(made.read().note.text, 'No sold auctions to collect.');
     assert.strictEqual(made.state.get(), null);
 });
+
+// ------------------------------------------ what the bot itself brought into the inventory
+
+const MENU = () => thing('nether_star', '§aSkyBlock Menu §7(Click)', [], { id: 'SKYBLOCK_MENU' });
+const hyperion = (uuid = 'aaaa1111-2222') => thing('diamond_sword', '§6Hyperion', ['§7Damage'], { id: 'HYPERION', uuid: uuid });
+
+function put(bot, slot, item) {
+    bot.inventory.slots[slot] = item;
+    if (item) item.slot = slot;
+}
+
+function inventoryOf(made) {
+    made.panel.look();
+    const out = {};
+    for (const view of made.panel.data.inventory.items) out[view.slot] = [view.bought, view.paid];
+    return out;
+}
+
+test('an item the bot bought counts at what it cost until it is listed, also after a restart', async () => {
+    const bot = panelBot({ inventory: { 44: MENU() } });
+    const made = panel(bot);
+    assert.deepStrictEqual(inventoryOf(made), { 44: [false, null] });
+    // "You purchased Hyperion for 1,250,000 coins!", and the item arrives
+    made.panel.bought('§6Hyperion', 1250000);
+    put(bot, 9, hyperion());
+    assert.deepStrictEqual(inventoryOf(made), { 9: [true, 1250000], 44: [false, null] });
+    made.panel.write();
+    assert.deepStrictEqual(made.read().inventory.items.map((view) => [view.tag, view.bought, view.paid]), [['HYPERION', true, 1250000], ['SKYBLOCK_MENU', false, null]]);
+    // TPM is restarted: the item is still the bot's, at the same cost
+    const next = new Panel(bot, 'Tester', fakeState(), fakeRelist(), { getWs: () => new EventEmitter(), handleCommand: () => { } },
+        { onIslandCheck: () => true }, { folder: made.folder, timers: false });
+    next.look();
+    assert.deepStrictEqual(next.data.inventory.items.map((view) => [view.tag, view.bought, view.paid]), [['HYPERION', true, 1250000], ['SKYBLOCK_MENU', false, null]]);
+    // it is listed: gone from the inventory, and after a moment from the list
+    put(bot, 9, null);
+    next.look();
+    assert.strictEqual(next.stock.size, 1);                              // it may only be on its way
+    next.takeStock(next.data.inventory.items, Date.now() + 100000);
+    assert.strictEqual(next.stock.size, 0);
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(path.join(made.folder, 'stock-Tester.json'), 'utf8')).items, {});
+});
+
+test('what lies in the inventory without the bot having brought it is not the bot\'s', () => {
+    const bot = panelBot({ inventory: { 9: hyperion('eeee1111-2222'), 44: MENU() } });
+    const made = panel(bot);
+    assert.deepStrictEqual(inventoryOf(made), { 9: [false, null], 44: [false, null] });          // it was there before
+    put(bot, 10, hyperion('ffff1111-2222'));                                                     // put there by hand
+    assert.deepStrictEqual(inventoryOf(made)[10], [false, null]);
+    // two of them bought at once, at different prices: each is matched to its message by name
+    made.panel.bought('§6Hyperion', 100);
+    made.panel.bought('§5Treecapitator', 200);
+    put(bot, 11, thing('diamond_axe', '§5Treecapitator', [], { id: 'TREECAPITATOR_AXE', uuid: 'cccc1111-2222' }));
+    put(bot, 12, hyperion('dddd1111-2222'));
+    const seen = inventoryOf(made);
+    assert.deepStrictEqual([seen[11], seen[12]], [[true, 200], [true, 100]]);
+    // a stack has no id of its own: it cannot be told from another one, so it is never counted
+    made.panel.bought('§fEnchanted Paper', 5000);
+    put(bot, 13, thing('paper', '§fEnchanted Paper', [], { id: 'ENCHANTED_PAPER' }, 16));
+    assert.deepStrictEqual(inventoryOf(made)[13], [false, null]);
+});
+
+test('outside of SkyBlock nothing is concluded from what is missing', () => {
+    const bot = panelBot({ inventory: { 44: MENU() } });
+    const made = panel(bot);
+    made.panel.look();
+    made.panel.bought('§6Hyperion', 1250000);
+    put(bot, 9, hyperion());
+    assert.deepStrictEqual(inventoryOf(made)[9], [true, 1250000]);
+    // the lobby: another inventory altogether, without the SkyBlock menu
+    put(bot, 9, null);
+    put(bot, 44, null);
+    put(bot, 36, thing('compass', '§aGame Menu', [], null));
+    made.panel.look();
+    made.panel.takeStock(made.panel.data.inventory.items, Date.now() + 500000);
+    assert.strictEqual(made.panel.stock.size, 1);
+    // back on the island it is all still there
+    put(bot, 36, null);
+    put(bot, 44, MENU());
+    put(bot, 9, hyperion());
+    assert.deepStrictEqual(inventoryOf(made)[9], [true, 1250000]);
+});
+
+test('an item that comes back from the auction house, or is claimed from the bids, is the bot\'s too', async () => {
+    // taken back for a lower price, or expired: the ledger knows what it cost, or at least what was asked
+    let bot = panelBot({ inventory: { 44: MENU() } });
+    let made = panel(bot);
+    made.panel.ledger = { find: (uuid) => ({ 'aaaa1111-2222': { paid: 900000, price: 1200000 }, 'bbbb1111-2222': { paid: null, price: 500000 } })[uuid] || null, items: [] };
+    made.panel.look();
+    put(bot, 9, hyperion('aaaa1111-2222'));
+    put(bot, 10, hyperion('bbbb1111-2222'));
+    assert.deepStrictEqual(inventoryOf(made), { 9: [true, 900000], 10: [true, 500000], 44: [false, null] });
+    // won on an auction and claimed: the bot's, at what was bid
+    bot = panelBot({
+        inventory: { 44: MENU() },
+        ahMenu: houseWithBids(),
+        onClick: (title, slot, open) => {
+            if (title === 'Auction House' && slot === 13) open(menu('Your Bids', { 10: thing('stick', '§fStick', BID_WON, { id: 'STICK', uuid: 'bbbb1111-2222' }) }));
+            if (title === 'Your Bids' && slot === 10) open(menu('Auction View', { 31: thing('gold_block', '§aCollect Auction') }));
+        }
+    });
+    made = panel(bot);
+    made.panel.look();
+    assert.strictEqual(await made.panel.command('bids'), true);
+    assert.deepStrictEqual(Array.from(made.panel.stock), [['bbbb1111-2222', { paid: 868, at: made.panel.stock.get('bbbb1111-2222').at }]]);
+    put(bot, 9, thing('stick', '§fStick', [], { id: 'STICK', uuid: 'bbbb1111-2222' }));
+    assert.deepStrictEqual(inventoryOf(made)[9], [true, 868]);
+});
+
+test('"sell bought" lists what the bot brought in, and leaves the rest of the inventory alone', async () => {
+    const bot = panelBot({ inventory: { 9: hyperion('eeee1111-2222'), 44: MENU() } });       // somebody's own sword
+    const made = panel(bot);
+    made.panel.look();
+    assert.strictEqual(await made.panel.command('sell bought'), false);                      // nothing of the bot's is there
+    assert.deepStrictEqual(made.state.queue, []);
+    made.panel.bought('§5Treecapitator', 200000);
+    put(bot, 10, thing('diamond_axe', '§5Treecapitator', [], { id: 'TREECAPITATOR_AXE', uuid: 'cccc1111-2222' }));
+    made.panel.look();
+    assert.strictEqual(await made.panel.command('sell bought'), true);
+    assert.deepStrictEqual(made.state.queue.map((entry) => [entry.state, entry.action.inv, entry.action.price]), [['listingNoName', 'cccc1111-2222', 900000]]);
+    // "sell all" still means all of it
+    made.state.queue.length = 0;
+    assert.strictEqual(await made.panel.command('sell all'), true);
+    assert.deepStrictEqual(made.state.queue.map((entry) => entry.action.inv).sort(), ['cccc1111-2222', 'eeee1111-2222']);
+});
+
+test('a list of the bot\'s own that was tampered with does no harm', () => {
+    const bot = panelBot({ inventory: { 9: hyperion(), 44: MENU() } });
+    const first = panel(bot);
+    for (const content of ['', '{', '[]', '{"items": 5}', JSON.stringify({ items: { 'aaaa1111-2222': { paid: 'lots', at: 'now' }, ['x'.repeat(80)]: { paid: 1 }, other: null } })]) {
+        fs.writeFileSync(path.join(first.folder, 'stock-Tester.json'), content);
+        const made = new Panel(bot, 'Tester', fakeState(), fakeRelist(), { getWs: () => new EventEmitter(), handleCommand: () => { } },
+            { onIslandCheck: () => true }, { folder: first.folder, timers: false });
+        made.look();
+        const view = made.data.inventory.items.find((entry) => entry.slot === 9);
+        assert.strictEqual(view.paid, null, content);                   // never a cost that is not a number
+        assert.ok(made.stock.size <= 1, content);
+    }
+});

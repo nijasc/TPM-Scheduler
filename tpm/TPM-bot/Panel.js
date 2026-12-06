@@ -24,6 +24,12 @@ const { writeHold } = require('./Hold.js');
 //     hold        true while the bot is on hold: it buys nothing (see Hold.js)
 //     bids        what the account bid on, as last seen in "View Bids", each with Coflnet's price
 //
+// An item of the inventory that the bot itself brought there (it bought it, claimed it from
+// its bids, or took it back from the auction house) says so: "bought", and "paid" where what
+// it cost is known. The coins it cost are not lost, they are that item until it is listed;
+// nijasc-tpm counts them towards what the account is worth, and may list such an item by
+// itself. Which items those are is kept in SavedData/stock-<account>.json across restarts.
+//
 // nijasc-tpm reads that file; nothing is printed for it. The dashboard's buttons arrive
 // as console commands:
 //
@@ -31,6 +37,7 @@ const { writeHold } = require('./Hold.js');
 //     /nt relist           collect every expired auction and list it again
 //     /nt sell all         list everything in the inventory that can be sold
 //     /nt sell 9:1a2b3c4d  list the item in slot 9, if it still is the one that was shown
+//     /nt sell bought      list what the bot itself brought into the inventory, and nothing else
 //     /nt cut 1a2b3c4d     take that auction back and list it again cheaper
 //     /nt screenshot       write down what is on the bot's screen right now (see Screen.js)
 //     /nt hold on|off      stop buying, or buy again (selling and collecting go on either way)
@@ -59,6 +66,9 @@ const NEVER_SOLD = ['SKYBLOCK_MENU', 'BOOSTER_COOKIE'];
 const MIN_PRICE = 500;
 const MAX_LIST = 100;
 const CUT_GAP = 3 * 60 * 1000;      // between two price cuts
+const ARRIVAL = 20000;              // after a purchase or a claim: this long, something new in the inventory is the bot's doing
+const STOCK_GRACE = 90000;          // an item that was just claimed may take this long to show up
+const MAX_STOCK = 200;
 const FINDERS = [[1, 'Flipper'], [2, 'Sniper'], [4, 'Sniper (median)'], [8, 'AI'], [16, 'User'], [32, 'TFM'], [64, 'Stonks'], [128, 'External'], [256, 'Craft cost']];
 
 function plain(text) {
@@ -297,6 +307,13 @@ class Panel {
         this.file = path.join(base, `panel-${this.name.replace(/[^A-Za-z0-9_]/g, '_')}.json`);
         this.data = { v: VERSION, name: this.name, at: 0, purse: null, slots: null, inventory: null, auctions: null, cofl: null, note: null, cuts: null, rank: null, hold: Boolean(state && state.hold), bids: null };
         this.bidItems = new Map();      // item key -> the item as "View Bids" showed it, for its price
+        // What the bot itself brought into the inventory and has not listed yet: item key -> { paid, at }.
+        this.stockFile = path.join(base, `stock-${this.name.replace(/[^A-Za-z0-9_]/g, '_')}.json`);
+        this.stock = new Map();
+        this.seen = null;               // the keys that lay in the inventory at the last look in SkyBlock
+        this.pending = [];              // purchases whose item has not shown up in the inventory yet
+        this.arriving = 0;              // until when something new in the inventory is the bot's doing
+        this.loadStock();
         // The rank shows on the way through the lobby only. What an earlier run saw still holds.
         try {
             const before = JSON.parse(fs.readFileSync(this.file, 'utf8'));
@@ -455,7 +472,114 @@ class Panel {
             view.priced = Boolean(known);       // false: not looked up yet; true without a value: Coflnet has none
             items.push(view);
         }
+        this.takeStock(items);
+        for (const view of items) {
+            const held = view.uuid ? this.stock.get(view.uuid) : null;
+            view.bought = Boolean(held);
+            view.paid = held && Number.isFinite(held.paid) ? held.paid : null;
+        }
         this.data.inventory = { at: Math.round(Date.now() / 1000), items: items };
+    }
+
+    // -- what the bot itself brought into the inventory -------------------------------
+
+    loadStock() {
+        try {
+            const data = JSON.parse(fs.readFileSync(this.stockFile, 'utf8'));
+            for (const key of Object.keys(data && data.items && typeof data.items === 'object' ? data.items : {})) {
+                const entry = data.items[key];
+                if (key.length > 60 || !entry || typeof entry !== 'object' || this.stock.size >= MAX_STOCK) continue;
+                const paid = Number(entry.paid);
+                this.stock.set(key, { paid: entry.paid !== null && Number.isFinite(paid) && paid >= 0 ? Math.round(paid) : null, at: Number(entry.at) > 0 ? Number(entry.at) : 0 });
+            }
+        } catch (e) {
+            // no file yet
+        }
+    }
+
+    saveStock() {
+        try {
+            if (!fs.existsSync(this.folder)) fs.mkdirSync(this.folder, { recursive: true });
+            const temporary = `${this.stockFile}.${process.pid}.tmp`;
+            fs.writeFileSync(temporary, JSON.stringify({ v: 1, items: Object.fromEntries(this.stock) }));
+            fs.renameSync(temporary, this.stockFile);
+        } catch (e) {
+            debug(`Could not write ${this.stockFile}: ${e}`);
+        }
+    }
+
+    /* "You purchased <item> for <price> coins!": the item is on its way into the inventory. */
+    bought(name, price) {
+        const paid = Number(price);
+        this.pending.push({ name: plain(name), paid: Number.isFinite(paid) && paid >= 0 ? Math.round(paid) : null, at: Date.now() });
+        if (this.pending.length > 12) this.pending.shift();
+        this.expectArrival();
+        // look soon, not at the next quarter of a minute: by then the bot may have listed it already
+        const timer = setTimeout(() => {
+            try {
+                this.look();
+                this.write();
+            } catch (e) {
+                debug(`Could not look at the inventory after a purchase: ${e}`);
+            }
+        }, 1500);
+        if (typeof timer.unref === 'function') timer.unref();
+    }
+
+    /* For a while from now, what newly lies in the inventory was brought there by the bot. */
+    expectArrival(ms = ARRIVAL) {
+        this.arriving = Math.max(this.arriving, Date.now() + ms);
+    }
+
+    /* Keep the list of what the bot brought into the inventory in step with the inventory as it
+       is: something new that the bot bought, claimed or took back joins it, what is gone leaves.
+
+       Only while the inventory is SkyBlock's (its menu lies in it): in a lobby, and before the
+       server has sent the inventory at all, there is nothing to conclude from what is missing.
+       And only items with an id of their own: two sticks cannot be told apart. */
+    takeStock(items, now = Date.now()) {
+        if (!items.some((view) => view.tag === 'SKYBLOCK_MENU')) return;
+        const here = new Map();
+        for (const view of items) if (view.uuid) here.set(view.uuid, view);
+        let changed = false;
+        if (this.seen !== null) {
+            this.pending = this.pending.filter((entry) => now - entry.at < 60000);
+            for (const [key, view] of here) {
+                if (this.seen.has(key) || this.stock.has(key) || this.stock.size >= MAX_STOCK) continue;
+                let paid = null;
+                let ours = false;
+                const index = this.pending.findIndex((entry) => sameItem(entry.name, view.name));
+                if (index !== -1) {
+                    paid = this.pending[index].paid;       // just bought
+                    this.pending.splice(index, 1);
+                    ours = true;
+                } else {
+                    // it was on the auction house before (taken back for a lower price, or expired):
+                    // what it cost if the bot bought it, else what was asked for it
+                    const known = this.ledger && typeof this.ledger.find === 'function' ? this.ledger.find(key) : null;
+                    if (known) {
+                        paid = known.paid !== null && known.paid !== undefined ? known.paid : known.price;
+                        ours = true;
+                    } else if (now < this.arriving) {
+                        ours = true;                        // claimed: the bot's, at a cost not known here
+                    }
+                }
+                if (ours) {
+                    this.stock.set(key, { paid: Number.isFinite(paid) && paid >= 0 ? Math.round(paid) : null, at: now });
+                    changed = true;
+                }
+            }
+        }
+        // what is no longer there was listed (or taken out by hand). An item that was just
+        // claimed gets a moment to arrive.
+        for (const [key, entry] of Array.from(this.stock)) {
+            if (!here.has(key) && now - entry.at > STOCK_GRACE) {
+                this.stock.delete(key);
+                changed = true;
+            }
+        }
+        this.seen = new Set(here.keys());
+        if (changed) this.saveStock();
     }
 
     write() {
@@ -819,6 +943,13 @@ class Panel {
                 // what was claimed is no longer a bid: the next look writes down what is left
                 const gone = new Set(ended.slice(0, claimed).map((view) => view.slot));
                 this.data.bids.items = this.data.bids.items.filter((view) => !gone.has(view.slot));
+                // ... and what was won comes into the inventory as the bot's own, at what was bid for it
+                const now = Date.now();
+                for (const view of ended.slice(0, claimed)) {
+                    if (view.uuid && view.mine !== false && this.stock.size < MAX_STOCK) this.stock.set(view.uuid, { paid: Number.isFinite(view.price) ? view.price : null, at: now });
+                }
+                this.saveStock();
+                this.expectArrival();
             }
             const running = items.length - ended.length;
             if (why) this.note(`${items.length} bid${items.length === 1 ? '' : 's'}; what has ended could not be claimed: ${why}`, false);
@@ -938,6 +1069,7 @@ class Panel {
         try {
             if (!this.idle()) return false;
             logmc(`§6[§bTPM§6] §3Taking ${label} back to list it for ${price.toLocaleString('en-US')} instead of ${before.toLocaleString('en-US')} coins`);
+            this.expectArrival(60000);
             await this.relist.delistAuction(entry.uuid, entry.uuid, label);
             let back = this.hasItem(entry.uuid);
             for (let waited = 0; waited < 15000 && !back; waited += 500) {
@@ -1023,7 +1155,7 @@ class Panel {
                 this.note(answer.text, answer.ok);
                 return answer.ok;
             }
-            logmc(`§6[§bTPM§6] §c/nt knows: refresh, relist, collect, bids, sell all, sell <slot:id> ..., cut <id>, hold on|off, screenshot, record`);
+            logmc(`§6[§bTPM§6] §c/nt knows: refresh, relist, collect, bids, sell all, sell bought, sell <slot:id> ..., cut <id>, hold on|off, screenshot, record`);
         } catch (e) {
             this.busy = false;
             this.note(`That did not work: ${e && e.message ? e.message : e}`, false);
@@ -1102,8 +1234,9 @@ class Panel {
     chosen(words) {
         const slots = this.bot.inventory && Array.isArray(this.bot.inventory.slots) ? this.bot.inventory.slots : [];
         const everything = words.length === 1 && words[0].toLowerCase() === 'all';
+        const own = words.length === 1 && words[0].toLowerCase() === 'bought';      // only what the bot brought in itself
         const wanted = new Map();
-        if (!everything) {
+        if (!everything && !own) {
             for (const word of words.slice(0, 40)) {
                 const match = /^(\d{1,2}):([A-Za-z0-9_]{1,8})$/.exec(word);
                 if (match) wanted.set(Number(match[1]), match[2]);
@@ -1115,7 +1248,9 @@ class Panel {
             const item = slots[slot];
             const view = itemView(item, slot);
             if (!view) continue;
-            if (!everything) {
+            if (own) {
+                if (!view.uuid || !this.stock.has(view.uuid)) continue;
+            } else if (!everything) {
                 if (!wanted.has(slot)) continue;
                 if (wanted.get(slot) !== fingerprint(view)) {
                     left.push(`slot ${slot} holds something else now`);
@@ -1124,7 +1259,7 @@ class Panel {
             }
             const reason = keepReason(view, getSlotLore(item), this.keep);
             if (reason) {
-                if (!everything) left.push(`${view.name}: ${reason}`);
+                if (!everything && !own) left.push(`${view.name}: ${reason}`);
                 continue;
             }
             picked.push({ view: view, item: item });
