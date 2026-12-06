@@ -1186,7 +1186,7 @@ test('the leaderboard ranks flips, items and accounts, for the period that is ch
         assert.deepStrictEqual(names('Items'), ['Juju Shortbow', 'Hyperion']);
         // (next to the accounts the card is half as wide: how long an item took to sell is in the hint of its profit)
         assert.deepStrictEqual(cells('Items', 0), ['1', 'Juju Shortbow', '12', '+40.0M', '+3.33M']);
-        assert.strictEqual(card('Items').querySelector('tbody tr td.strong').title, '40,000,000 coins from 12 sales, the best one +5.28M, sold after 10m 00s on average');
+        assert.strictEqual(card('Items').querySelector('tbody tr td.strong').title, '40,000,000 coins from 12 sales (+3.33M each), the best one +5.28M, sold after 10m 00s on average');
         card('Items').querySelector('.card-description') && assert.strictEqual(card('Items').querySelector('.card-description').textContent, '9 different items sold in this period.');
         await dashboard.press('Most profit');
         assert.deepStrictEqual(names('Items'), ['Hyperion', 'Juju Shortbow']);

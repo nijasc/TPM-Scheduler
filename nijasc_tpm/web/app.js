@@ -1476,7 +1476,7 @@
       h('td', { class: 'truncate' }, h('span', { class: 'item-line' }, itemIcon(item.tag), itemName(item.name, item.tag))),
       h('td', { class: 'num', text: fmt.int(item.sold) }),
       h('td', { class: 'num nowrap strong', text: signedCoins(item.profit),
-        title: fmt.int(item.profit) + ' coins from ' + fmt.plural(item.sold, 'sale') + ', the best one ' + signedCoins(item.best)
+        title: fmt.int(item.profit) + ' coins from ' + fmt.plural(item.sold, 'sale') + ' (' + signedCoins(item.profit / item.sold) + ' each), the best one ' + signedCoins(item.best)
           + (item.held === null ? '' : ', sold after ' + fmt.dur(item.held) + ' on average') }),
       h('td', { class: 'num nowrap muted hide-sm', text: signedCoins(item.profit / item.sold) }),
       wide ? h('td', { class: 'num nowrap muted hide-sm', text: item.held === null ? '–' : fmt.dur(item.held) }) : null));
