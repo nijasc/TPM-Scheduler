@@ -100,7 +100,7 @@ class PublicReportTests(WebBase):
         status, data, _ = await self.call("GET", "/api/public?span=7d", cookie="")
         self.assertEqual(status, 200)
         self.assertEqual(sorted(data), ["accounts", "at", "days", "line", "span", "spans", "totals", "v"])
-        self.assertEqual(sorted(data["totals"]), ["bought", "earned", "per_hour", "profit", "seconds", "sold", "start", "worth"])
+        self.assertEqual(sorted(data["totals"]), ["bought", "earned", "measured", "per_hour", "profit", "seconds", "sold", "start", "worth"])
         self.assertEqual((data["span"], data["at"] % 60), ("7d", 0))
         # the sums: three significant digits, never the coin
         worth_first = first.money()["total"]
@@ -110,6 +110,10 @@ class PublicReportTests(WebBase):
         self.assertEqual((data["totals"]["bought"], data["totals"]["sold"]), (3, 0))
         self.assertEqual(data["totals"]["seconds"] % 60, 0)
         self.assertAlmostEqual(data["totals"]["seconds"], 2 * 3600, delta=120)
+        # what the rate was measured over: flipping time too, to the minute, and never more than all of it
+        self.assertEqual(data["totals"]["measured"] % 60, 0)
+        self.assertLessEqual(data["totals"]["measured"], data["totals"]["seconds"])
+        self.assertTrue(all(row["measured"] % 60 == 0 and row["measured"] <= row["seconds"] for row in data["accounts"]))
         self.assertEqual(len(data["days"]), 7)
         self.assertEqual(sorted(data["days"][-1]), ["bought", "day", "earned", "sold"])
         self.assertEqual(data["days"][-1]["bought"], 3)
@@ -117,7 +121,7 @@ class PublicReportTests(WebBase):
         self.assertGreaterEqual(len(data["line"]), 2)
         # the accounts: a number, a rank and figures. In the order of what they earned: the one that stood still first
         self.assertEqual([sorted(account) for account in data["accounts"]],
-                         [["bought", "n", "per_hour", "profit", "rank", "seconds", "sold", "worth"]] * 2)
+                         [["bought", "measured", "n", "per_hour", "profit", "rank", "seconds", "sold", "worth"]] * 2)
         self.assertEqual([(account["n"], account["rank"], account["bought"]) for account in data["accounts"]], [(1, None, 1), (2, "MVP+", 2)])
         self.assertEqual(data["accounts"][0]["worth"], 55_600_000)
         self.assertEqual(data["accounts"][1]["profit"], report.rounded(worth_first - 100_000_000))

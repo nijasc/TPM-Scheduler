@@ -717,6 +717,9 @@ test('the public report shows numbers and charts, and nothing that says whose th
         for (const words of ['Flipping report', 'Today', '2 accounts', 'Profit', 'Per hour', 'Flipping time', 'Flips', 'Worth', 'Flips per day', 'Accounts', 'Export PDF', 'Coins are rounded']) {
             assert.ok(text().includes(words), 'the report does not say "' + words + '"');
         }
+        // profit per hour was measured over part of the flipping time here: the report says over how much
+        assert.ok(told.totals.seconds - told.totals.measured > 60, 'the recorded report has no rate that was measured over a part of the flipping time');
+        assert.ok(text().includes('over ' + Math.floor(told.totals.measured / 60) + 'm of flipping'), 'the report does not say over how much flipping the rate was measured');
         // the worth as a line with both ends marked, and two bars for every day
         const charts = page.document.querySelectorAll('svg.linechart');
         assert.strictEqual(charts.length, 2);

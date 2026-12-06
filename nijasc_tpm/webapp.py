@@ -582,7 +582,7 @@ class WebApp:
                 "cofl": {"connected": cofl["connected"], "linked": cofl["linked"], "tier": cofl["tier"],
                          "logins": cofl["logins"]},
                 # today: how long it flipped, and what it is worth more than at midnight
-                "flip": {key: flipped[key] for key in ("flipping", "seconds", "profit", "per_hour")},
+                "flip": {key: flipped[key] for key in ("flipping", "seconds", "measured", "profit", "per_hour")},
                 # on hold the bot buys nothing (a liquidation, see liquidate.py)
                 "hold": any(account["hold"] for account in instance._panel_overview()["accounts"]),
                 # "Sell regularly": everything in its inventory that can be sold is listed every round (upkeep.py)

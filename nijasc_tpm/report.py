@@ -112,6 +112,8 @@ def build(instances: Sequence[Any], span: str, now: Optional[float] = None) -> D
             "profit": rounded(flipped["profit"]),
             "per_hour": rounded(flipped["per_hour"]),
             "seconds": _minutes(flipped["seconds"]),
+            # the flipping time the rate was measured over: between the first and the last worth
+            "measured": _minutes(flipped["measured"]),
             "bought": sum(day["bought"] for day in own),
             "sold": sum(day["sold"] for day in own),
         })
@@ -130,6 +132,7 @@ def build(instances: Sequence[Any], span: str, now: Optional[float] = None) -> D
             "profit": rounded(whole["profit"]),
             "per_hour": rounded(whole["per_hour"]),
             "seconds": _minutes(whole["seconds"]),
+            "measured": _minutes(whole["measured"]),
             "worth": rounded(whole["end"]["total"]) if whole["end"] else None,
             "start": rounded(whole["start"]["total"]) if whole["start"] else None,
             "bought": sum(day["bought"] for day in inside),

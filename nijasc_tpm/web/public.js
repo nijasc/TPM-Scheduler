@@ -67,10 +67,48 @@
 
   // ------------------------------------------------------------------ charts
 
+  /* A chart is drawn at the width it is shown at, so that its labels are as large on a phone
+     as on a wide screen. Until the page has laid it out, where a browser cannot tell, and on
+     paper (a PDF is as wide as its page, whatever screen it was made on) it is `first` wide
+     and scaled. */
+  function sized(draw, first) {
+    let picture = draw(first);
+    const holder = h('div', { class: 'chart' }, picture);
+    if (typeof ResizeObserver !== 'function') return holder;
+    let drawn = first;
+    const swap = (width) => {
+      if (Math.abs(width - drawn) < 2) return;
+      drawn = width;
+      const next = draw(width);
+      picture.replaceWith(next);
+      picture = next;
+    };
+    const onScreen = () => {
+      const width = Math.round(holder.clientWidth);
+      if (width >= 120) swap(width);
+    };
+    const onPaper = () => swap(first);
+    const gone = () => {
+      if (holder.isConnected) return false;
+      watch.disconnect();
+      window.removeEventListener('beforeprint', before);
+      window.removeEventListener('afterprint', after);
+      return true;
+    };
+    let printing = false;
+    const watch = new ResizeObserver(() => { if (!gone() && !printing) onScreen(); });
+    const before = () => { if (!gone()) { printing = true; onPaper(); } };
+    const after = () => { if (!gone()) { printing = false; onScreen(); } };
+    watch.observe(holder);
+    window.addEventListener('beforeprint', before);
+    window.addEventListener('afterprint', after);
+    return holder;
+  }
+
   /* The worth along the period: a line over its area, the first and the last point marked. */
   function lineChart(points) {
     if (points.length < 2) return h('div', { class: 'empty', text: 'The line starts once the worth was written down twice in this period.' });
-    const W = 720, H = 220, right = 14, top = 12, bottom = 26;
+    const H = 220, right = 14, top = 12, bottom = 26;
     const values = points.map((point) => point.v);
     const least = Math.min(...values), most = Math.max(...values);
     const pad = Math.max((most - least) * 0.1, most * 0.002, 1);
@@ -80,13 +118,14 @@
     const left = Math.max(46, 14 + 7 * Math.max(...labels.map((label) => label.length)));
     const t0 = points[0].t, t1 = Math.max(points[points.length - 1].t, t0 + 1);
     const round = (n) => Math.round(n * 10) / 10;
-    const px = (t) => round(left + (t - t0) / (t1 - t0) * (W - left - right));
     const py = (v) => round(top + (1 - (v - low) / span) * (H - top - bottom));
-    const path = points.map((point, index) => (index ? 'L' : 'M') + px(point.t) + ' ' + py(point.v)).join('');
-    const area = path + 'L' + px(t1) + ' ' + py(low) + 'L' + px(t0) + ' ' + py(low) + 'Z';
     const long = t1 - t0 > 36 * 3600;
     const clock = (stamp) => new Date(stamp * 1000).toLocaleString([], long ? { month: 'short', day: 'numeric' } : { hour: 'numeric', minute: '2-digit' });
     const first = points[0], last = points[points.length - 1];
+    return sized((W) => {
+    const px = (t) => round(left + (t - t0) / (t1 - t0) * (W - left - right));
+    const path = points.map((point, index) => (index ? 'L' : 'M') + px(point.t) + ' ' + py(point.v)).join('');
+    const area = path + 'L' + px(t1) + ' ' + py(low) + 'L' + px(t0) + ' ' + py(low) + 'Z';
     return svg('svg', { class: 'linechart', viewBox: '0 0 ' + W + ' ' + H, role: 'img',
       'aria-label': 'The worth went from ' + coins(first.v) + ' to ' + coins(last.v) + ' coins' },
       ticks.map((tick) => svg('line', { class: 'grid-line', x1: left, x2: W - right, y1: py(tick), y2: py(tick) })),
@@ -95,15 +134,19 @@
       append(svg('text', { class: 'axis-text', x: W - right, y: H - 6, 'text-anchor': 'end' }), [clock(t1)]),
       svg('path', { class: 'series-area', d: area }), svg('path', { class: 'series-line', d: path }),
       svg('circle', { class: 'dot', cx: px(first.t), cy: py(first.v), r: 3 }), svg('circle', { class: 'dot', cx: px(last.t), cy: py(last.v), r: 3 }));
+    }, 720);
   }
 
   /* Flips per day: two bars a day, bought and sold. */
   function barChart(days) {
     const most = Math.max(1, ...days.map((day) => Math.max(day.bought, day.sold)));
-    const W = 720, H = 180, left = 34, right = 8, top = 10, bottom = 24;
-    const slot = (W - left - right) / days.length, bar = Math.max(2, Math.min(14, slot * 0.32));
+    const H = 180, left = 34, right = 8, top = 10, bottom = 24;
     const y = (count) => top + (1 - count / most) * (H - top - bottom);
-    const every = Math.ceil(days.length / 8);
+    const total = days.reduce((sum, day) => sum + day.bought + day.sold, 0);
+    return sized((W) => {
+    const slot = (W - left - right) / days.length, bar = Math.max(2, Math.min(14, slot * 0.32));
+    // a label needs some forty pixels: on a narrow chart fewer days are named
+    const every = Math.max(1, Math.ceil(days.length / Math.max(2, Math.min(8, Math.floor((W - left - right) / 44)))));
     const parts = [svg('line', { class: 'grid-line', x1: left, x2: W - right, y1: y(0), y2: y(0) }),
       svg('line', { class: 'grid-line', x1: left, x2: W - right, y1: y(most), y2: y(most) }),
       append(svg('text', { class: 'axis-text', x: left - 6, y: y(most) + 4, 'text-anchor': 'end' }), [whole(most)]),
@@ -117,8 +160,8 @@
         parts.push(append(svg('text', { class: 'axis-text', x: middle, y: H - 6, 'text-anchor': 'middle' }), [label]));
       }
     });
-    const total = days.reduce((sum, day) => sum + day.bought + day.sold, 0);
     return svg('svg', { class: 'linechart', viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': whole(total) + ' flips bought and sold over ' + days.length + ' days' }, parts);
+    }, 720);
   }
 
   // ---------------------------------------------------------------- accounts
@@ -137,6 +180,13 @@
 
   const RANK_CLASS = { 'VIP': 'vip', 'VIP+': 'vip', 'MVP': 'mvp', 'MVP+': 'mvp', 'MVP++': 'gold', 'YOUTUBE': 'red' };
 
+  /* Profit per hour is measured over the flipping time between the first and the last worth
+     that was written down. Where that is clearly less than the whole flipping time next to
+     it, the page says over how much: the numbers then add up for whoever checks them. */
+  function partOf(seconds, measured) {
+    return measured > 0 && seconds - measured > Math.max(60, seconds * 0.05) ? measured : 0;
+  }
+
   function accountRow(account) {
     const figure = (value, label) => h('div', { class: 'figure' }, h('div', { class: 'strong tabular', text: value }), h('div', { class: 'muted small', text: label }));
     const rank = RANK_CLASS[account.rank] ? h('span', { class: 'rank ' + RANK_CLASS[account.rank], text: '[' + account.rank + ']' }) : null;
@@ -148,7 +198,8 @@
         h('span', { class: 'redacted', role: 'img', 'aria-label': 'Name not shown' })),
       figure(known(account.worth) ? coins(account.worth) : '–', 'worth'),
       figure(known(account.profit) ? signed(account.profit) : '–', 'profit'),
-      figure(known(account.per_hour) ? signed(account.per_hour) : '–', 'per hour'),
+      figure(known(account.per_hour) ? signed(account.per_hour) : '–',
+        'per hour' + (known(account.per_hour) && partOf(account.seconds, account.measured) ? ', over ' + duration(account.measured) : '')),
       figure(duration(account.seconds), 'flipping'));
   }
 
@@ -188,8 +239,9 @@
     const tiles = h('div', { class: 'grid cols-4' },
       tile('Profit', known(totals.profit) ? signed(totals.profit) : '–',
         known(totals.start) && known(totals.worth) ? coins(totals.start) + ' → ' + coins(totals.worth) : 'worth at the end minus at the start'),
-      tile('Per hour', known(totals.per_hour) ? signed(totals.per_hour) : '–', known(totals.per_hour) ? 'of flipping' : 'after ten minutes of flipping'),
-      tile('Flipping time', duration(totals.seconds), several ? 'at least one account at work' : 'able to buy flips'),
+      tile('Per hour', known(totals.per_hour) ? signed(totals.per_hour) : '–',
+        known(totals.per_hour) ? (partOf(totals.seconds, totals.measured) ? 'over ' + duration(totals.measured) + ' of flipping' : 'of flipping') : 'after ten minutes of flipping'),
+      tile('Flipping time', duration(totals.seconds), several ? 'any account at work' : 'able to buy flips'),
       // a flip is done when it is sold: that is the number; what was bought stands below it
       tile('Flips', whole(totals.sold), 'sold \u00b7 ' + whole(totals.bought) + ' bought'));
     append(root, [header, tiles,
