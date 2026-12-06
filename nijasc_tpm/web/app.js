@@ -1394,16 +1394,19 @@
       'aria-pressed': String(id === S.board.span),
       onclick: () => { if (id !== S.board.span) { S.board.span = id; S.board.data = null; S.board.error = ''; redrawBoard(); loadBoard(); } } }, label));
     const parts = [];
-    if (several()) parts.push(showingAll() ? 'All accounts' : (current() ? current().label : ''));
+    const whose = several() ? (showingAll() ? 'All accounts' : (current() ? current().label : '')) : '';
+    if (whose) parts.push(whose);
     // counting began later than the period reaches back: say since when
     const days = (BOARD_SPANS.find((entry) => entry[0] === S.board.span) || BOARD_SPANS[0])[2];
     const from = new Date();
     from.setHours(0, 0, 0, 0);
     from.setDate(from.getDate() - Math.max(0, days - 1));
     if (data && data.since && (!days || data.since * 1000 > from.getTime())) {
-      parts.push('counted since ' + new Date(data.since * 1000).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' }));
+      parts.push((parts.length ? 'counted since ' : 'Counted since ') + new Date(data.since * 1000).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' }));
     }
-    return h('div', { class: 'row' }, h('span', { class: 'muted small', text: parts.filter(Boolean).join(' · ') }), h('div', { class: 'spacer' }), pick);
+    // the four periods stay together: where they do not fit next to the words, all of them go to the next line
+    return h('div', { class: 'row' }, h('span', { class: 'muted small', text: parts.join(' · ') }), h('div', { class: 'spacer' }),
+      h('div', { class: 'row' }, pick));
   }
 
   function boardTiles(data) {
@@ -1475,11 +1478,11 @@
       h('td', { class: 'num nowrap strong', text: signedCoins(item.profit),
         title: fmt.int(item.profit) + ' coins from ' + fmt.plural(item.sold, 'sale') + ', the best one ' + signedCoins(item.best)
           + (item.held === null ? '' : ', sold after ' + fmt.dur(item.held) + ' on average') }),
-      h('td', { class: 'num nowrap muted', text: signedCoins(item.profit / item.sold) }),
+      h('td', { class: 'num nowrap muted hide-sm', text: signedCoins(item.profit / item.sold) }),
       wide ? h('td', { class: 'num nowrap muted hide-sm', text: item.held === null ? '–' : fmt.dur(item.held) }) : null));
     return card('Items', fmt.plural(data.kinds, 'different item') + ' sold in this period.',
       list.length ? boardTable([h('th', { text: 'Item' }), h('th', { class: 'num', text: 'Sales' }), h('th', { class: 'num', text: 'Profit' }),
-        h('th', { class: 'num', text: 'Per sale' }), wide ? h('th', { class: 'num hide-sm', text: 'Time to sell' }) : null], rows)
+        h('th', { class: 'num hide-sm', text: 'Per sale' }), wide ? h('th', { class: 'num hide-sm', text: 'Time to sell' }) : null], rows)
         : h('div', { class: 'empty', text: 'No item earned more than it cost in this period.' }),
       { action: h('div', { class: 'row' }, pick('most', 'Most flipped'), pick('earning', 'Most profit')) });
   }
@@ -1519,7 +1522,7 @@
     keyed(view, 'flips', data.sold ? data.flips : null, () => (data.sold ? boardFlips(data) : h('div', { hidden: true })));
     keyed(view, 'lists', data.sold ? [S.board.sort, data.most, data.earning, data.kinds, several() && data.accounts] : null, () => {
       if (!data.sold) return h('div', { hidden: true });
-      return several() ? h('div', { class: 'grid cols-2' }, boardItems(data), boardAccounts(data)) : boardItems(data);
+      return several() ? h('div', { class: 'grid cols-2 board-lists' }, boardItems(data), boardAccounts(data)) : boardItems(data);
     });
   }
 
