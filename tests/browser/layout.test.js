@@ -196,7 +196,18 @@ function measure() {
 async function look(opened, where) {
     const { page, errors } = opened;
     const problems = await page.evaluate(measure);
+    // For the picture the window is made as tall as the page. Otherwise what stays at an edge of
+    // the screen (the pages' bar on a phone, "Save") is drawn across the middle of a tall page
+    // and hides what is under it, and nobody can look at that part.
+    const size = page.viewportSize();
+    const tall = await page.evaluate(() => Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0));
+    if (size && tall > size.height) {
+        await page.evaluate(() => window.scrollTo(0, 0));
+        await page.setViewportSize({ width: size.width, height: Math.min(tall, 12000) });
+        await page.waitForTimeout(150);
+    }
     await page.screenshot({ path: path.join(SHOTS, where.replace(/[^a-z0-9-]+/gi, '-') + '.png'), fullPage: true });
+    if (size && tall > size.height) await page.setViewportSize(size);
     for (const problem of problems) found.push(where + ': ' + problem);
     assert.deepStrictEqual(errors, [], where);
     return problems;
