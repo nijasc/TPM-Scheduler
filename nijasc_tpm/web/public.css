@@ -2,7 +2,9 @@
    report's own pieces and how it goes on paper. */
 
 body.public { background: hsl(var(--background)); }
-.report { max-width: 960px; margin: 0 auto; padding: 32px 20px 48px; display: grid; gap: 16px; }
+/* One column that may be as narrow as the screen: without the minimum of nothing, the widest
+   thing in it (a row of buttons, a row of figures) would set the width of the whole page. */
+.report { max-width: 960px; margin: 0 auto; padding: 32px 20px 48px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .report-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 4px; }
 .report-foot { text-align: center; margin-top: 8px; }
 
@@ -36,8 +38,9 @@ body.public { background: hsl(var(--background)); }
 
 @media (max-width: 640px) {
   .report { padding: 20px 12px 32px; }
-  .account .who { flex-basis: 60%; }
-  .account .figure { text-align: left; min-width: 0; flex: 1; }
+  .report-head .row { width: 100%; }
+  /* an account on a phone: who it is in the first line, its four figures in two rows of two below */
+  .account .figure { text-align: left; min-width: 0; flex: 1 1 40%; }
 }
 
 /* On paper (and in a PDF): no buttons, light, and no card torn in two. */

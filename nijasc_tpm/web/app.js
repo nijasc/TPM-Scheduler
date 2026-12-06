@@ -2696,7 +2696,7 @@
     const rows = instances().map((entry) => {
       const [label, kind, dot] = STATE_BADGES[entry.state] || [entry.state, '', true];
       const shown = Boolean(here && here.id === entry.id);
-      return h('div', { class: 'list-item' }, face(entry, ''),
+      return h('div', { class: 'list-item wraps' }, face(entry, ''),
         h('div', { class: 'grow' }, h('div', { class: 'strong truncate', text: entry.label }),
           several() && shown ? h('div', { class: 'muted small', text: 'Its settings are below.' }) : null),
         badge(label, kind, dot),

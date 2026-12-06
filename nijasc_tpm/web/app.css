@@ -410,6 +410,8 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
 }
 .list-item:last-child { border-bottom: 0; }
 .list-item .grow { flex: 1; min-width: 0; }
+.list-item.wraps { flex-wrap: wrap; }
+.list-item.wraps .grow { flex-basis: 120px; }
 .kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 16px; font-size: 13px; }
 .kv dt { color: hsl(var(--muted-foreground)); }
 .kv dd { margin: 0; text-align: right; min-width: 0; overflow-wrap: anywhere; }
@@ -669,6 +671,8 @@ img.head { flex: none; }
 @media (max-width: 640px) {
   .has-switch .brand-name, .has-switch .brand-version { display: none; }
   .switcher { max-width: 46vw; }
+  /* a phone has no room to the left of the button: the list hangs from its left edge instead */
+  .menu.accounts { left: 0; right: auto; }
   .switcher .truncate { max-width: 28vw; }
   .account-row { gap: 10px; }
   .account-open { flex-basis: 100%; }
@@ -691,6 +695,7 @@ img.head { flex: none; }
 .liq-inv { display: flex; flex-wrap: wrap; gap: 3px; }
 .liq-inv .inv-cell { width: 30px; height: 30px; cursor: default; }
 .liq-inv.off { opacity: 0.45; }
+.liq-account .account-figure { flex: none; min-width: 48px; text-align: right; }
 .liq-progress { display: flex; align-items: center; gap: 12px; }
 .liq-progress .progress { flex: 1; }
 
