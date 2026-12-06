@@ -159,6 +159,7 @@ class LoginTests(WebBase):
 
     async def test_one_visitor_cannot_lock_out_another(self):
         # Behind the tunnel all connections are local; Cloudflare's header names the visitor.
+        self.sup.settings.values["tunnel"] = "token"
         attacker = {"CF-Connecting-IP": "203.0.113.9"}
         for attempt in range(webapp.MAX_FAILURES + 2):
             status, _, _ = await self.call("POST", "/api/login", {"password": "guess-%d" % attempt}, headers=attacker, cookie="")
@@ -169,7 +170,64 @@ class LoginTests(WebBase):
                                        headers={"CF-Connecting-IP": "198.51.100.7"}, cookie="")
         self.assertEqual(status, 200)                               # the owner still gets in
 
+    async def test_cloudflares_header_is_only_believed_behind_a_tunnel(self):
+        # Without a tunnel nothing stands in front of this machine that would write the header:
+        # whoever sends it wrote it themselves, and stays one visitor whatever it says.
+        for attempt in range(webapp.MAX_FAILURES):
+            await self.call("POST", "/api/login", {"password": "guess"}, headers={"CF-Connecting-IP": "203.0.113.%d" % attempt}, cookie="")
+        status, _, _ = await self.call("POST", "/api/login", {"password": PASSWORD}, headers={"CF-Connecting-IP": "198.51.100.7"}, cookie="")
+        self.assertEqual(status, 429)
+
+    async def test_one_ipv6_network_is_one_visitor(self):
+        # one line at home has 2^64 addresses: they are counted together
+        self.assertEqual(webapp.network_of("2001:db8:1:2:aaaa:bbbb:cccc:dddd"), "2001:db8:1:2::/64")
+        self.assertEqual(webapp.network_of("::ffff:203.0.113.9"), "203.0.113.9")
+        self.assertEqual([webapp.network_of(text) for text in ("203.0.113.9", "?", "", "garbage")], ["203.0.113.9", "?", "", "garbage"])
+        self.sup.settings.values["tunnel"] = "token"
+        for attempt in range(webapp.MAX_FAILURES):
+            await self.call("POST", "/api/login", {"password": "guess"}, headers={"CF-Connecting-IP": "2001:db8:1:2::%x" % (attempt + 1)}, cookie="")
+        status, _, _ = await self.call("POST", "/api/login", {"password": PASSWORD}, headers={"CF-Connecting-IP": "2001:db8:1:2:ffff::9"}, cookie="")
+        self.assertEqual(status, 429)                               # the same network: locked
+        status, _, _ = await self.call("POST", "/api/login", {"password": PASSWORD}, headers={"CF-Connecting-IP": "2001:db8:1:3::1"}, cookie="")
+        self.assertEqual(status, 200)                               # the one next to it is somebody else
+
+    async def test_a_new_password_set_on_the_server_lifts_the_lock(self):
+        # somebody guessed until the sign-in was locked for everybody behind this address ...
+        for attempt in range(webapp.MAX_FAILURES):
+            self.assertEqual((await self.login("guess-%d" % attempt))[0], 401)
+        self.assertEqual((await self.login())[0], 429)
+        # ... the owner sets the password again on the server (nijasc-tpm web password): only they can
+        tunnel.update_secrets(self.paths, password=webapp.hash_password("brand-new-password", rounds=2000))
+        self.assertEqual((await self.login(PASSWORD))[0], 401)             # the old one is gone, and counted
+        self.assertEqual((await self.login("brand-new-password"))[0], 200)
+        # wrong ones are counted against the new one as before
+        for attempt in range(webapp.MAX_FAILURES):
+            await self.login("guess-%d" % attempt)
+        self.assertEqual((await self.login("brand-new-password"))[0], 429)
+
+    async def test_plain_http_through_the_tunnel_is_sent_on_to_https(self):
+        plain = {"X-Forwarded-Proto": "http", "Host": "tpm.example.com"}
+        # without a tunnel the header says nothing here: a proxy of the owner's own may well speak plain http
+        self.assertEqual((await self.call("GET", "/", headers=plain))[0], 200)
+        self.sup.settings.values["tunnel"] = "token"
+        status, _, headers = await self.call("GET", "/?v=1", headers=plain)
+        self.assertEqual((status, headers["Location"], headers["Cache-Control"]), (301, "https://tpm.example.com/?v=1", "no-store"))
+        status, _, headers = await self.call("GET", "/api/state", headers=plain)
+        self.assertEqual((status, headers["Location"]), (301, "https://tpm.example.com/api/state"))
+        # a password is not taken over plain http, and nothing is done
+        status, data, headers = await self.call("POST", "/api/login", {"password": PASSWORD}, headers=plain, cookie="")
+        self.assertEqual(status, 403)
+        self.assertNotIn("Set-Cookie", headers)
+        # a host that is no host is not made into an address
+        status, _, headers = await self.call("GET", "/", headers=dict(plain, Host="evil.example/x?y"))
+        self.assertEqual(status, 403)
+        self.assertNotIn("Location", headers)
+        # over https it is served, and without the header (this machine itself) too
+        self.assertEqual((await self.call("GET", "/", headers={"X-Forwarded-Proto": "https", "Host": "tpm.example.com"}))[0], 200)
+        self.assertEqual((await self.call("GET", "/"))[0], 200)
+
     async def test_many_visitors_hit_the_overall_cap(self):
+        self.sup.settings.values["tunnel"] = "token"
         for attempt in range(webapp.MAX_FAILURES_TOTAL):
             await self.call("POST", "/api/login", {"password": "guess"},
                             headers={"CF-Connecting-IP": "203.0.113.%d" % (attempt % 250)}, cookie="")
@@ -300,6 +358,21 @@ class HostileHttpTests(WebBase):
             answer = await self.raw(payload)
             self.assertTrue(answer.startswith(b"HTTP/1.1 4") or answer.startswith(b"HTTP/1.1 5") or answer == b"", payload[:40])
             self.assertNotIn(b"Traceback", answer)
+        # These once ended in an exception that nobody caught: no answer, and a traceback in the
+        # log for each. An address that cannot be read, a length that only looks like a number,
+        # a body nested deeper than Python goes, and "//host/path".
+        for payload in [b"GET //[ HTTP/1.1\r\n\r\n", b"GET /?a=[ HTTP/1.1\r\n\r\n", b"POST /api/login HTTP/1.1\r\nContent-Length: \xb2\r\n\r\n",
+                        b"POST /api/login HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: 2000\r\n\r\n" + b"[" * 2000,
+                        b"GET //x/api/state HTTP/1.1\r\n\r\n", b"GET //x/api/public HTTP/1.1\r\n\r\n",
+                        b"GET /?" + b"&".join(b"a%d=1" % index for index in range(200)) + b" HTTP/1.1\r\n\r\n"]:
+            before = self.paths.scheduler_log.read_text(encoding="utf-8", errors="replace").count("dashboard request failed") if self.paths.scheduler_log.exists() else 0
+            answer = await self.raw(payload)
+            if payload.startswith(b"GET /?a=["):
+                self.assertTrue(answer.startswith(b"HTTP/1.1 200"), answer[:60])       # a bracket in a question is just text
+            else:
+                self.assertTrue(answer.startswith(b"HTTP/1.1 400"), (payload[:40], answer[:60]))
+            after = self.paths.scheduler_log.read_text(encoding="utf-8", errors="replace").count("dashboard request failed") if self.paths.scheduler_log.exists() else 0
+            self.assertEqual(after, before, payload[:40])
         self.assertEqual((await self.call("GET", "/api/session"))[0], 200)       # still alive
         self.assertEqual(self.sup.state, sup_mod.ONLINE)
 
@@ -382,6 +455,62 @@ class ApiTests(WebBase):
         self.assertNotIn("SECRET", shown)
         await self.call("POST", "/api/settings", {"changes": {"webhook_url": shown, "restart_every": "2h"}})
         self.assertEqual(settings_mod.load(self.paths.settings)[0]["webhook_url"], HOOK)
+
+    async def test_a_live_stream_ends_with_its_session(self):
+        def read_until_closed(cookie, seconds):
+            sock = socket.create_connection(("127.0.0.1", self.port), timeout=seconds)
+            try:
+                sock.sendall(("GET /api/stream HTTP/1.1\r\nHost: x\r\nCookie: %s\r\n\r\n" % cookie).encode())
+                data, deadline = b"", time.monotonic() + seconds
+                while time.monotonic() < deadline:
+                    try:
+                        chunk = sock.recv(65536)
+                    except OSError:
+                        break
+                    if not chunk:
+                        return True, data
+                    data += chunk
+                return False, data
+            finally:
+                sock.close()
+
+        loop = asyncio.get_running_loop()
+        # signed out: what follows is not sent to that browser any more
+        reader = loop.run_in_executor(None, read_until_closed, self.cookie, 12)
+        await asyncio.sleep(1.0)
+        self.assertEqual((await self.call("POST", "/api/logout", {}))[0], 200)
+        closed, data = await reader
+        self.assertTrue(closed, "the live connection went on after signing out")
+        self.assertIn(b"event: state", data)
+        # the password is changed on the server, to lock somebody out: their open page hears nothing more
+        self.assertEqual((await self.login())[0], 200)
+        reader = loop.run_in_executor(None, read_until_closed, self.cookie, 12)
+        await asyncio.sleep(1.0)
+        tunnel.update_secrets(self.paths, password=webapp.hash_password("another-password", rounds=2000))
+        closed, _ = await reader
+        self.assertTrue(closed, "the live connection went on after the password was changed")
+        # a session that is good keeps its stream
+        self.assertEqual((await self.login("another-password"))[0], 200)
+        closed, data = await loop.run_in_executor(None, read_until_closed, self.cookie, 5)
+        self.assertFalse(closed)
+        self.assertGreaterEqual(data.count(b"event: state"), 2)
+
+    async def test_a_webhook_typed_into_the_config_as_text_has_to_be_one(self):
+        shown = dict((await self.call("GET", "/api/tpm-config"))[1]["values"])
+        before = self.paths.tpm_config.read_text()
+        for key in ("webhook", "sendAllFlips"):
+            for bad in ("http://169.254.169.254/latest/meta-data", "https://evil.example/hook", "https://discord.com.evil.example/api/webhooks/1/x",
+                        ["https://evil.example/a"]):
+                status, data, _ = await self.call("POST", "/api/tpm-config", {"text": json.dumps(dict(shown, **{key: bad}))})
+                self.assertEqual(status, 400, (key, bad))
+                self.assertIn(key, data["error"])
+        self.assertEqual(self.paths.tpm_config.read_text(), before)
+        # the one that is saved stays (it comes back as the placeholder), and a real new one is taken
+        good = "https://discord.com/api/webhooks/123456789012345678/AbCdEf-_0123456789abcdef"
+        status, data, _ = await self.call("POST", "/api/tpm-config", {"text": json.dumps(dict(shown, sendAllFlips=good))})
+        self.assertEqual(status, 200, data)
+        saved = tpmconfig.read(self.paths.tpm_config)
+        self.assertEqual((saved["sendAllFlips"], saved["webhook"]), (good, HOOK))
 
     async def test_the_server_that_may_control_the_bot_cannot_be_changed_from_here(self):
         # TPM's "backend" is sent the webhook and may control the bot: a stolen session must not be able to set it
@@ -1625,3 +1754,85 @@ class AfterUpdateTests(WebBase):
         status, data, _ = await self.call("GET", "/api/update")
         self.assertEqual((status, data["recent"], data["history"]), (200, [], []))
         self.assertIn("503", data["status"]["check_error"])
+
+
+class ConnectionTests(unittest.IsolatedAsyncioTestCase):
+    """How many connections one address may hold, and what happens to an answer nobody reads.
+    With stand-ins for the sockets: from this machine every connection is a local one."""
+
+    async def test_one_address_cannot_hold_every_connection_and_unread_answers_are_cut_off(self):
+        from unittest import mock
+
+        from nijasc_tpm import httpd
+
+        class Transport:
+            aborted = False
+
+            def abort(self):
+                self.aborted = True
+
+            def get_write_buffer_size(self):
+                return 0
+
+        class Writer:
+            def __init__(self, peer, stuck=False):
+                self.peer, self.stuck, self.sent, self.transport = peer, stuck, b"", Transport()
+
+            def get_extra_info(self, name):
+                return (self.peer, 5555) if name == "peername" else None
+
+            def write(self, data):
+                self.sent += data
+
+            async def drain(self):
+                pass
+
+            def close(self):
+                pass
+
+            async def wait_closed(self):
+                if self.stuck:
+                    await asyncio.sleep(3600)          # the visitor does not read: the answer never leaves
+
+        async def handler(request):
+            return httpd.Response(200, "hello")
+
+        def asking(payload=b"GET / HTTP/1.1\r\n\r\n"):
+            reader = asyncio.StreamReader()
+            reader.feed_data(payload)
+            reader.feed_eof()
+            return reader
+
+        server = httpd.Server(handler, [])
+        # sixteen visitors from one address that do not get on with their request ...
+        waiting = []
+        for _ in range(httpd.MAX_PER_PEER):
+            silent, writer = asyncio.StreamReader(), Writer("203.0.113.9")
+            waiting.append((asyncio.ensure_future(server._client(silent, writer)), silent, writer))
+        await asyncio.sleep(0.05)
+        self.assertEqual(server._peers, {"203.0.113.9": httpd.MAX_PER_PEER})
+        # ... the next one from there is turned away, somebody else is served, and so is this machine (the tunnel)
+        refused, other = Writer("203.0.113.9"), Writer("198.51.100.7")
+        await server._client(asking(), refused)
+        await server._client(asking(), other)
+        self.assertTrue(refused.sent.startswith(b"HTTP/1.1 503"), refused.sent[:40])
+        self.assertTrue(other.sent.startswith(b"HTTP/1.1 200"), other.sent[:40])
+        for _ in range(httpd.MAX_PER_PEER + 4):
+            local = Writer("127.0.0.1")
+            await server._client(asking(), local)
+            self.assertTrue(local.sent.startswith(b"HTTP/1.1 200"))
+        for task, silent, _ in waiting:
+            silent.feed_eof()
+        await asyncio.gather(*(task for task, _, _ in waiting))
+        self.assertEqual((server._peers, server._tasks), ({}, set()))
+        self.assertTrue(all(writer.transport.aborted for _, _, writer in waiting))     # nothing is left open behind them
+        # an answer that is not read: its connection counts until it is cut off, and it is cut off
+        with mock.patch.object(httpd, "LINGER", 0.2):
+            stuck = Writer("203.0.113.9", stuck=True)
+            task = asyncio.ensure_future(server._client(asking(), stuck))
+            await asyncio.sleep(0.05)
+            self.assertEqual(server._peers, {"203.0.113.9": 1})
+            self.assertFalse(stuck.transport.aborted)
+            await task
+        self.assertTrue(stuck.transport.aborted)
+        self.assertEqual((server._peers, server._tasks), ({}, set()))

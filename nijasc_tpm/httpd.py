@@ -21,6 +21,14 @@ MAX_HEADER_BYTES = 32 * 1024
 MAX_BODY = 256 * 1024
 READ_TIMEOUT = 15.0
 MAX_CONNECTIONS = 96
+# ... of which one address that is not this machine may hold this many (behind the tunnel
+# every connection comes from this machine, and Cloudflare stands in front of them).
+MAX_PER_PEER = 16
+LOOPBACK = ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+# How long an answer may take to leave once its request is dealt with. A visitor that asks and
+# then does not read would otherwise keep the socket, and with it an open file, for as long as
+# it likes, without being counted any more.
+LINGER = 10.0
 # Half a year of "HTTPS only" for an address that was reached over HTTPS once.
 HSTS = ("Strict-Transport-Security", "max-age=15552000")
 
@@ -28,7 +36,7 @@ _REQUEST_LINE = re.compile(rb"^(GET|POST|HEAD) (/[^\s]*) HTTP/1\.[01]$")
 _HEADER_NAME = re.compile(rb"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
 
 _REASONS = {
-    200: "OK", 204: "No Content", 302: "Found", 304: "Not Modified", 400: "Bad Request",
+    200: "OK", 204: "No Content", 301: "Moved Permanently", 302: "Found", 304: "Not Modified", 400: "Bad Request",
     401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 405: "Method Not Allowed",
     408: "Request Timeout", 409: "Conflict", 413: "Payload Too Large", 415: "Unsupported Media Type",
     429: "Too Many Requests", 431: "Request Header Fields Too Large",
@@ -141,7 +149,8 @@ async def _read_request(reader: asyncio.StreamReader, peer: str) -> Request:
     body = b""
     length_text = headers.get("content-length", "")
     if length_text:
-        if not length_text.isdigit() or len(length_text) > 9:
+        # isdigit() alone also says yes to "²" and the like, which int() then refuses
+        if not (length_text.isascii() and length_text.isdigit()) or len(length_text) > 9:
             raise BadRequest(400, "malformed content-length")
         length = int(length_text)
         if length > MAX_BODY:
@@ -154,11 +163,17 @@ async def _read_request(reader: asyncio.StreamReader, peer: str) -> Request:
     elif method == "POST":
         raise BadRequest(400, "POST needs a content-length")
 
-    split = urllib.parse.urlsplit(target)
-    path = urllib.parse.unquote(split.path)
-    if "\0" in path or ".." in path.split("/") or "\\" in path or not path.startswith("/"):
+    # "//host/path" would be read as a host and a path: one address has one spelling here
+    if target.startswith("//"):
         raise BadRequest(400, "malformed path")
-    query = {key: values[-1] for key, values in urllib.parse.parse_qs(split.query).items()}
+    try:
+        split = urllib.parse.urlsplit(target)
+        path = urllib.parse.unquote(split.path)
+        query = {key: values[-1] for key, values in urllib.parse.parse_qs(split.query, max_num_fields=64).items()}
+    except ValueError:
+        raise BadRequest(400, "malformed path") from None
+    if "\0" in path or ".." in path.split("/") or "\\" in path or not path.startswith("/") or path.startswith("//"):
+        raise BadRequest(400, "malformed path")
     return Request(method, path, query, headers, body, peer)
 
 
@@ -181,6 +196,7 @@ class Server:
         self.base_headers = base_headers
         self._server: Optional[asyncio.AbstractServer] = None
         self._tasks: set = set()
+        self._peers: Dict[str, int] = {}        # open connections of each address that is not this machine
         self.address: Optional[Tuple[str, int]] = None
 
     async def start(self, host: str, port: int) -> None:
@@ -204,10 +220,15 @@ class Server:
 
     async def _client(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         task = asyncio.current_task()
+        peername = writer.get_extra_info("peername")
+        peer = str(peername[0]) if isinstance(peername, tuple) and peername else ""
+        counted = bool(peer) and peer not in LOOPBACK
         if task is not None:
             self._tasks.add(task)
+        if counted:
+            self._peers[peer] = self._peers.get(peer, 0) + 1
         try:
-            if len(self._tasks) > MAX_CONNECTIONS:
+            if len(self._tasks) > MAX_CONNECTIONS or (counted and self._peers[peer] > MAX_PER_PEER):
                 await self._send(writer, Response(503, "busy"), False)
                 return
             await self._serve_one(reader, writer)
@@ -218,10 +239,23 @@ class Server:
 
             logging.getLogger("nijasc_tpm.web").exception("dashboard request failed")
         finally:
-            if task is not None:
-                self._tasks.discard(task)
-            with contextlib.suppress(Exception):
-                writer.close()
+            # The connection counts until its socket is gone. Closing only asks for that: what
+            # was not sent yet stays until the visitor reads it. One that does not is cut off.
+            try:
+                with contextlib.suppress(Exception):
+                    writer.close()
+                    await asyncio.wait_for(writer.wait_closed(), LINGER)
+            finally:
+                with contextlib.suppress(Exception):
+                    writer.transport.abort()
+                if counted:
+                    left = self._peers.get(peer, 1) - 1
+                    if left > 0:
+                        self._peers[peer] = left
+                    else:
+                        self._peers.pop(peer, None)
+                if task is not None:
+                    self._tasks.discard(task)
 
     async def _serve_one(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         peername = writer.get_extra_info("peername")

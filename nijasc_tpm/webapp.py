@@ -26,6 +26,7 @@ import contextlib
 import copy
 import hashlib
 import hmac
+import ipaddress
 import json
 import math
 import os
@@ -40,13 +41,28 @@ from . import REPO_URL, TPM_SOURCE_URL, __version__, flipclock, json5, panel, se
 from . import licenses, liquidate, report, tpmconfig, worth as worth_mod
 from . import tunnel as tunnel_mod
 from .fsutil import atomic_write, mask_webhook
-from .httpd import BadRequest, EventStream, Request, Response
+from .httpd import LOOPBACK, BadRequest, EventStream, Request, Response
 from .instance import DATA_KINDS
 from .supervisor import Refused
 from .tunnel import load_secrets
 from .webhook import validate_webhook_url
 
 _SESSION_ID = re.compile(r"^[A-Za-z0-9-]{8,128}$")
+_HOST = re.compile(r"^[A-Za-z0-9.-]{1,253}(?::[0-9]{1,5})?$")
+
+
+def network_of(address: str) -> str:
+    """Who a visitor is for counting wrong passwords. An IPv6 address is counted by its /64:
+    one line at home has that many addresses, and each would otherwise be a visitor of its own."""
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    if ip.version == 6:
+        if ip.ipv4_mapped is not None:
+            return str(ip.ipv4_mapped)
+        return "%s/64" % ipaddress.IPv6Address(int(ip) >> 64 << 64)
+    return str(ip)
 
 PBKDF2_ROUNDS = 600_000
 SESSION_LIFETIME = 7 * 86400
@@ -195,6 +211,7 @@ class WebApp:
         # the scheduler - an update, for one - does not sign everybody out.
         self._sessions: Dict[str, Tuple[float, str]] = self._load_sessions()
         self._failures: Deque[Tuple[float, str]] = collections.deque(maxlen=400)
+        self._failures_tag: Optional[str] = None       # the password the wrong ones were counted against
         self._verify_lock = asyncio.Lock()
         self._static_cache: Dict[str, Tuple[float, bytes]] = {}
         self._fingerprint: Optional[Tuple[Any, str]] = None
@@ -249,15 +266,21 @@ class WebApp:
             return False
         return True
 
-    @staticmethod
-    def _visitor(request: Request) -> str:
+    def _behind_tunnel(self, request: Request) -> bool:
+        """True for a request that cloudflared handed on: it comes from this machine while a
+        tunnel is switched on. Only then is what Cloudflare's headers say believed; without a
+        tunnel anybody on this machine (or a page that talks to it) could write them."""
+        return request.peer in LOOPBACK and self.sup.settings["tunnel"] != "off"
+
+    def _visitor(self, request: Request) -> str:
         """Who is knocking. Behind the tunnel every connection comes from this
         machine, and Cloudflare (which overwrites this header) names the visitor."""
-        if request.peer in ("127.0.0.1", "::1"):
+        address = request.peer or "?"
+        if self._behind_tunnel(request):
             forwarded = request.headers.get("cf-connecting-ip", "").strip()
             if forwarded and len(forwarded) <= 45:
-                return forwarded
-        return request.peer or "?"
+                address = forwarded
+        return network_of(address)
 
     def _locked_for(self, visitor: str) -> float:
         now = time.monotonic()
@@ -287,7 +310,7 @@ class WebApp:
     def _body(request: Request) -> Dict[str, Any]:
         try:
             return request.json()
-        except (ValueError, UnicodeDecodeError):
+        except (ValueError, UnicodeDecodeError, RecursionError):      # the last: a body of nothing but "[[[[..."
             raise BadRequest(400, "The request was not valid JSON.") from None
 
     def _read_static(self, name: str) -> Optional[Tuple[float, bytes]]:
@@ -354,9 +377,19 @@ class WebApp:
 
     async def handle(self, request: Request) -> Union[Response, EventStream]:
         path = request.path
+        no_store = [("Cache-Control", "no-store")]
+        # Somebody typed the tunnel's address with "http://": Cloudflare hands that on as it
+        # is. Nothing is served that way, least of all the sign-in: on to https.
+        if self._behind_tunnel(request) and request.headers.get("x-forwarded-proto", "").strip().lower() == "http":
+            host = request.headers.get("host", "")
+            if request.method in ("GET", "HEAD") and _HOST.match(host):
+                target = "https://%s%s" % (host, urllib.parse.quote(path, safe="/~-._"))
+                if request.query:
+                    target += "?" + urllib.parse.urlencode(request.query)
+                return Response(301, "", headers=[("Location", target)] + no_store)
+            return Response.json({"error": "Use https for this address."}, 403, no_store)
         if request.method in ("GET", "HEAD") and path in _STATIC:
             return self._static(*_STATIC[path], version=str(request.query.get("v", ""))[:64])
-        no_store = [("Cache-Control", "no-store")]
         # The public report: the one page and the one answer that need no login, and only
         # while the owner has switched them on. What the answer holds is decided in report.py.
         if request.method in ("GET", "HEAD") and path in ("/public", "/public/", "/api/public"):
@@ -401,7 +434,8 @@ class WebApp:
             if path == "/api/stream":
                 if self._streams >= 24:
                     return Response.json({"error": "Too many open dashboards."}, 503, no_store)
-                return EventStream(self._events(self._pick(wanted, lenient=True)))
+                # checked again as long as it runs: a stream must not outlive its session
+                return EventStream(self._events(self._pick(wanted, lenient=True), lambda: self._authenticated(request)))
             if path == "/api/settings":
                 return Response.json(self._settings_view(), headers=no_store)
             if path == "/api/tpm-config":
@@ -474,6 +508,13 @@ class WebApp:
         no_store = [("Cache-Control", "no-store")]
         visitor = self._visitor(request)
         async with self._verify_lock:
+            # The password was set anew on the server (nijasc-tpm web password): only the owner
+            # can do that, so what was counted against the old one is forgotten. That is the
+            # way out when somebody else's guessing has locked the sign-in.
+            tag = self._tag(self._password_hash())
+            if tag != self._failures_tag:
+                self._failures.clear()
+                self._failures_tag = tag
             locked = self._locked_for(visitor)
             if locked:
                 minutes = int(math.ceil(locked / 60))
@@ -674,9 +715,11 @@ class WebApp:
         ]
         return links
 
-    async def _events(self, instance: Any = None) -> AsyncIterator[Tuple[str, Any]]:
+    async def _events(self, instance: Any = None, alive: Any = None) -> AsyncIterator[Tuple[str, Any]]:
         """The console of one account as it is printed, and the state of everything every
-        two seconds. Ends when the account is removed; the page then asks again."""
+        two seconds. Ends when the account is removed; the page then asks again. Ends too
+        when ``alive`` says no: the visitor signed out, the password was changed or the
+        session ran out, and what follows is not theirs to read any more."""
         instance = self.sup.primary if instance is None else instance
         queue: "asyncio.Queue[str]" = asyncio.Queue(maxsize=2000)
         instance.subscribe(queue)
@@ -699,6 +742,8 @@ class WebApp:
                     yield ("lines", lines)
                     last_any = now
                 if now - last_state >= 2.0:
+                    if alive is not None and not alive():
+                        break
                     yield ("state", self.state(instance.id))
                     last_state = last_any = now
                 elif now - last_any >= 15.0:
@@ -918,6 +963,17 @@ class WebApp:
         instance = self._pick(body.get("instance"))
         original = tpmconfig.read_or_empty(instance.paths.tpm_config)
         final = unmask_config(edited, original)
+        for key in ("webhook", "sendAllFlips"):
+            # TPM posts to these: a new one has to be a Discord webhook, as on the Accounts page
+            def listed(value: Any) -> List[Any]:
+                return [value] if isinstance(value, str) else value if isinstance(value, list) else []
+            known = listed(original.get(key))
+            for item in listed(final.get(key)):
+                if isinstance(item, str) and item.strip() and item not in known:
+                    try:
+                        validate_webhook_url(item)
+                    except ValueError as exc:
+                        raise BadRequest(400, "\"%s\": %s." % (key, exc)) from None
         for key in LOCKED_KEYS:
             if (final.get(key) or "") != (original.get(key) or ""):
                 raise BadRequest(400, "\"%s\" cannot be changed from the dashboard: whoever runs that server is sent "
