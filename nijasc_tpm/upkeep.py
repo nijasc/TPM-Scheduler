@@ -25,7 +25,7 @@ is on hold is left alone: selling out goes through all of this itself (liquidate
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 EVERY = 900.0           # a round every quarter of an hour ...
 SETTLE = 60.0           # ... the first one this long after the account showed up in SkyBlock
@@ -73,15 +73,68 @@ def needed(step: str, account: Dict[str, Any], sell_all: bool) -> Optional[str]:
     return None
 
 
+# A step that failed this often in a row is told on the dashboard, as long as its last failure
+# is not older than STALE (a step that is no longer needed is not tried again, and would
+# otherwise be told for ever).
+TROUBLE = 2
+STALE = 3 * EVERY
+
+# The step a command belongs to, for telling: "sell all" and "sell bought" are both listing.
+KIND = {"bids": "bids", "collect": "collect", "relist": "relist", "sell all": "sell", "sell bought": "sell"}
+
+
 class Rounds:
-    """Where each account is in its round, for one run of TPM."""
+    """Where each account is in its round, for one run of TPM, and how its steps went.
+
+    The steps click through menus of the game. Nothing here can see those menus: what tells
+    whether a step worked is the note the bot leaves after every request (Panel.js), with
+    what it did or why it could not. Each note is read once, as the answer to the step that
+    was asked last; a step that fails again and again is trouble worth telling."""
 
     def __init__(self) -> None:
         self.accounts: Dict[str, Dict[str, Any]] = {}
+        # account -> (step, when it was asked, by the wall clock), until the bot's answer is read
+        self.asked: Dict[str, Any] = {}
+        # account -> step -> {"times": failures in a row, "text": what the bot said, "at": when}
+        self.failed: Dict[str, Dict[str, Dict[str, Any]]] = {}
 
     def reset(self) -> None:
-        """TPM was started: every account begins again, with a first round."""
+        """TPM was started: every account begins again, with a first round. What failed before
+        is kept: a restart does not change the game's menus."""
         self.accounts = {}
+        self.asked = {}
+
+    def sent(self, name: str, step: str, wall: float) -> None:
+        """A step (a key of COMMANDS) was asked of an account just now."""
+        self.asked[name] = (KIND.get(step, step), wall)
+
+    def heard(self, account: Dict[str, Any]) -> None:
+        """Read the bot's answer to what was asked last, once it is there."""
+        name = account["name"]
+        asked = self.asked.get(name)
+        note = account.get("note")
+        if asked is None or not note or note.get("at") is None:
+            return
+        step, when = asked
+        if note["at"] < int(when):
+            return                              # still the answer to something earlier
+        del self.asked[name]
+        book = self.failed.setdefault(name, {})
+        if note.get("ok"):
+            book.pop(step, None)
+        else:
+            entry = book.setdefault(step, {"times": 0})
+            entry.update(times=entry["times"] + 1, text=str(note.get("text") or "")[:300], at=note["at"])
+
+    def troubles(self, wall: float) -> List[Dict[str, Any]]:
+        """The steps that keep failing, as [{account, step, times, text, at}]."""
+        found = []
+        for name in sorted(self.failed):
+            for step in sorted(self.failed[name]):
+                entry = self.failed[name][step]
+                if entry["times"] >= TROUBLE and wall - entry["at"] <= STALE:
+                    found.append({"account": name, "step": step, "times": entry["times"], "text": entry["text"], "at": entry["at"]})
+        return found
 
     def step(self, account: Dict[str, Any], sell_all: bool, now: float) -> Optional[str]:
         """The step an account should take now (a key of COMMANDS), or None. Call it again and

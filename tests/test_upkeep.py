@@ -144,6 +144,52 @@ class RoundTests(AccountBase):
         self.assertEqual(rounds.step(first, False, 2061.0), "collect")
 
 
+class TroubleTests(AccountBase):
+    """How a step went is what the bot says in its note; one that keeps failing is told."""
+
+    def noted(self, at, ok, text="words"):
+        return self.account(note={"at": at, "text": text, "ok": ok})
+
+    def test_a_step_that_fails_again_and_again_is_trouble(self):
+        rounds = upkeep.Rounds()
+        self.assertEqual(rounds.troubles(NOW), [])
+        rounds.heard(self.noted(NOW, False))                        # nothing was asked: not an answer to anything
+        self.assertEqual(rounds.failed, {})
+        rounds.sent("Notch", "bids", NOW + 10)
+        rounds.heard(self.noted(NOW, False))                        # a note from before the request
+        rounds.heard(self.account())                                # no note at all
+        self.assertEqual((rounds.failed, list(rounds.asked)), ({}, ["Notch"]))
+        rounds.heard(self.noted(NOW + 11, False, '"Some Menu" opened instead'))
+        self.assertEqual(rounds.failed["Notch"]["bids"]["times"], 1)
+        self.assertEqual(rounds.asked, {})
+        rounds.heard(self.noted(NOW + 11, False))                   # the same note is not read twice
+        self.assertEqual(rounds.failed["Notch"]["bids"]["times"], 1)
+        self.assertEqual(rounds.troubles(NOW + 20), [])             # once is not trouble
+        rounds.sent("Notch", "bids", NOW + 900)
+        rounds.heard(self.noted(NOW + 902, False, '"Some Menu" opened instead'))
+        self.assertEqual(rounds.troubles(NOW + 910),
+                         [{"account": "Notch", "step": "bids", "times": 2, "text": '"Some Menu" opened instead', "at": NOW + 902}])
+        # listing counts as one thing, whichever way it was asked for
+        rounds.sent("Notch", "sell bought", NOW + 930)
+        rounds.heard(self.noted(NOW + 931, False))
+        rounds.sent("Notch", "sell all", NOW + 960)
+        rounds.heard(self.noted(NOW + 961, False, "x" * 500))
+        told = rounds.troubles(NOW + 970)
+        self.assertEqual([(entry["step"], entry["times"]) for entry in told], [("bids", 2), ("sell", 2)])
+        self.assertEqual(len(told[1]["text"]), 300)
+        # it works again: no longer trouble; the other one stays
+        rounds.sent("Notch", "bids", NOW + 1800)
+        rounds.heard(self.noted(NOW + 1801, True))
+        self.assertEqual([entry["step"] for entry in rounds.troubles(NOW + 1810)], ["sell"])
+        # a step that is not tried any more (nothing left to list) is not told for ever
+        self.assertEqual(rounds.troubles(NOW + 961 + upkeep.STALE + 1), [])
+        # a restart of TPM begins the rounds again and forgets what was asked, not what failed
+        rounds.sent("Notch", "collect", NOW + 2000)
+        rounds.reset()
+        self.assertEqual((rounds.asked, rounds.accounts), ({}, {}))
+        self.assertEqual(rounds.failed["Notch"]["sell"]["times"], 2)
+
+
 QUICK = {"SETTLE": 0.3, "BETWEEN": 0.2, "EVERY": 3.0}
 
 
@@ -244,6 +290,44 @@ class RunningTests(unittest.IsolatedAsyncioTestCase):
             sup.request_pause(None)
             await running.state(sup_mod.PAUSED)
             self.assertEqual(sup.primary.upkeep_step(), [])
+
+
+class TroubleRunningTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.home = support.make_home("upkeep")
+        support.install_fake_tpm(self.home)
+        support.write_scenario(self.home, "try:Notch; in:Notch; echo")
+        self.patches = [unittest.mock.patch.object(upkeep, key, value) for key, value in dict(QUICK, EVERY=1.5, STALE=600.0).items()]
+        for patch in self.patches:
+            patch.start()
+
+    def tearDown(self):
+        for patch in self.patches:
+            patch.stop()
+        support.cleanup(self.home)
+
+    async def test_bids_that_cannot_be_claimed_are_told_until_it_works_again(self):
+        paths = support.configure(self.home, settings={"screenshot_every": "off", "network_checks": False})
+        (self.home / "fake-fail.txt").write_text("bids\n")              # the bids menu is not what the bot expects
+        async with RunningSupervisor(paths, upkeep_tick=0.05, worth_every=3600.0) as running:
+            sup = running.sup
+            await running.state(sup_mod.ONLINE)
+            await wait_for(lambda: any("ready for input" in line for line in sup.recent_lines()), 5, "the echo loop")
+            support.write_panel(paths, "Notch")
+            await wait_for(lambda: sup.primary.upkeep_troubles(), 15, "the bids to fail twice")
+            told = sup.primary.upkeep_troubles()
+            self.assertEqual([(entry["account"], entry["step"]) for entry in told], [("Notch", "bids")])
+            self.assertGreaterEqual(told[0]["times"], 2)
+            self.assertIn('"Some Menu" opened instead', told[0]["text"])
+            # collecting and relisting went on meanwhile, and are not among the trouble
+            self.assertEqual(sorted(item["status"] for item in on_disk(paths)["auctions"]["items"]), ["active", "active"])
+            # with the upkeep switched off nothing is told
+            sup.settings.values["upkeep"] = False
+            self.assertEqual(sup.primary.upkeep_troubles(), [])
+            sup.settings.values["upkeep"] = True
+            # the menu is as expected again: the next round claims, and the trouble is over
+            (self.home / "fake-fail.txt").unlink()
+            await wait_for(lambda: not sup.primary.upkeep_troubles(), 15, "the bids to work again")
 
 
 class RegularApiTests(WebBase):

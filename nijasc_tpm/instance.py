@@ -650,15 +650,21 @@ class Instance:
         if plan.state == "running" and self.id in plan.accounts:
             return asked                    # it is selling out: that goes through all of this itself
         for account in self._panel_overview(fresh=True)["accounts"]:
+            self.upkeep.heard(account)          # how the step before went: the bot's note says
             step = self.upkeep.step(account, self.regular_sell, now)
             if step is None or account["name"] not in self._panel_names():
                 continue
             if self.write_input(self._for_account(account["name"], upkeep.COMMANDS[step]), limit=200):
                 self._panel_asked[account["name"]] = time.monotonic()
                 self._panel_cache = None
+                self.upkeep.sent(account["name"], step, time.time())
                 self.log.info("upkeep: %s", upkeep.WORDS[step])
                 asked.append((account["name"], step))
         return asked
+
+    def upkeep_troubles(self) -> List[Dict[str, Any]]:
+        """The upkeep's steps that keep failing for an account of this TPM (see upkeep.Rounds)."""
+        return self.upkeep.troubles(time.time()) if self.settings["upkeep"] else []
 
     async def _upkeep_loop(self) -> None:
         while True:

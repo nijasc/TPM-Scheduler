@@ -315,6 +315,13 @@ goes through one round, a step at a time with half a minute between them:
 A step that is not needed is left out, so a tidy account is only asked to look at its bids.
 `nijasc-tpm config set upkeep false` switches all of it off.
 
+Each step clicks through menus of the game, and the game changes its menus now and then. After
+every step the bot says what it did or why it could not (the line under the account on the
+Items tab). nijasc-tpm reads that: a step that fails twice in a row shows on the Overview as
+"Claiming bids does not work for …", with the bot's own words, which name the menu it found
+instead of the one it expected. The other steps go on meanwhile. That alert is how a change
+in the game shows up; it goes away by itself once the step works again.
+
 **Sell regularly** is a switch on each account's inventory (Items tab), with one above them for
 all accounts at once. While it is on, every round lists *everything* in the inventory that can
 be sold (`/nt sell all`), not only what the bot bought. The rules of [the Items tab](#the-items-tab)

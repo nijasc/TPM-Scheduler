@@ -51,6 +51,20 @@ def panel_command(words):
     with open(files[0]) as handle:
         data = json.load(handle)
     auctions = (data.get("auctions") or {}).get("items") or []
+    # "fake-fail.txt" names requests (one a line, "bids") that go wrong here, the way a menu that
+    # is not what Panel.js expects goes wrong there: nothing changes, and the note says why
+    try:
+        with open("fake-fail.txt") as handle:
+            failing = [line.strip() for line in handle if line.strip()]
+    except OSError:
+        failing = []
+    if " ".join(asked) in failing:
+        data["note"] = {"at": int(time.time()), "text": 'Could not do it: "Some Menu" opened instead of what was expected', "ok": False}
+        data["at"] = int(time.time())
+        with open(files[0] + ".tmp", "w") as handle:
+            json.dump(data, handle)
+        os.replace(files[0] + ".tmp", files[0])
+        return
     if asked[:1] == ["hold"] and asked[1:] in (["on"], ["off"]):
         data["hold"] = asked[1] == "on"
     elif asked == ["collect"]:
@@ -71,6 +85,7 @@ def panel_command(words):
         data["auctions"] = {"at": int(time.time()), "items": auctions + listed}
     elif asked != ["refresh"]:
         return
+    data["note"] = {"at": int(time.time()), "text": "Did: " + " ".join(asked), "ok": True}
     data["at"] = int(time.time())
     with open(files[0] + ".tmp", "w") as handle:
         json.dump(data, handle)
