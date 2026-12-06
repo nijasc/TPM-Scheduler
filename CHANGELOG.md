@@ -1,5 +1,20 @@
 # Changelog
 
+## [2.20.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.19.0...v2.20.0) (2026-12-06)
+
+
+### Features
+
+* **dashboard:** "Sell regularly", per account and for all accounts ([fd19675](https://github.com/nijasc/TPM-Scheduler/commit/fd196750cd107eb1bebb916cf21076f75c5894b5))
+* the auction house is kept in order after every start and every quarter of an hour ([a3a7f72](https://github.com/nijasc/TPM-Scheduler/commit/a3a7f72ff444321c3396dbb1851c8451908523e4))
+* **tpm:** TPM remembers what it brought into the inventory, and what it cost ([73f1d62](https://github.com/nijasc/TPM-Scheduler/commit/73f1d623f3c1f76222a8796ec82f1c8de8af2120))
+
+
+### Bug Fixes
+
+* a purchase no longer looks like a loss ([eacfd55](https://github.com/nijasc/TPM-Scheduler/commit/eacfd552e1db0d6a8335d86393426c45c64cce9f))
+* **tpm:** bids that piled up are claimed in one go ([4d572dc](https://github.com/nijasc/TPM-Scheduler/commit/4d572dc05d58906cddf46ced07b38ae58d9ed10b))
+
 ## [2.19.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.18.2...v2.19.0) (2026-12-06)
 
 
