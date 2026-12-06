@@ -55,11 +55,34 @@ jobs:
       issues: write
       pull-requests: write
     outputs:
-      created: ${{ steps.release.outputs.release_created }}
-      tag: ${{ steps.release.outputs.tag_name }}
+      # the release that needs TPM built and attached: the one just cut, or the newest one if
+      # its TPM is missing; empty if there is none
+      tag: ${{ steps.waiting.outputs.tag }}
     steps:
       - uses: googleapis/release-please-action@v5
         id: release
+
+      # A release is cut first and gets TPM afterwards. If that second half failed (2.22.0:
+      # one check failed once), the release stands there without its program. The next run
+      # finishes it: the newest release that has no TPM is built from its own tag.
+      - name: Which release waits for TPM
+        id: waiting
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CREATED: ${{ steps.release.outputs.release_created }}
+          NEW_TAG: ${{ steps.release.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+          if [ "$CREATED" = "true" ]; then
+            echo "tag=$NEW_TAG" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          unfinished="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName,assets \
+            --jq 'select(any(.assets[]; .name == "TPM-rewrite-linux") | not) | .tagName' || true)"
+          if [ -n "$unfinished" ]; then
+            echo "The release $unfinished has no TPM yet: it is built and attached now."
+            echo "tag=$unfinished" >> "$GITHUB_OUTPUT"
+          fi
 
       - uses: actions/checkout@v7
         if: ${{ steps.release.outputs.release_created }}
@@ -87,7 +110,7 @@ jobs:
   build:
     name: TPM for the release
     needs: release
-    if: ${{ needs.release.outputs.created }}
+    if: ${{ needs.release.outputs.tag != '' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read

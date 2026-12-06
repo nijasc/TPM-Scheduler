@@ -39,15 +39,30 @@ runs:
       shell: bash
       run: |
         set -uo pipefail
-        work="$(mktemp -d)"
-        cd "$work"
-        if ! node --test --test-force-exit "$GITHUB_WORKSPACE"/tpm/test/*.test.js > "$work/test.log" 2>&1; then
+        # What went wrong, for an annotation (all that can be read of a run without signing in):
+        # each failed check with the lines that follow it, and what a test file wrote when it
+        # died outside a check (an error after its last check ended shows only there).
+        told() {
+          {
+            grep -A18 -E "^[[:space:]]*(not ok|✖)" "$1" | grep -v -E "^[[:space:]]*(---|\.\.\.|duration_ms:|type:)" | head -60
+            grep -B2 -A12 -E "(^|[^A-Za-z])([A-Z][A-Za-z]*Error|Error:|Uncaught|Unhandled|generated asynchronous activity)" "$1" | head -50
+          } | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}'
+        }
+        checks() {
+          work="$(mktemp -d)"
+          cd "$work"
+          node --test --test-force-exit "$GITHUB_WORKSPACE"/tpm/test/*.test.js > "$work/test.log" 2>&1
+        }
+        if ! checks; then
           cat "$work/test.log"
-          # Also as an annotation, so that the reason shows on the commit's check.
-          # Each failed check with the lines that follow it (the error, what was expected, where).
-          summary="$(grep -A18 -E "^[[:space:]]*(not ok|✖)" "$work/test.log" | grep -v -E "^[[:space:]]*(---|\.\.\.|duration_ms:|type:)" | head -90 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
-          echo "::error title=TPM tests failed::${summary}"
-          exit 1
+          # Once more before giving up: a check that fails one time in many must not leave a
+          # release without its TPM (2.22.0 was cut that way). It is told either way.
+          echo "::warning title=TPM tests failed once, trying again::$(told "$work/test.log")"
+          if ! checks; then
+            cat "$work/test.log"
+            echo "::error title=TPM tests failed::$(told "$work/test.log")"
+            exit 1
+          fi
         fi
         tail -15 "$work/test.log"
 

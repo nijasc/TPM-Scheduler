@@ -943,6 +943,14 @@ class ReleaseToolingTests(unittest.TestCase):
                        "Trying to log into nijasc_ci_smoke"]:
             self.assertIn(needed, build, needed)
         self.assertRegex(build, r"npx --yes @yao-pkg/pkg@\d+\.\d+\.\d+ ")               # one version, named in full
+        # a check that fails once is tried again and told as a warning; twice, and nothing is built
+        self.assertEqual(build.count("if ! checks; then"), 2)
+        self.assertIn('echo "::warning title=TPM tests failed once, trying again::', build)
+        self.assertLess(build.index("::warning title=TPM tests failed once"), build.index('echo "::error title=TPM tests failed::'))
+        # ... and a release whose TPM is missing is finished by the next run
+        self.assertIn("tag: ${{ steps.waiting.outputs.tag }}", release)
+        self.assertIn("if: ${{ needs.release.outputs.tag != '' }}", release)
+        self.assertIn('select(any(.assets[]; .name == "TPM-rewrite-linux") | not) | .tagName', release)
         # The build must work without tpm/package-lock.json too (it is removed whenever the
         # dependencies change): nothing in it may require that file.
         self.assertNotIn("cache-dependency-path", build)
