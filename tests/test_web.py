@@ -868,7 +868,7 @@ class StaticFileTests(unittest.TestCase):
     def test_recent_flips_show_target_and_profit(self):
         text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
         recent = text[text.index("function recentCard(recent, full)"):text.index("const COFL_ICON")]
-        for needle in ["h('th', { class: 'num', text: 'Target',", "h('th', { class: 'num', text: 'Profit',",
+        for needle in ["h('th', { class: 'num hide-sm', text: 'Target',", "h('th', { class: 'num', text: 'Profit',",
                        "typeof entry.target === 'number' ? fmt.coins(entry.target) : ''",
                        "itemName(entry.item, entry.tag, entry.auction)",
                        # what a sale really earned comes first (in bold); otherwise the estimate from when it was bought

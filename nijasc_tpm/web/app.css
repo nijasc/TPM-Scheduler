@@ -285,7 +285,7 @@ svg.icon { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: no
 textarea.code { font-size: 13px; min-height: 420px; white-space: pre; overflow: auto; tab-size: 4; }
 .input.narrow { max-width: 200px; }
 .form-row {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 380px); gap: 8px 24px; align-items: center;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 400px); gap: 8px 24px; align-items: center;
   padding: 14px 0; border-bottom: 1px solid hsl(var(--border));
 }
 .form-row:last-child { border-bottom: 0; padding-bottom: 0; }
@@ -723,7 +723,7 @@ img.head { flex: none; }
 /* ------------------------------------------------------------ liquidate */
 
 .liq-account { align-items: flex-start; gap: 16px; flex-wrap: wrap; padding: 14px 0; }
-.liq-account.out .liq-sell, .liq-account.out .head, .liq-account.out .account-who { opacity: 0.5; }
+.liq-account.out .liq-sell, .liq-account.out .head, .liq-account.out .account-who { opacity: 0.7; }     /* set back, and still read: it says why */
 .liq-account.out .liq-inv.off { opacity: 1; }      /* faint once, not twice */
 .liq-who { display: flex; align-items: center; gap: 12px; flex: 1 1 260px; min-width: 0; }
 .liq-sell { flex: 1 1 300px; min-width: 0; display: grid; gap: 8px; }
@@ -859,11 +859,10 @@ details.said > div { margin-top: 8px; padding: 10px 12px; border: 1px solid hsl(
 
   .topbar-inner { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); gap: 8px; }
   /* a row of pages that is wider than the screen fades out at its right edge: it goes on */
-  .subtabs {
-    margin-top: 0; padding-right: 28px;
-    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
-    mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
-  }
+  /* a row of pages that is wider than the screen goes on in a second line: none is out of sight */
+  .subtabs { margin-top: 0; flex-wrap: wrap; overflow: visible; }
+  /* a card that says what it is in a sentence has its buttons under that sentence, every time */
+  .card-header .titles.described { flex-basis: 100%; }
 
   .tight { gap: 8px; }
   .tight .stat { padding: 12px; }
@@ -890,17 +889,19 @@ details.said > div { margin-top: 8px; padding: 10px 12px; border: 1px solid hsl(
   .table td, .table th { padding-right: 8px; }
   .table .num { padding-left: 8px; }
   /* A table with more columns than a phone has room for: each row is two lines there. What it
-     is about first, with its state at the end of the line; its figures under it, each with
-     the name its column has on a wide screen. */
+     is about first, with its state and what can be done with it at the end of the line; its
+     figures under it, each with the name its column has on a wide screen. */
   .table.stack-sm, .table.stack-sm tbody { display: block; }
   .table.stack-sm thead { display: none; }
-  .table.stack-sm tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 10px 0; border-bottom: 1px solid hsl(var(--border)); }
+  .table.stack-sm tr { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 12px; padding: 10px 0; border-bottom: 1px solid hsl(var(--border)); }
   .table.stack-sm tr:last-child { border-bottom: 0; padding-bottom: 0; }
+  .table.stack-sm tr::after { content: ""; order: 2; flex: 0 0 100%; height: 0; }       /* the end of the first line */
   .table.stack-sm td { display: block; width: auto; max-width: none; padding: 0; border: 0; text-align: left; }
-  .table.stack-sm td.truncate { flex: 1 1 calc(100% - 120px); min-width: 0; }
+  .table.stack-sm td.truncate { flex: 1 1 0; min-width: 0; }                             /* the name has what the rest leaves, and is shortened if it must be */
+  .table.stack-sm td:last-child { order: 1; }
+  .table.stack-sm td:nth-child(n+3):not(:last-child) { order: 3; }
   .table.stack-sm td[data-label]::before { content: attr(data-label) " "; color: hsl(var(--muted-foreground)); font-weight: 400; }
   .table.stack-sm td:empty { display: none; }
-  .table.stack-sm td:last-child { margin-left: auto; }
   .dialog { padding: 18px; }
   .dialog .actions .btn { flex: 1; }
   /* below 16px, phones zoom into a field when it is tapped */
@@ -909,6 +910,7 @@ details.said > div { margin-top: 8px; padding: 10px 12px; border: 1px solid hsl(
 
 /* fingers need more room than a mouse pointer */
 @media (pointer: coarse) {
+  .input:not(textarea), .select { height: 40px; }      /* as tall as the button next to it */
   .btn { height: 40px; }
   .btn.sm { height: 36px; }
   .btn.icon-only { width: 40px; }

@@ -670,6 +670,14 @@
     return alerts;
   }
 
+  /* Profit per hour is measured over the flipping time between the first and the last worth
+     that was written down. Where that is clearly less than the whole flipping time shown next
+     to it, the page says over how much, so that the numbers add up for whoever checks them.
+     Returns that time, or 0 where there is nothing to say. */
+  function partOfFlipping(flip) {
+    return flip.measured > 0 && flip.seconds - flip.measured > Math.max(60, flip.seconds * 0.05) ? flip.measured : 0;
+  }
+
   /* Every account in a row: its skin, what it is doing, what it has and what it earned today. */
   function accountsCard() {
     const figure = (value, label, title) => h('div', { class: 'account-figure', title: title },
@@ -694,7 +702,7 @@
           entry.money ? fmt.int(entry.money.total) + ' coins: the purse plus everything on the auction house' : 'Shown once the account has joined SkyBlock'),
         figure(flip.profit === null ? '\u2013' : signedCoins(flip.profit), 'today',
           flip.profit === null ? 'Shown once its worth was written down twice today' : fmt.int(flip.profit) + ' coins: what it is worth more than at midnight'),
-        figure(flip.per_hour === null ? '\u2013' : signedCoins(flip.per_hour), 'per hour',
+        figure(flip.per_hour === null ? '\u2013' : signedCoins(flip.per_hour), 'per hour' + (flip.per_hour !== null && partOfFlipping(flip) ? ', over ' + fmt.dur(flip.measured) : ''),
           flip.per_hour === null ? 'Shown after ten minutes of flipping today' : fmt.int(flip.per_hour) + ' coins per hour of flipping today'),
         h('div', { class: 'account-actions' },
           entry.paused
@@ -866,7 +874,7 @@
         tile('Sold today', 'coins', fmt.int(stats.today.sold), fmt.coins(stats.today.earned) + ' coins earned · ' + fmt.int(stats.total.sold) + ' all time'),
         tile('Buy speed', 'zap', stats.buy_speed === null ? '–' : stats.buy_speed + ' ms', stats.buy_speed === null ? 'No purchases seen yet' : 'Average of the latest purchases'),
         // how often the bot was thrown out of its work, and in how long; which of the two it was where it happened
-        tile('Crashes and kicks', 'activity', fmt.int(st.stats.crashes + st.stats.kicks),
+        tile('Crashes & kicks', 'activity', fmt.int(st.stats.crashes + st.stats.kicks),
           h('span', null, (st.stats.crashes + st.stats.kicks ? fmt.plural(st.stats.crashes, 'crash').replace('crashs', 'crashes') + ', ' + fmt.plural(st.stats.kicks, 'kick') + ' \u00b7 ' : '')
             + fmt.plural(st.stats.planned_restarts, 'planned restart') + ' in ',
             h('span', { dataset: { since: st.started_at }, text: fmt.dur(now() - st.started_at) }))));
@@ -1053,7 +1061,7 @@
       body = h('div', { class: 'chart bars' }, scale, plot, axis, tip);
     }
     return card('Flips per day', 'Items bought and sold over the last ' + days.length + ' days.', body, {
-      action: h('div', { class: 'row' }, total && !S.chartAsTable ? h('div', { class: 'legend hide-sm' }, h('span', null, h('i', { class: 's1' }), 'Bought'), h('span', null, h('i', { class: 's2' }), 'Sold')) : null, toggle) });
+      action: h('div', { class: 'row' }, total && !S.chartAsTable ? h('div', { class: 'legend' }, h('span', null, h('i', { class: 's1' }), 'Bought'), h('span', null, h('i', { class: 's2' }), 'Sold')) : null, toggle) });
   }
 
   /* The latest flips. full: every column and more rows (the Statistics page); otherwise the
@@ -1078,7 +1086,7 @@
     };
     const head = h('thead', null, h('tr', null,
       h('th', { text: 'Item' }), h('th', { class: 'num', text: 'Price' }),
-      targets ? h('th', { class: 'num', text: 'Target', title: 'What Coflnet expects it to sell for' }) : null,
+      targets ? h('th', { class: 'num hide-sm', text: 'Target', title: 'What Coflnet expects it to sell for' }) : null,
       h('th', { class: 'num', text: 'Profit', title: 'Estimated when bought. In bold: what a sale really earned' }),
       h('th', { class: 'num hide-sm', text: 'Time' })));
     const more = full ? null : button('All flips', { variant: 'ghost sm', onclick: () => openTab('stats') });
@@ -1091,7 +1099,7 @@
               ? h('img', { class: 'head xs', src: HEADS + entry.account + '/64', alt: entry.account, title: entry.account, referrerPolicy: 'no-referrer' }) : null,
             pictures ? itemIcon(entry.tag) : null, itemName(entry.item, entry.tag, entry.auction))),
           h('td', { class: 'num nowrap', text: fmt.coins(entry.price), title: fmt.int(entry.price) + ' coins' }),
-          targets ? h('td', { class: 'num muted nowrap', text: typeof entry.target === 'number' ? fmt.coins(entry.target) : '',
+          targets ? h('td', { class: 'num muted nowrap hide-sm', text: typeof entry.target === 'number' ? fmt.coins(entry.target) : '',
             title: typeof entry.target === 'number' ? fmt.int(entry.target) + ' coins' : null }) : null,
           gain(entry),
           h('td', { class: 'num muted nowrap hide-sm', text: fmt.time(entry.t) })))))), { action: more });
@@ -1264,12 +1272,16 @@
       return h('div', { class: 'row' }, h('label', { class: 'liq-toggle' }, master, h('span', null, h('span', { class: 'strong', text: 'Sell regularly, all accounts' }),
         h('span', { class: 'muted small', text: ' \u00b7 ' + (all ? 'on for every account' : (some ? 'on for ' + some + ' of ' + everyone.length : 'every quarter of an hour, what can be sold is listed')) }))));
     });
+    const silent = showingAll() ? instances().filter((entry) => !data.accounts.some((account) => account.instance === entry.id)).map((entry) => entry.label) : [];
     for (const account of data.accounts) {
       const node = keyed(view, 'account-' + account.name, [account.live, data.running, account.purse, account.slots, account.note, account.cuts, account.regular_sell,
         account.inventory && account.inventory.items, account.auctions && account.auctions.items, account.running], () => accountSection(account, accountRuns(account, data)));
       const asOf = node.querySelector('[data-asof]');
       if (asOf) asOf.dataset.since = account.at;
     }
+    keyed(view, 'silent', silent, () => (silent.length
+      ? h('p', { class: 'muted small', text: 'Nothing read yet from ' + silent.join(', ') + ': its inventory and auctions show here once it is in SkyBlock.' })
+      : h('div', { hidden: true })));
   }
 
   /* Draw one account again although its data did not change (what is chosen did). */
@@ -1294,9 +1306,9 @@
       IGN.test(account.name) ? h('img', { class: 'head', src: 'https://mc-heads.net/head/' + account.name + '/48', alt: '', referrerPolicy: 'no-referrer' }) : null,
       h('h2', { class: 'section-title', text: account.name }),
       badge(account.live ? 'Online' : 'Not online', account.live ? 'ok' : '', true),
-      h('span', { class: 'muted small' }, 'as of ', h('span', { dataset: { since: account.at, asof: '1' }, text: fmt.dur(now() - account.at) }), ' ago'),
       // with several accounts the tile above has the sum: here is this account's share of it
-      several() && account.purse !== null ? h('span', { class: 'muted small', text: '\u00b7 purse ' + fmt.coins(account.purse) }) : null);
+      h('span', { class: 'muted small' }, 'as of ', h('span', { dataset: { since: account.at, asof: '1' }, text: fmt.dur(now() - account.at) }), ' ago',
+        several() && account.purse !== null ? ' \u00b7 purse ' + fmt.coins(account.purse) : ''));
     const note = account.note && now() - account.note.at < 1800
       ? alertBox(account.note.ok ? 'info' : 'warn', account.note.ok ? 'The bot answered' : 'The bot could not do it', h('span', null, account.note.text, ' (', fmt.time(account.note.at), ')'))
       : null;
@@ -1363,7 +1375,7 @@
     const regular = switchControl(account.regular_sell, (next) => setRegularSell(account.instance, next, account.name));
     regular.setAttribute('aria-label', 'Sell the inventory of ' + account.name + ' regularly');
     const footer = [sellable.length ? sellChosen : null,
-      sellable.length ? button('Sell all ' + sellable.length, { variant: 'ghost sm', disabled: !can, onclick: () => sellItems(account, sellable) }) : null,
+      sellable.length ? button('Sell all ' + sellable.length, { variant: 'outline sm', disabled: !can, onclick: () => sellItems(account, sellable) }) : null,
       h('span', { class: 'spacer' }),
       h('label', { class: 'liq-toggle small', title: 'Every quarter of an hour, everything here that can be sold is listed at Coflnet\'s price. What the bot itself bought is listed either way.' },
         regular, h('span', { text: 'Sell regularly' }))];
@@ -1576,7 +1588,7 @@
     const cofl = S.data.stats.cofl;
     keyed(box, 'cofl-link', [cofl.linked, cofl.logins, cofl.verify, cofl.tier], () => {
       if (cofl.linked === true) {
-        return h('div', { class: 'stack' }, h('div', { class: 'row' }, badge('Linked', 'ok', true), cofl.tier ? h('span', { class: 'muted', text: cofl.tier }) : null), coflVerifyNote(cofl));
+        return h('div', { class: 'stack' }, h('div', { class: 'row' }, badge('Linked', 'ok', true)), coflVerifyNote(cofl));
       }
       return h('div', { class: 'stack' }, h('div', { class: 'row' }, coflButtons(cofl, true)), coflVerifyNote(cofl));
     });
@@ -2068,7 +2080,7 @@
       // written down. Where that is clearly less than the whole flipping time next to it, say so:
       // the three numbers then add up for whoever checks them.
       figure('Per hour', rated ? signedCoins(data.per_hour) : '\u2013',
-        rated ? (data.measured > 0 && data.seconds - data.measured > Math.max(60, data.seconds * 0.05) ? 'over ' + fmt.dur(data.measured) + ' of flipping' : 'of flipping')
+        rated ? (partOfFlipping(data) ? 'over ' + fmt.dur(data.measured) + ' of flipping' : 'of flipping')
           : (known ? 'after ten minutes of flipping' : 'needs the worth at two moments'),
         rated ? fmt.int(data.per_hour) + ' coins per hour of flipping' : null));
     const long = data.span !== 'today';
@@ -2224,7 +2236,7 @@
   function mountConsole(view) {
     view.dataset.kind = 'console';
     const out = h('div', { class: 'console', id: 'console', tabindex: '0', 'aria-label': 'TPM output' });
-    const input = h('input', { class: 'input', placeholder: 'Type a command, e.g. /stats', autocomplete: 'off', spellcheck: false, 'aria-label': 'Command' });
+    const input = h('input', { class: 'input', placeholder: 'Type a command', autocomplete: 'off', spellcheck: false, 'aria-label': 'Command' });
     input.addEventListener('keydown', (event) => {
       if (event.key === 'ArrowUp' && S.history.length) { S.historyIndex = Math.min(S.historyIndex + 1, S.history.length - 1); input.value = S.history[S.historyIndex]; event.preventDefault(); }
       if (event.key === 'ArrowDown') { S.historyIndex = Math.max(S.historyIndex - 1, -1); input.value = S.historyIndex < 0 ? '' : S.history[S.historyIndex]; event.preventDefault(); }
@@ -2374,7 +2386,7 @@
     const kept = row.items.filter((item) => item.slot >= 9 && item.slot <= 44 && item.keep).length;
     const worth = row.inventory_count || row.unpriced
       ? fmt.plural(row.inventory_count + row.unpriced, 'item') + (row.inventory_value ? ', about ' + fmt.coins(row.inventory_value) : '') + (row.unpriced ? ' (' + row.unpriced + ' still being priced)' : '')
-        + (kept ? ' \u00b7 ' + kept + ' kept (the pale ones)' : '')
+        + (kept ? ' \u00b7 ' + kept + ' kept (pale)' : '')
       : 'nothing that can be sold';
     return h('div', { class: 'list-item liq-account' + (choice.part ? '' : ' out') },
       h('div', { class: 'liq-who' }, part, face(row, 'lg'),
