@@ -27,6 +27,16 @@ function coflnetAddress(address) {
     }
 }
 
+// nijasc-tpm: what Coflnet sends is printed as it comes, and the scheduler reads the console
+// line by line and acts on Coflnet's and TPM's own lines. What other Coflnet users write
+// ("[Chat] name: text") must not be able to start a line: a line break in it is a space,
+// and a carriage return is dropped from everything.
+function consoleText(msg) {
+    if (typeof msg !== 'string') return msg;
+    const text = msg.replace(/\r/g, '');
+    return noColorCodes(text).includes('[Chat]') ? text.replace(/\n+/g, ' ') : text;
+}
+
 class CoflWs {
 
     constructor(ign, bot) {
@@ -84,7 +94,7 @@ class CoflWs {
         websocket.on('message', (message) => {
             const msg = this.parseMessage(message);
             if (this.testMessage(msg)) {
-                logmc(msg);
+                logmc(consoleText(msg));
             } else {
                 debug(`Blocked cofl message: ${noColorCodes(msg)}`);
             }
@@ -294,3 +304,4 @@ function smallMessageParse(msg) {
 
 module.exports = CoflWs;
 module.exports.coflnetAddress = coflnetAddress;
+module.exports.consoleText = consoleText;
