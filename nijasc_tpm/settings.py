@@ -75,6 +75,9 @@ SPECS: "OrderedDict[str, Spec]" = OrderedDict(
         ("stall_timeout", Spec("20m", "duration",
             "Restart TPM if it prints nothing for this long while online. 'off' disables.",
             minimum=60)),
+        ("idle_timeout", Spec("15m", "duration",
+            "Restart TPM if it is online but cannot flip for this long: not on its island, or not "
+            "connected to Coflnet. At most once an hour. 'off' disables.", minimum=120)),
         ("kick_restart_delay", Spec("1m", "duration",
             "How long to wait before reconnecting after a kick.")),
         ("other_location_delay", Spec("10m", "duration",
@@ -238,6 +241,10 @@ class Settings:
     @property
     def stall_timeout(self) -> float:
         return self.seconds("stall_timeout")
+
+    @property
+    def idle_timeout(self) -> float:
+        return self.seconds("idle_timeout")
 
     @property
     def kick_restart_delay(self) -> float:

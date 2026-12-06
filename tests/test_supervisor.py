@@ -821,6 +821,98 @@ class WatchdogTests(Base):
                 proc.wait()
 
 
+class GuardTests(Base):
+    """A TPM that runs and is still not well is restarted for that. Until 2.25 every TPM was
+    restarted once an hour whatever state it was in, which also ended such states; now the
+    planned restart comes every six hours, and these are looked for."""
+
+    async def test_online_and_not_able_to_flip_is_restarted(self):
+        # the first run never gets to where it flips; the second one does
+        paths = self.configure("try:Notch; in:Notch; logmc:[TPM] Flipping Notch off; chat",
+                               "try:Notch; in:Notch; logmc:[TPM] Flipping Notch on; chat",
+                               settings={"idle_timeout": "1s"})
+        with self.assertLogs("nijasc_tpm", level="WARNING") as logged:
+            async with RunningSupervisor(paths) as running:
+                sup = running.sup
+                await running.starts(2)
+                await running.state(sup_mod.ONLINE)
+                self.assertEqual(sup.last_end["kind"], "idle")
+                # it ran and was not well: that is no crash, and no failure of a start
+                self.assertEqual((sup.stats["crashes"], sup.stats["planned_restarts"], sup.primary.failures), (0, 0, 0))
+                await wait_for(lambda: sup.primary.clock.flipping, 5, "the second run flipping")
+                await asyncio.sleep(2.5)
+                self.assertEqual(sup.stats["starts"], 2)                 # it flips: nothing more happens
+                titles = await self.titles(3)
+        self.assertEqual(titles[:3], ["🟢 Online", "💤 TPM was not flipping", "🟢 Back online"])
+        said = [request["body"]["embeds"][0]["description"] for request in self.discord.requests if request.get("body")]
+        self.assertIn("could not flip for 1s", said[1])
+        self.assertIn("at most every 1h", said[1])
+        self.assertIn("is flipping again after a restart", said[2])
+        self.assertTrue(any("TPM was online and could not flip for" in line for line in logged.output))
+
+    async def test_it_flips_then_stops_flipping(self):
+        paths = self.configure("try:Notch; in:Notch; logmc:[TPM] Flipping Notch on; sleep:2; logmc:[TPM] Flipping Notch off; chat",
+                               "try:Notch; in:Notch; logmc:[TPM] Flipping Notch on; chat", settings={"idle_timeout": "1.5s"})
+        async with RunningSupervisor(paths) as running:
+            await running.state(sup_mod.ONLINE)
+            await asyncio.sleep(1.8)
+            self.assertEqual(running.sup.stats["starts"], 1)             # the time it flipped does not count
+            await running.starts(2, timeout=8)
+            self.assertEqual(running.sup.last_end["kind"], "idle")
+
+    async def test_a_restart_that_does_not_help_is_not_repeated_right_away(self):
+        # never connected to Coflnet, never says that it flips: every run is the same
+        paths = self.configure("try:Notch; in:Notch; chat", settings={"idle_timeout": "1s"})
+        async with RunningSupervisor(paths, guard_every=5.0) as running:
+            await running.starts(2)
+            again = time.monotonic()
+            await running.state(sup_mod.ONLINE)
+            await asyncio.sleep(2.5)
+            self.assertEqual(running.sup.stats["starts"], 2)             # not flipping for longer than a second again, and left alone
+            await running.starts(3, timeout=10)                          # ... until that long after the restart before
+            self.assertGreaterEqual(time.monotonic() - again, 3.5)
+            self.assertEqual((running.sup.stats["crashes"], running.sup.primary.failures), (0, 0))
+
+    async def test_a_bot_that_does_not_flip_for_a_reason_a_restart_cannot_change_is_left_alone(self):
+        for what, panel in (("on hold", {"hold": True}), ("without a booster cookie", {"cookie": {"active": False}})):
+            paths = self.configure("try:Notch; in:Notch; logmc:[TPM] Flipping Notch off; chat", settings={"idle_timeout": "1s"})
+            support.write_panel(paths, "Notch", **panel)
+            async with RunningSupervisor(paths) as running:
+                await running.state(sup_mod.ONLINE)
+                await asyncio.sleep(2.5)
+                self.assertEqual(running.sup.stats["starts"], 1, what)
+                # the reason is gone and it still does not flip: now something is wrong
+                support.write_panel(paths, "Notch")
+                running.sup.primary._panel_cache = None
+                await running.starts(2, timeout=8)
+                self.assertEqual(running.sup.last_end["kind"], "idle", what)
+        # a cookie nothing is known about yet is no reason, and neither is one that is active
+        instance_reasons = []
+        for panel in ({"cookie": {"active": None}}, {"cookie": {"active": True, "ends": int(time.time()) + 3600}}, {}):
+            paths = self.configure("try:Notch; in:Notch; chat")
+            support.write_panel(paths, "Notch", **panel)
+            async with RunningSupervisor(paths) as running:
+                await running.state(sup_mod.ONLINE)
+                instance_reasons.append(running.sup.primary._idle_for_a_reason())
+        self.assertEqual(instance_reasons, [False, False, False])
+
+    async def test_what_does_not_set_it_off(self):
+        for what, scenario, settings, tpm in (
+            ("switched off", "try:Notch; in:Notch; logmc:[TPM] Flipping Notch off; chat", {"idle_timeout": "off"}, None),
+            # accounts that take turns (autoRotate): one that rests is exactly "online and not flipping"
+            ("accounts that take turns", "try:Notch; in:Notch; logmc:[TPM] Flipping Notch off; chat", {"idle_timeout": "1s"},
+             {"autoRotate": {"ign": "12r:12f", "Notch": "12r:12f"}}),
+            # a TPM that does not say whether it flips: connected to Coflnet is taken for flipping
+            ("an older TPM", "try:Notch; in:Notch; logmc:[TPM] Started cofl connection!; chat", {"idle_timeout": "1s"}, None),
+            # still signing in: that has a watchdog of its own
+            ("not logged in yet", "try:Notch; chat", {"idle_timeout": "1s", "startup_timeout": "off"}, None),
+        ):
+            paths = self.configure(scenario, settings=settings, tpm=tpm)
+            async with RunningSupervisor(paths) as running:
+                await asyncio.sleep(2.6)
+                self.assertEqual(running.sup.stats["starts"], 1, what)
+
+
 class ControlTests(Base):
     async def call(self, paths, cmd, **args):
         return await asyncio.get_running_loop().run_in_executor(None, lambda: control.request(paths, cmd, **args))

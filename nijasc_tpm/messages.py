@@ -284,6 +284,13 @@ def stalled(ctx: Context, *, silent_for: float) -> Message:
     return Message(_embed(ctx, "🧊 TPM looked frozen", text, ORANGE))
 
 
+def not_flipping(ctx: Context, *, idle_for: float, again_after: float) -> Message:
+    text = ("TPM was online but could not flip for %s: not on its island, or not connected to Coflnet. "
+            "Restarting it now. If that does not help, it is tried again at most every %s." % (
+                format_duration(idle_for), format_duration(again_after)))
+    return Message(_embed(ctx, "💤 TPM was not flipping", text, ORANGE))
+
+
 def updated(ctx: Context, *, old: str, new: str) -> Message:
     text = "Downloaded TPM **%s**%s." % (new, " (was %s)" % old if old else "")
     return Message(_embed(ctx, "⬆️ TPM updated", text, BLURPLE, thumbnail=False))

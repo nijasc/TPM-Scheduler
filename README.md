@@ -737,6 +737,7 @@ TPM only says what is going on through what it prints, so nijasc-tpm reads every
 | Possible ban | The kick reason mentions a ban | One more try to confirm. If the login is then refused: stop, alert, wait for `resume` |
 | Login never completes | No "logged in" within `startup_timeout` (TPM prints nothing when a login is refused) | Restart, with a warning that grows louder if it keeps happening |
 | TPM freezes | Nothing printed, and TPM's own log untouched, for `stall_timeout` | Restart |
+| Online, but not flipping | TPM says whenever it starts or stops being able to flip (on its island and connected to Coflnet). Not able to for `idle_timeout`, and neither on hold nor without a booster cookie | Restart, and an alert. If that does not help, again at most once an hour |
 | Hypixel wants a newer Minecraft | Hypixel's own line `You must be using Minecraft Version … or later to play SkyBlock!` (TPM is sent back to the lobby again and again while still looking "online") | TPM is stopped, because restarting cannot fix it. One alert. Every 30 minutes nijasc-tpm looks for a new TPM release and starts it by itself; `resume` tries again at once |
 | Microsoft sign-in needed | The sign-in library's two exact lines | Code shown in `status`, the dashboard and Discord. A new code replaces the old message instead of pinging again |
 | Coflnet not linked | Coflnet's own `Please click … to login` line | The link becomes a button on the dashboard. Only Coflnet's own sign-in page is ever offered. While the link is out the bot asks Coflnet whether somebody signed in, and has the account verified once somebody did |
@@ -747,9 +748,34 @@ TPM only says what is going on through what it prints, so nijasc-tpm reads every
 Lines written by other players in chat cannot trigger any of this: every pattern only matches
 lines that TPM or its sign-in library print themselves.
 
-If you use TPM's own `autoRotate`, planned restarts reset its timers and the login/freeze
-watchdogs are switched off for that config (a resting bot looks idle). Consider
-`nijasc-tpm config set restart_every off`.
+If you use TPM's own `autoRotate`, planned restarts reset its timers and the watchdogs for a
+login that never completes, a freeze and a bot that does not flip are switched off for that
+config (a resting bot looks idle). Consider `nijasc-tpm config set restart_every off`.
+
+### Planned restarts
+
+TPM is restarted every six hours (`restart_every`). Until 2.25 it was every hour. A restart
+costs about a minute of flipping: the bot logs in again, goes back to its island and runs its
+start-up checks. At one an hour that was about 2% of all flipping time.
+
+What the hourly restart was good for is that it ended whatever state the bot had got itself
+into, within the hour, without anybody knowing which state that was. Those states are now
+looked for instead, and a restart follows when one is found:
+
+- **TPM says nothing** for `stall_timeout` (20 minutes): it froze.
+- **TPM is online and cannot flip** for `idle_timeout` (15 minutes): it is not on its island, or
+  not connected to Coflnet. A bot that is on hold (a [liquidation](#liquidate)) or has no
+  [booster cookie](#the-booster-cookie) does not flip for a reason a restart cannot change,
+  and is left alone.
+
+A restart for the second reason happens at most once an hour for one account. If it does not
+cure anything, the bot is therefore never restarted more often than it used to be for no
+reason at all.
+
+An installation that was set to one hour, which is what every installation was unless somebody
+changed it, is moved to six hours once when this version first starts; the log says so. To
+have the hour back: `nijasc-tpm config set restart_every 1h`, or *Settings > General*. It
+stays that way.
 
 ## Discord messages
 
@@ -796,6 +822,7 @@ Times are written like `30s`, `5m`, `1h`, `1h30m`, or `off`.
 | `notify_scheduled_restarts` | `true` | Post a message for every planned restart |
 | `startup_timeout` | `5m` | Restart if TPM has not logged in after this long |
 | `stall_timeout` | `20m` | Restart if TPM prints nothing for this long while online |
+| `idle_timeout` | `15m` | Restart if TPM is online but cannot flip for this long (not on its island, or not connected to Coflnet). At most once an hour. See [planned restarts](#planned-restarts) |
 | `kick_restart_delay` | `1m` | Wait before reconnecting after a kick |
 | `other_location_delay` | `10m` | Stay offline when you log in elsewhere |
 | `max_backoff` | `5m` | Longest wait between retries when TPM keeps failing |

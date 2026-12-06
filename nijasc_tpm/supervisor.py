@@ -39,6 +39,10 @@ log = logging.getLogger("nijasc_tpm")
 
 STABLE_AFTER = 600.0        # online this long = the run counts as healthy
 OUTDATED_CHECK_EVERY = 1800.0   # while TPM is too old for Hypixel: look for a new release this often
+# A TPM that is running and still not well (it cannot flip, its memory grows) is restarted for
+# that at most this often. An hour is how often every TPM was restarted until 2.25, whatever
+# state it was in: a restart that does not cure anything is then never more frequent than that.
+GUARD_EVERY = 3600.0
 BASE_BACKOFF = 5.0
 MAIN = accounts.MAIN        # the account that lives in the bot folder itself
 
@@ -83,6 +87,7 @@ class Supervisor:
 
         # Tunables (the test-suite shortens these). The accounts read them from here.
         self.stable_after = STABLE_AFTER
+        self.guard_every = GUARD_EVERY
         self.base_backoff = BASE_BACKOFF
         self.signin_min_runtime = 120.0
         self.msa_code_lifetime = float(detectors.MSA_CODE_LIFETIME)

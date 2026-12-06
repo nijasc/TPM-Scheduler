@@ -447,7 +447,8 @@ def cmd_status(args: argparse.Namespace, paths: Paths, ui: UI) -> int:
     last = status.get("last_end")
     if isinstance(last, dict):
         what = {"scheduled": "planned restart", "manual": "restart on request", "exit": "TPM stopped by itself",
-                "kicked": "kicked from Hypixel", "stalled": "TPM froze", "startup-timeout": "login took too long",
+                "kicked": "kicked from Hypixel", "stalled": "TPM froze", "idle": "restarted because it could not flip",
+                "startup-timeout": "login took too long",
                 "pause": "paused", "spawn-failed": "TPM could not be started",
                 "outdated": "TPM is too old for Hypixel"}.get(str(last.get("kind")), str(last.get("kind")))
         rows.append(("Last event", "%s at %s" % (what, _clock(float(last.get("at") or now)))))

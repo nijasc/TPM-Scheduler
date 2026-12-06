@@ -76,7 +76,7 @@ _INPUT_UNSAFE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 # What every account takes from the scheduler: its settings, and the timings the
 # test-suite shortens. Read through, never copied, so a change applies to all at once.
 _FROM_SCHEDULER = frozenset((
-    "settings", "host", "echo", "_loop", "stable_after", "base_backoff", "signin_min_runtime",
+    "settings", "host", "echo", "_loop", "stable_after", "guard_every", "base_backoff", "signin_min_runtime",
     "msa_code_lifetime", "outdated_check_every", "cofl_ask_every", "cofl_ask_after", "worth_every", "clock_every",
     "shot_check_every", "shot_wait", "cofl_pace", "cofl_answer", "upkeep_tick", "upkeep_quiet", "upkeep_patience"))
 
@@ -226,6 +226,9 @@ class Instance:
         self._pending_end: Optional[RunEnd] = None
         self._last_error = ""
         self._announce = ""            # why the next "online" message is special
+        # When a TPM that ran but was not well (see _run_once: it could not flip) was last
+        # restarted for it. Kept across runs: that is done at most every guard_every seconds.
+        self._guard_restart_at: Optional[float] = None
         self._down_since: Optional[float] = None
         self._ban_suspected = ""
         self._crash_loop_reported = False
@@ -1292,7 +1295,8 @@ class Instance:
             self._rotation_warned = True
             self.log.warning(
                 "config.json5 uses autoRotate for %s. Planned restarts reset TPM's rotation "
-                "timers, and login/freeze detection is switched off because resting bots look idle.",
+                "timers, and the watchdogs for a login that never completes, a freeze and a bot that "
+                "does not flip are switched off because resting bots look idle.",
                 ", ".join(rotating))
 
         try:
@@ -1312,6 +1316,11 @@ class Instance:
         startup_timeout = 0.0 if rotating else settings.startup_timeout
         self._startup_deadline = started + startup_timeout if startup_timeout > 0 else None
         stall_timeout = 0.0 if rotating else settings.stall_timeout
+        # Online and not able to flip (not on its island, not connected to Coflnet): since when.
+        # A planned restart used to end that within the hour, whatever it was; now it is
+        # looked for. Not with autoRotate, where an account that rests is exactly that.
+        idle_timeout = 0.0 if rotating else settings.idle_timeout
+        idle_since: Optional[float] = None
         self._set_state(STARTING, "TPM %s" % self.tpm_version if self.tpm_version else "")
         self.log.info("started TPM %s (process %d)", self.tpm_version, self._proc.pid)  # type: ignore[union-attr]
 
@@ -1364,8 +1373,18 @@ class Instance:
                         end = RunEnd("stalled", format_duration(now - self._last_output))
                         break
                     self._last_output = now - quiet
+            if idle_timeout > 0 and self.state == ONLINE and not self._flipping_now() and not self._idle_for_a_reason():
+                if idle_since is None:
+                    idle_since = now
+                if now >= self._guard_due(idle_since + idle_timeout):
+                    end = RunEnd("idle", format_duration(now - idle_since))
+                    break
+            else:
+                idle_since = None
 
             deadlines = [30.0]
+            if idle_since is not None:
+                deadlines.append(self._guard_due(idle_since + idle_timeout) - now)
             if cycle_deadline is not None:
                 deadlines.append(cycle_deadline - now)
             if self._deferred is not None:
@@ -1403,6 +1422,22 @@ class Instance:
         self.login = None
         return end
 
+    def _guard_due(self, when: float) -> float:
+        """The moment (of the monotonic clock) a restart that is due at ``when`` because TPM is
+        not well may happen: not sooner than guard_every after the last such restart."""
+        if self._guard_restart_at is None:
+            return when
+        return max(when, self._guard_restart_at + self.guard_every)
+
+    def _idle_for_a_reason(self) -> bool:
+        """True if none of the accounts can flip and it is known why, and a restart would not
+        change it: each of them is on hold (a liquidation; it buys nothing on purpose) or has no
+        booster cookie (without one it cannot work from its island; the dashboard says so)."""
+        accounts = self._panel_overview()["accounts"]
+        return bool(accounts) and all(
+            account["hold"] or (account["cookie"] is not None and account["cookie"]["active"] is False)
+            for account in accounts)
+
     async def _after_run(self, end: RunEnd) -> None:
         """Decide what happens after TPM stopped: wait, alert, halt or go again."""
         settings = self.settings
@@ -1439,6 +1474,15 @@ class Instance:
             elif self._notifier is not None:
                 self._notifier.forget("restart")
                 self._announce = "quiet"
+            return
+
+        if kind == "idle":
+            # It ran, and was not well. Not a failure of the start: no waiting, no count
+            # towards a crash loop. How often this may happen is bounded by _guard_due.
+            self._guard_restart_at = time.monotonic()
+            self._announce = "not flipping"
+            self.log.warning("TPM was online and could not flip for %s; restarting it", end.detail)
+            self._notify(messages.not_flipping(ctx, idle_for=settings.idle_timeout, again_after=self.guard_every))
             return
 
         if kind == "needs-setup":
@@ -1862,7 +1906,7 @@ class Instance:
                          slot="restart", replace=True, final=True)
             return
         recovered = {"crash": "a crash", "kick": "a kick", "freeze": "a freeze",
-                     "login problem": "a login problem"}.get(announce, "")
+                     "login problem": "a login problem", "not flipping": "a restart"}.get(announce, "")
         self._notify(messages.online(ctx, startup=startup, next_restart_at=self.next_restart_at,
                                      recovered_from=recovered, downtime=downtime))
 

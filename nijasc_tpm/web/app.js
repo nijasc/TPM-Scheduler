@@ -3586,7 +3586,7 @@
     restart_every: 'Planned restart every', auto_update: 'Update TPM automatically', notifications: 'Discord alerts',
     webhook_url: 'Alert webhook', webhook_username: 'Alert sender name', webhook_avatar_url: 'Alert sender picture',
     ping_on_alert: 'Mention me when it matters', notify_scheduled_restarts: 'Announce planned restarts',
-    startup_timeout: 'Give up on a login after', stall_timeout: 'Restart when silent for',
+    startup_timeout: 'Give up on a login after', stall_timeout: 'Restart when silent for', idle_timeout: 'Restart when not flipping for',
     kick_restart_delay: 'Reconnect after a kick in', other_location_delay: 'Stay offline when I log in elsewhere',
     max_backoff: 'Longest wait between retries', stop_timeout: 'Time TPM gets to stop', tpm_log_retention_days: 'Keep TPM\'s dated logs (days)',
     check_for_updates: 'Look for nijasc-tpm updates', network_checks: 'Measure the connection',
