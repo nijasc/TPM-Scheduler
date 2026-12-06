@@ -195,6 +195,7 @@
     flip: { data: null, at: 0, loading: false, span: 'today' },     // flipping time and what it earned, for the period chosen
     screens: { data: null, at: 0, loading: false, shot: null, shown: 24 },   // the library of pictures, and the one that is looked at
     plans: { data: null, loading: false },      // Coflnet's plans across accounts, once they were asked for
+    menus: { data: null, loading: false },      // the game's menus the bot recorded for the checks, once they were asked for
     // Selling out: what the server says, and the plan as it is being put together on the page
     // (who takes part, whose inventory is sold, the amount to stop at as it was typed).
     liq: { data: null, at: 0, loading: false, choice: {}, amount: '' },
@@ -256,6 +257,7 @@
     S.flip.data = null; S.flip.at = 0; S.flip.loading = false;
     S.screens = { data: null, at: 0, loading: false, shot: null, shown: 24 };
     S.plans = { data: null, loading: false };
+    S.menus = { data: null, loading: false };
     S.lines = [];
   }
 
@@ -2938,7 +2940,8 @@
     if (!shot) {
       fill(view, head, card('Nothing here yet', null, h('div', { class: 'stack' },
         h('p', { class: 'muted', text: 'TPM has no graphics. What it has on its screen (scoreboard, chat, the open menu, the hotbar) is drawn here instead, as the game lays it out.' }),
-        h('p', { class: 'muted', text: 'The first picture appears once the account is in SkyBlock. It needs the TPM that comes with this version: press Update on the Overview if nothing shows up.' }))));
+        h('p', { class: 'muted', text: 'The first picture appears once the account is in SkyBlock. It needs the TPM that comes with this version: press Update on the Overview if nothing shows up.' }))),
+        menusCard());
       return;
     }
     const index = data.shots.findIndex((entry) => entry.id === shot.id);
@@ -2969,7 +2972,71 @@
       data.shots.length > shown.length ? button('Show older', { variant: 'outline sm', onclick: () => { S.screens.shown += 48; redrawScreens(); } }) : null);
     fill(view, head,
       h('section', { class: 'card' }, h('div', { class: 'card-content stack' }, caption, screenView(shot))),
-      card('Library', fmt.plural(data.shots.length, 'picture') + ', newest first. A dot marks one that was asked for.', library));
+      card('Library', fmt.plural(data.shots.length, 'picture') + ', newest first. A dot marks one that was asked for.', library),
+      menusCard());
+  }
+
+  // The game's menus, recorded for the checks. Everything the bot clicks through was written
+  // from memory of what the menus look like; a recording is a menu as the game really sent it.
+  // One switch has the bot write down every menu it opens (it stops by itself after half an
+  // hour), and one button hands the recordings out, with other players' names taken out.
+
+  async function loadMenus() {
+    if (S.menus.loading) return;
+    S.menus.loading = true;
+    const epoch = S.epoch;
+    let data = null;
+    try {
+      data = await api(scoped('/api/menus'));
+    } catch (failure) {
+      /* the card says that it could not be read */
+    }
+    if (epoch !== S.epoch) return;          // another account was chosen meanwhile: not its menus
+    S.menus = { data: data || { failed: true }, loading: false };
+    redrawMenus();
+  }
+
+  function redrawMenus() {
+    const here = document.getElementById('menus');
+    if (here) here.replaceWith(menusCard());
+  }
+
+  function menusCard() {
+    const data = S.menus.data;
+    const about = 'The bot clicks through the game\u2019s menus from memory of what they look like. A recording is a menu as the game really sent it: the checks before every release read them.';
+    const made = (body, footer) => Object.assign(card('Menus, for the checks', about, body, footer ? { footer: footer } : {}), { id: 'menus' });
+    if (!data) {
+      loadMenus();
+      return made(h('div', { class: 'empty', text: 'Loading\u2026' }));
+    }
+    if (data.failed) {
+      return made(h('div', { class: 'empty' }, h('p', { text: 'The recordings could not be read.' }),
+        button('Try again', { variant: 'outline sm', icon: 'refresh', onclick: () => { S.menus = { data: null, loading: false }; redrawMenus(); } })));
+    }
+    const record = switchControl(data.recording, async (next) => {
+      const answer = await run(api('/api/menus', forAccount({ action: 'record', on: next })),
+        next ? 'The bot writes down every menu it opens, for half an hour.' : 'The bot no longer writes menus down.');
+      if (!answer) return false;
+      S.menus = { data: answer, loading: false };
+      redrawMenus();
+      return true;
+    });
+    record.setAttribute('aria-label', 'Record the menus the bot opens');
+    record.disabled = !data.online && !data.recording;
+    const missing = data.wanted.filter((entry) => !entry.seen).map((entry) => entry.title);
+    const status = !data.files ? 'Nothing recorded yet.'
+      : fmt.plural(data.files, 'recording') + ' of ' + fmt.plural(data.menus.length, 'menu') + '. '
+        + (missing.length ? 'Still missing: ' + missing.join(', ') + '.' : 'Every menu the bot clicks through is there.');
+    const rows = h('div', null,
+      formRow('Record the menus the bot opens', data.recording ? 'On for another ' + fmt.dur(data.seconds_left) + ', then it stops by itself. Let the bot list, sell, collect and relist once meanwhile.'
+        : (data.online ? 'For half an hour: while it lists, sells, collects and relists, each menu it opens is written down.' : 'The bot is not online right now.'), record),
+      h('p', { class: 'muted small', text: status }));
+    const footer = [
+      data.files ? h('a', { class: 'btn outline sm', href: scoped('/api/menus.zip'), download: 'tpm-menus.zip' }, icon('download'), 'Download')
+        : button('Download', { variant: 'outline sm', icon: 'download', disabled: true }),
+      button('Look again', { variant: 'ghost sm', icon: 'refresh', onclick: () => { S.menus = { data: null, loading: false }; redrawMenus(); } }),
+      h('span', { class: 'muted small', text: 'Unpack it into tpm/test/menus/ of the repository.' })];
+    return made(rows, footer);
   }
 
   // ----------------------------------------------------------- form controls

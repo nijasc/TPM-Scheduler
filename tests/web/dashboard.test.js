@@ -184,7 +184,7 @@ const PAGES = [
     ['Statistics', ['Bought today', 'Profit', 'Flips per day', 'Worth over time']],
     ['Network', ['What holds the bot back', 'Ping to Hypixel']],
     ['Console', ['TPM console', 'Quick commands:']],
-    ['Screenshots', ['Take screenshot', 'Library', 'Asked for', 'Auction House', 'Purse:']],
+    ['Screenshots', ['Take screenshot', 'Library', 'Asked for', 'Auction House', 'Purse:', 'Menus, for the checks']],
     ['Settings', ['Scheduler settings', 'Reaching the dashboard', 'Passkeys', 'Public report', 'Share the report', 'About nijasc-tpm']],
     ['Accounts', ['Every account is a bot of its own', 'Minecraft account', 'Coflnet account']],
     ['TPM config', ['Save and restart TPM']],
@@ -840,6 +840,49 @@ test('the theme button changes the colours and leaves the page as it is', async 
         assert.strictEqual(dashboard.document.querySelector('input[aria-label="Command"]'), field, 'the page was drawn anew');
         assert.strictEqual(field.value, 'half a command');
         assert.ok(dashboard.document.querySelector('button[aria-label="Switch theme"] svg'), 'the button lost its picture');
+    });
+});
+
+test('the menus the bot recorded: one switch to record them, and one button to download them', async () => {
+    const view = { files: 3, menus: [{ menu: 'auction-house', count: 1, newest: '20261206-153045' }, { menu: 'manage-auctions', count: 2, newest: '20261206-160000' }],
+        wanted: [{ title: 'Auction House', seen: true }, { title: 'Manage Auctions', seen: true }, { title: 'Your Bids', seen: false }],
+        recording: false, seconds_left: 0, online: true };
+    const recording = Object.assign({}, view, { ok: true, recording: true, seconds_left: 1800 });
+    await withDashboard('one', { answers: { '/api/menus': view }, posts: { '/api/menus': recording } }, async (dashboard) => {
+        await dashboard.open('Console');
+        await dashboard.open('Screenshots');
+        const card = () => dashboard.document.getElementById('menus');
+        assert.ok(card(), 'the page has no card for the recorded menus');
+        assert.ok(card().textContent.includes('3 recordings of 2 menus. Still missing: Your Bids.'), card().textContent);
+        assert.strictEqual(card().querySelector('a[download]').getAttribute('href'), '/api/menus.zip?instance=main');
+        // one switch: the bot is told to write its menus down, and the card says for how long
+        const record = card().querySelector('button[role="switch"]');
+        assert.strictEqual(record.getAttribute('aria-checked'), 'false');
+        record.click();
+        await pause(60);
+        assert.deepStrictEqual(dashboard.posted().map((request) => [request.path, request.body]), [['/api/menus', { instance: 'main', action: 'record', on: true }]]);
+        assert.strictEqual(card().querySelector('button[role="switch"]').getAttribute('aria-checked'), 'true');
+        assert.ok(card().textContent.includes('On for another 30m 00s'), card().textContent);
+    });
+    // nothing recorded yet and the bot away: nothing to download, nothing to switch
+    const nothing = Object.assign({}, view, { files: 0, menus: [], online: false, wanted: view.wanted.map((entry) => ({ title: entry.title, seen: false })) });
+    await withDashboard('one', { answers: { '/api/menus': nothing } }, async (dashboard) => {
+        await dashboard.open('Console');
+        await dashboard.open('Screenshots');
+        const card = dashboard.document.getElementById('menus');
+        assert.ok(card.textContent.includes('Nothing recorded yet.') && card.textContent.includes('The bot is not online right now.'), card.textContent);
+        assert.strictEqual(card.querySelector('a[download]'), null);
+        assert.strictEqual(card.querySelector('button[role="switch"]').disabled, true);
+    });
+    // the server refuses: said, and the switch is back where it was
+    await withDashboard('one', { answers: { '/api/menus': view }, failing: { 'POST /api/menus': [409, 'Notch is not online right now.'] } }, async (dashboard) => {
+        await dashboard.open('Console');
+        await dashboard.open('Screenshots');
+        const record = dashboard.document.querySelector('#menus button[role="switch"]');
+        record.click();
+        await pause(60);
+        dashboard.says('Notch is not online right now.');
+        assert.strictEqual(record.getAttribute('aria-checked'), 'false');
     });
 });
 

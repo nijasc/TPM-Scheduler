@@ -490,6 +490,16 @@ per account are kept, about four days; single ones can be deleted.
 The pictures stay on the server and behind the dashboard's password. The chat on them is other
 people's text and is only ever shown as text. It needs the TPM that comes with this version.
 
+**Menus, for the checks.** The same page has a card that helps keep TPM working. Everything TPM
+clicks through (the auction house, a purchase, claiming, relisting) was written from memory of
+what those menus look like, and the checks that run before every release play them from the
+same memory. A recording is a menu exactly as the game sent it. Switch *Record the menus the
+bot opens* on, let the bot list, sell, collect and relist once (it stops recording by itself
+after half an hour), and press **Download**: the archive holds every recording, with your own
+name and the names of other players taken out, and the card says which of the menus that
+matter are still missing. Unpacked into `tpm/test/menus/` of this repository, they are read by
+the checks from then on. While a flip is being bought nothing is written in its way.
+
 ### Where an account is
 
 Next to an account's state the Overview says where it is in the game right now:
