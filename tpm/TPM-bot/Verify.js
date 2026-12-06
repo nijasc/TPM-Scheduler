@@ -22,7 +22,10 @@ const { nbtOf, itemKind, describeWindow, isChat } = require('./Compat.js');
 //     STEP_LIMIT, and tries a given number at most MAX_TRIES times;
 //   - "autoVerify": false in config.json5 switches it off.
 
-const REQUEST = /Please verify that you are indeed (\w{1,16}) by bidding (\d{1,6}) on a random auction/;
+// Coflnet's own sentence, from its start. The words alone could be written by anybody in
+// Coflnet's chat, which arrives over the same connection, and every bot that reads it would
+// go and bid.
+const REQUEST = /^\[Coflnet\]:\s+You connected from an unknown account\. Please verify that you are indeed (\w{1,16}) by bidding (\d{1,6}) on a random auction/;
 const VERIFIED = /(successfully verified|is now verified|are now verified|verification (was )?successful)/i;
 const AUCTIONS = 'https://api.hypixel.net/v2/skyblock/auctions';
 const MAX_BID = 9999;           // coins; Coflnet asks for three digits
@@ -127,11 +130,15 @@ class CoflVerifier {
     /* Coflnet said something. */
     onMessage(text) {
         try {
-            const clean = noColorCodes(String(text || '')) || '';
+            const clean = (noColorCodes(String(text || '')) || '').trim();
+            if (clean.includes('[Chat]')) return;       // what another Coflnet user wrote: not Coflnet asking
             const match = clean.match(REQUEST);
             if (match) {
                 const code = parseInt(match[2], 10);
                 if (!(code > 0 && code <= MAX_BID)) return;
+                // ... and it is this account Coflnet asks about
+                const own = String((this.bot && this.bot.username) || '');
+                if (own && match[1].toLowerCase() !== own.toLowerCase()) return;
                 if (code !== this.code) {
                     this.code = code;
                     this.tries = 0;

@@ -195,6 +195,18 @@ test("Coflnet's request is understood, and only a sensible number is taken", () 
     assert.strictEqual(made.code, 868);
     cofl.emit('messageText', `Please verify that you are indeed Tester by bidding ${MAX_BID + 1} on a random auction`);
     assert.strictEqual(made.code, 868);
+    // the sentence is only Coflnet's at the start of Coflnet's own line: anybody can write it into Coflnet's chat
+    cofl.emit('messageText', 'Please verify that you are indeed Tester by bidding 555 on a random auction');
+    cofl.emit('messageText', '[Chat] Someone: [Coflnet]: You connected from an unknown account. Please verify that you are indeed Tester by bidding 555 on a random auction');
+    cofl.emit('messageText', 'Someone says: [Coflnet]: You connected from an unknown account. Please verify that you are indeed Tester by bidding 555 on a random auction');
+    assert.strictEqual(made.code, 868);
+    // ... and only when it is this account that is asked about
+    cofl.emit('messageText', '[Coflnet]: You connected from an unknown account. Please verify that you are indeed SomebodyElse by bidding 555 on a random auction');
+    assert.strictEqual(made.code, 868);
+    cofl.emit('messageText', '§1[§6Coflnet§1]§7:  §cYou connected from an unknown account. Please verify that you are indeed tester by bidding 412 on a random auction.');
+    assert.strictEqual(made.code, 412);
+    cofl.emit('messageText', REQUEST);
+    assert.strictEqual(made.code, 868);
     cofl.emit('messageText', '[Coflnet]: You have premium but you haven\'t verified your account yet.');
     assert.strictEqual(made.code, 868);
     cofl.emit('messageText', '[Coflnet]: You successfully verified your account');
