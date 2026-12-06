@@ -14,14 +14,14 @@ Risk: how much can go wrong for the account or the coins if the feature has a bu
 
 | # | Idea | Effort | Risk |
 | --- | --- | --- | --- |
-| 1 | [Run the dashboard in a real browser before every release](#1-run-the-dashboard-in-a-real-browser-before-every-release) | M | none |
+| 1 | [Make the browser check strict, and let it press things](#1-make-the-browser-check-strict-and-let-it-press-things) | S | none |
 | 2 | [Record the real menus, once](#2-record-the-real-menus-once) | S | none |
 | 13 | [Tell flips from coins you moved yourself](#13-tell-flips-from-coins-you-moved-yourself) | M | none |
 | 8 | [Say why no flips arrive](#8-say-why-no-flips-arrive) | S | none |
 | 16 | [A second factor for the login](#16-a-second-factor-for-the-login) | M | none |
 
-The first two are about trust in what is already there: the dashboard's script is run before a
-release now, but nothing looks at the page as a browser draws it, and everything the bot clicks
+The first two are about trust in what is already there: the pages are looked at in a real
+browser now, but only as warnings and without pressing anything, and everything the bot clicks
 through is still checked against menus written from memory. The third makes the two numbers
 you look at most, profit and profit per hour, mean flips and nothing else. "Say why no flips
 arrive" is small and answers the question the dashboard gets asked most. The second factor
@@ -30,20 +30,16 @@ internet.
 
 ## Trust in what is there
 
-### 1. Run the dashboard in a real browser before every release
+### 1. Make the browser check strict, and let it press things
 
-The dashboard's script is run before every release now, but in jsdom: a stand-in for a
-browser that knows the page's elements and nothing about how they look. It catches a script
-that throws. It does not catch a label that is cut off, a card that runs out of the screen on a
-phone, or a chart drawn into nothing: the cut-off axis labels of the Flipping card were found
-by you, not by a check.
+Every page is opened in Chromium before a release now and its layout measured (nothing out of
+the screen, no text cut off, no label outside its chart, no controls on top of each other). It
+found four layouts that did not fit a phone on its first run. What it finds is a warning; once
+a few releases went by without a false alarm it should fail the build. And it only looks:
+pressing through the flows there (set-up, selling out, a reset) would catch what a page looks
+like after something happened.
 
-Let CI start the scheduler with a stand-in for TPM, open the dashboard and the public report in
-a headless browser at a desktop and a phone size, fail on any script error and on anything that
-is wider than the screen, and keep a picture of each page as a build artefact: that also makes
-layout changes reviewable.
-
-Effort M. No risk. CI has Node already (it builds TPM with it).
+Effort S. No risk.
 
 ### 2. Record the real menus, once
 
@@ -236,11 +232,12 @@ needed attention. One message instead of a stream. Everything it needs is counte
 
 Effort S.
 
-### 22. Booster cookie watch
+### 22. A word on Discord before the cookie ends
 
-TPM reads how long the cookie lasts on every start and buys one when it runs low. Put the time
-left into the "today" line when it is under two days, and warn on Discord a day before it ends:
-without a cookie the bot cannot use the auction house from its island.
+The dashboard says when a booster cookie ends within two days and asks for action when there
+is none, and the bot gets the next one while the last still runs. What is missing is a message
+on Discord a day before a cookie ends where the bot could not get one (too expensive, the purse
+too small): the dashboard says it, but nobody may be looking.
 
 Effort S.
 
@@ -318,4 +315,12 @@ For the record, what was on this list before and exists now:
 - **Liquidate**: sell out account by account until everything is sold or an amount is reached,
   with the bots on hold meanwhile; and a **Collect** button on the Items tab while sold
   auctions wait.
+- **Upkeep**: after every start and every quarter of an hour the bot collects, claims its
+  bids, relists and lists what it bought; **Sell regularly** per account and for all.
+- **The worth follows the money**: coins that are bid and what was bought and not listed yet
+  count, so a purchase is no dip.
+- **The booster cookie**: the next one is got while the last still runs, and an account
+  without one says "Action required".
+- Every page is opened in a real browser before a release, at the size of a desktop and of a
+  phone, and its layout measured.
 - The dashboard's script is run before every release (in jsdom, against recorded answers).

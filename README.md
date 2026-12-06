@@ -236,7 +236,7 @@ TPM writes down what it has every quarter of a minute, and the dashboard shows i
 | Purse | The scoreboard |
 | Inventory | The items the bot carries. Each gets Coflnet's price for it (looked up one at a time, kept for half an hour) |
 | Auction house | The account's own auctions as *Manage Auctions* shows them. The bot looks after joining, every 30 minutes (`panelRefreshMinutes` in the TPM config, `0` = never by itself) and when you press **Refresh**; what it lists, sells and collects in between is added as it happens |
-| Total worth | Purse + asking prices of the running and expired auctions + sold auctions not collected yet + the coins that are bid on auctions that are not claimed yet (they are out of the purse and come back as coins or as the item). It is what there would be if everything on the auction house sold as priced, not a promise. The inventory is shown with Coflnet's prices but is not part of the total: what lies there is not on offer |
+| Total worth | Where the account's coins are: the purse, the asking prices of the running and expired auctions, sold auctions not collected yet, the coins that are bid on auctions that are not claimed yet, and what the bot bought and has not listed yet, at what it cost. A coin that leaves the purse for one of those is not lost and does not look lost: the worth does not dip when the bot buys. It is what there would be if everything on the auction house sold as priced, not a promise. The rest of the inventory is shown with Coflnet's prices but is not part of the total: what lies there is not on offer |
 | Flip settings | What Coflnet reports for the connection: minimum profit, finders, the lists and the rest |
 
 The buttons type a command into TPM's console, the same you could type yourself:
@@ -246,6 +246,7 @@ The buttons type a command into TPM's console, the same you could type yourself:
 | Refresh | `/nt refresh` | Opens its auctions and writes down what is there |
 | Relist expired | `/nt relist` | Collects every expired auction and lists the item again, at the price `relistMode` in the TPM config gives (as delivered: 97% of the old price) |
 | Collect sold | `/nt collect` | Claims the coins of auctions that sold. The button is only there while coins wait: normally the bot collects a sale as it happens |
+| Sell regularly (switch) | `/nt sell all`, every quarter of an hour | Lists everything in the inventory that can be sold, by itself. See [upkeep](#upkeep) |
 | Sell chosen, Sell everything | `/nt sell <slot:id> …` | Lists each chosen inventory item as a buy-it-now auction at Coflnet's price for it at that moment |
 | Cut (per auction) | `/nt cut <id>` | Takes that auction back and lists the item again cheaper, by the percentage under `priceCuts` in the TPM config |
 
@@ -294,6 +295,50 @@ Things to know before switching it on:
   whose cost is not known. It still refuses a known loss unless `allowLoss` is set.
 
 This needs a TPM newer than 2.3.0; with an older one the tab says so and the Overview shows no purse.
+
+### Upkeep
+
+TPM claims a sale when the game says so and lists what it buys. Where that fails (a restart in
+between, a full inventory, a menu that did not open), things are left lying: coins of sold
+auctions, items that wait in "View Bids", expired auctions, items that were bought and never
+listed. So after every start of TPM, and every quarter of an hour from then on, each account
+goes through one round, a step at a time with half a minute between them:
+
+| Step | Command | What the bot does |
+| --- | --- | --- |
+| Collect | `/nt collect` | Claims the coins of auctions that sold, where some wait |
+| Sell | `/nt sell bought` | Lists what the bot itself brought into the inventory and did not get to list: what it bought, claimed from its bids or took back from the auction house. First of all, because it makes room |
+| Bids | `/nt bids` | Looks at "View Bids" and claims what has ended there, several in a row if they piled up. An item that was bought while the inventory was full waits there |
+| Relist | `/nt relist` | Lists expired auctions again |
+| Sell | as above | Once more: what was just claimed is listed in the same round |
+
+A step that is not needed is left out, so a tidy account is only asked to look at its bids.
+`nijasc-tpm config set upkeep false` switches all of it off.
+
+**Sell regularly** is a switch on each account's inventory (Items tab), with one above them for
+all accounts at once. While it is on, every round lists *everything* in the inventory that can
+be sold (`/nt sell all`), not only what the bot bought. The rules of [the Items tab](#the-items-tab)
+hold: nothing without a price from Coflnet, no stacks, nothing soulbound, nothing on your
+keep list. It is kept across restarts.
+
+What "the bot itself brought into the inventory" means: TPM notes every item that arrives
+right after a purchase, a claim or a delisting, with what it cost, and keeps that across
+restarts. Items that were in the inventory before this version are not on that list; press
+*Sell all* once (or switch *Sell regularly* on) to clear them.
+
+### The booster cookie
+
+On its island the bot reaches the auction house and the bazaar through the cookie's buff.
+TPM reads how long the cookie lasts when it starts and, new in this version, keeps an eye on
+it while it runs: when less is left than `autoCookie` in the TPM config says (as delivered:
+one hour) and the bot is idle, it buys the next one on the bazaar and eats it, unless a cookie
+costs more than 20M or more than half the purse. A try that failed is repeated after half an
+hour.
+
+A bot whose cookie has run out cannot buy one by itself: the bazaar needs the buff too. The
+Overview then says **Action required** on the account, as an alert and as a badge: buy a
+cookie in the game and eat it, and the bot looks after the next ones again. An account whose
+cookie ends within two days says when.
 
 ### Liquidate
 
@@ -355,7 +400,7 @@ The card *Flipping* on the Overview answers one question: what does an hour of f
 | Figure | What it is |
 | --- | --- |
 | Flipping time | How long the bot was able to flip in the period: on its island (or in the hub, without a cookie), past its start-up, and connected to Coflnet. The lobby, the way to the island, restarts, pauses and kicks do not count. TPM says the moment this changes, so the time is exact and not an estimate from samples |
-| Profit | What the account is worth at the end of the period minus what it was worth at the start: purse plus everything on the auction house at its asking price |
+| Profit | What the account is worth at the end of the period minus what it was worth at the start. Worth is where its coins are: the purse, everything on the auction house at its asking price, the coins that are bid, and what the bot bought and has not listed yet at what it cost. So buying something or bidding on it changes nothing; listing it, at more than it cost, is where a profit first shows |
 | Per hour | That profit divided by the flipping time between those two moments. Shown after ten minutes of flipping; before that one sale would read as millions per hour |
 
 The line below is the worth from the start of the period to its end, with both marked.
@@ -615,6 +660,7 @@ Times are written like `30s`, `5m`, `1h`, `1h30m`, or `off`.
 | `auto_update` | `true` | Download new TPM releases before each start |
 | `check_for_updates` | `true` | Look for new versions of nijasc-tpm itself and offer them on the dashboard |
 | `network_checks` | `true` | Measure the connection to Hypixel and Coflnet for the Network tab |
+| `upkeep` | `true` | After every start and every quarter of an hour: collect sold auctions, claim bids, list expired auctions and what the bot bought again. See [upkeep](#upkeep) |
 | `screenshot_every` | `15m` | Keep a picture of what the bot sees this often. `off`: only when you press the button |
 | `public_report` | `false` | Serve [the public report](#the-public-report) at `/public`, without login |
 | `notifications` | `true` | Send Discord alerts |
@@ -688,7 +734,8 @@ config.json5          TPM's settings (account, Discord, flipping)
 nijasc-tpm.json       nijasc-tpm's settings
 TPM-<version>-linux   the TPM program
 logs/  SavedData/     written by TPM (SavedData/panel-<account>.json is what the Items tab shows,
-                      hold-<account>.json whether the bot is on hold)
+                      hold-<account>.json whether the bot is on hold, stock-<account>.json what
+                      it bought and has not listed yet)
 .minecraft/           the saved Microsoft login (TPM runs with this folder as its home)
 .cloudflared/         tunnel credentials, when you use your own domain
 .nijasc-tpm/          control socket, logs, statistics, flipping time, screenshots (screens/),
