@@ -267,6 +267,31 @@ class RunningTests(unittest.IsolatedAsyncioTestCase):
         (paths.runtime / "upkeep.json").write_text(json.dumps({"sell_inventory": "yes"}))
         self.assertFalse(sup_mod.Supervisor(paths).primary.regular_sell)
 
+    async def test_no_step_is_asked_right_after_a_flip_came(self):
+        # Flips come in bursts, and a step takes the bot for a second or more. Not then.
+        paths = support.configure(self.home, settings={"screenshot_every": "off", "network_checks": False})
+        async with RunningSupervisor(paths, upkeep_tick=3600.0, worth_every=3600.0) as running:
+            sup = running.sup
+            first = sup.primary
+            await running.state(sup_mod.ONLINE)
+            await wait_for(lambda: any("ready for input" in line for line in sup.recent_lines()), 5, "the echo loop")
+            support.write_panel(paths, "Notch")
+            offer = "[TPM] Notch is trying to purchase Hyperion for 900M (target 1.2B)"
+            self.assertEqual(first.upkeep_step(now=0.0), [])                             # the account is seen; its first round comes later
+            first.flow.feed(offer)
+            self.assertEqual(first.upkeep_step(now=1000.0), [])                          # the round is due, but a flip came a moment ago
+            first.flow.feed(offer)
+            self.assertEqual(first.upkeep_step(now=1060.0), [])                          # and another: still waiting
+            # flips come all the time: after two minutes of waiting the step is taken all the same
+            first.flow.feed(offer)
+            self.assertEqual(len(first.upkeep_step(now=1121.0)), 1)
+            # a flip came, and then none for a while: the next step is asked as usual
+            first.flow.feed(offer)
+            self.assertEqual(first.upkeep_step(now=2000.0), [])
+            first.flow.offered_at -= sup.upkeep_quiet + 1
+            self.assertEqual(len(first.upkeep_step(now=2031.0)), 1)
+            self.assertIsNone(first._upkeep_waiting)
+
     async def test_switched_off_paused_or_selling_out_nothing_is_asked(self):
         self.assertIs(settings_mod.Settings()["upkeep"], True)
         paths = support.configure(self.home, settings={"screenshot_every": "off", "network_checks": False, "upkeep": False})

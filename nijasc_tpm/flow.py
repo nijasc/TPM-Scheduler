@@ -79,13 +79,17 @@ class Flow:
     def __init__(self, now: Optional[float] = None):
         self.since = time.time() if now is None else now        # from when on lines were counted
         self.minutes: Dict[int, Dict[str, int]] = {}
+        self.offered_at = 0.0       # when Coflnet last sent a flip: they come in bursts (see Instance.upkeep_step)
 
     def feed(self, line: str, accounts: Sequence[str] = (), now: Optional[float] = None) -> bool:
         """Look at one cleaned console line. True if it was about a flip."""
         found = kind_of(line, accounts)
         if not found:
             return False
-        minute = int((time.time() if now is None else now) // 60)
+        now = time.time() if now is None else now
+        if "offered" in found:
+            self.offered_at = now
+        minute = int(now // 60)
         bucket = self.minutes.setdefault(minute, {})
         for kind, count in found.items():
             bucket[kind] = bucket.get(kind, 0) + count

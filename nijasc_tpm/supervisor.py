@@ -104,6 +104,8 @@ class Supervisor:
         self.liquidation = liquidate.Plan(self.paths.runtime / "liquidation.json")
         self.liquidate_every = 5.0
         self.upkeep_tick = 10.0         # how often each account's upkeep looks whether a step is due (upkeep.py)
+        self.upkeep_quiet = 10.0        # ... and no step this soon after Coflnet sent a flip (they come in bursts)
+        self.upkeep_patience = 120.0    # ... unless the step has waited this long for a pause between flips
         self.cofl_pace = {"tick": 2.0, "every": 60.0, "slow_after": 1800.0, "slow": 600.0,
                           "fast": 15.0, "fast_for": 300.0, "signed_in": 5.0, "bid": 75.0, "again": 105.0}
         self.worth_every = 60.0         # how often to look whether a sample of the worth is due

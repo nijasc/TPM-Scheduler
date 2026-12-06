@@ -78,7 +78,7 @@ _INPUT_UNSAFE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _FROM_SCHEDULER = frozenset((
     "settings", "host", "echo", "_loop", "stable_after", "base_backoff", "signin_min_runtime",
     "msa_code_lifetime", "outdated_check_every", "cofl_ask_every", "cofl_ask_after", "worth_every", "clock_every",
-    "shot_check_every", "shot_wait", "cofl_pace", "cofl_answer", "upkeep_tick"))
+    "shot_check_every", "shot_wait", "cofl_pace", "cofl_answer", "upkeep_tick", "upkeep_quiet", "upkeep_patience"))
 
 
 class RunEnd:
@@ -205,6 +205,7 @@ class Instance:
         self.shots = screens.Library(paths.runtime / "screens")
         self._shot_asked = -60.0
         self._new_session = ""          # a Coflnet session TPM wrote into its config after it was started
+        self._upkeep_waiting: Optional[float] = None       # since when a step of the upkeep waits for a pause between flips
         # Where each account is, as its screen last said: name -> (the file's stamp, when it was written, the place).
         self._where: Dict[str, Tuple[int, int, Optional[Dict[str, str]]]] = {}
         self._subscribers: Set["asyncio.Queue[str]"] = set()
@@ -696,6 +697,16 @@ class Instance:
         asked: List[Tuple[str, str]] = []
         if not self.settings["upkeep"] or not self.running or self.state != ONLINE:
             return asked
+        # Flips come in bursts, and a step takes the bot for a second or more: a flip that arrives
+        # meanwhile has to wait, and is mostly gone by then. So no step right after a flip came;
+        # it is asked at the next look instead. Not for ever, though: with flips coming all the
+        # time, the step is taken once it has waited two minutes.
+        if 0 <= time.time() - self.flow.offered_at < self.upkeep_quiet:
+            if self._upkeep_waiting is None:
+                self._upkeep_waiting = now
+            if now - self._upkeep_waiting < self.upkeep_patience:
+                return asked
+        self._upkeep_waiting = None
         plan = self.sup.liquidation
         if plan.state == "running" and self.id in plan.accounts:
             return asked                    # it is selling out: that goes through all of this itself
