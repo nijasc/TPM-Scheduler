@@ -9,7 +9,11 @@ let messages = [];
 let tracking = false;
 let currentIgns = [];
 let ignColors = {};
-const directoryPath = './logs';
+// nijasc-tpm: under Node's test runner every test file is a process of its own, and all of
+// them start in the same folder. Each then gets a log folder of its own: several processes
+// that create, empty and write the same two files made a test file fail now and then,
+// outside any of its checks. TPM itself logs where it always did.
+const directoryPath = process.env.NODE_TEST_CONTEXT ? path.join(require('os').tmpdir(), `tpm-test-logs-${process.pid}`) : './logs';
 
 const colors = {
     '1': '\x1b[34m', // dark blue
