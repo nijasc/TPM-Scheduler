@@ -1,5 +1,21 @@
 # Changelog
 
+## [2.21.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.20.0...v2.21.0) (2026-12-06)
+
+
+### Features
+
+* **dashboard:** "Action required" on an account without a booster cookie ([f7b9cfd](https://github.com/nijasc/TPM-Scheduler/commit/f7b9cfd0aa349d497661c986f2e048e2d26b0924))
+
+
+### Bug Fixes
+
+* a purchase counts towards the worth from the moment it is confirmed ([b1eedd7](https://github.com/nijasc/TPM-Scheduler/commit/b1eedd7a8dbc71596aded35a3105fe2a0a540109))
+* **dashboard:** an account's badges go below its name where there is no room ([f27aca6](https://github.com/nijasc/TPM-Scheduler/commit/f27aca6fa86d113b519531a9f8f6cf6875beab44))
+* **dashboard:** the alert about a missing booster cookie restarts the bot ([5d474c1](https://github.com/nijasc/TPM-Scheduler/commit/5d474c1159850b541964d452c75d5e716c11b4f3))
+* **tpm:** sold auctions that piled up are collected in one go ([ee9b791](https://github.com/nijasc/TPM-Scheduler/commit/ee9b791e256247c9b550b2045f7eab46b32ffc5a))
+* **tpm:** the next booster cookie is got in time, not only at a start ([7a9a2ad](https://github.com/nijasc/TPM-Scheduler/commit/7a9a2adbced19f9ffeac6bb1804613aa0253b57c))
+
 ## [2.20.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.19.0...v2.20.0) (2026-12-06)
 
 
