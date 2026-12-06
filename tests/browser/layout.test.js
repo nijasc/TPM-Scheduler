@@ -202,11 +202,21 @@ async function look(opened, where) {
     // the screen (the pages' bar on a phone, "Save") is drawn across the middle of a tall page
     // and hides what is under it, and nobody can look at that part.
     const size = page.viewportSize();
-    const tall = await page.evaluate(() => Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0));
+    const high = () => page.evaluate(() => Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0));
+    const tall = await high();
     if (size && tall > size.height) {
         await page.evaluate(() => window.scrollTo(0, 0));
         await page.setViewportSize({ width: size.width, height: Math.min(tall, 12000) });
         await page.waitForTimeout(150);
+        // A page with something that is a share of the window's height (the console) grows with
+        // the window. From how much it grew: the height at which window and page are equal.
+        const grown = await high();
+        if (grown > tall + 1) {
+            const share = (grown - tall) / (tall - size.height);
+            const meet = share < 0.95 ? Math.ceil((tall - share * size.height) / (1 - share)) + 2 : grown;
+            await page.setViewportSize({ width: size.width, height: Math.min(Math.max(meet, grown), 12000) });
+            await page.waitForTimeout(150);
+        }
     }
     await page.screenshot({ path: path.join(SHOTS, where.replace(/[^a-z0-9-]+/gi, '-') + '.png'), fullPage: true });
     if (size && tall > size.height) await page.setViewportSize(size);
