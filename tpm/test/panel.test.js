@@ -828,6 +828,48 @@ test('bids are written down with what the item would sell for, and what has ende
     assert.strictEqual(bot.currentWindow, null);
 });
 
+test('bids that piled up are claimed one after the other in a single request', async () => {
+    // three that ended and no "Claim All": the list is visited again until none is left
+    const left = ['bbbb1111-2222', 'cccc1111-2222', 'dddd1111-2222'];
+    const bot = panelBot({
+        inventory: { 44: thing('nether_star', '§aSkyBlock Menu §7(Click)', [], { id: 'SKYBLOCK_MENU' }) },
+        ahMenu: () => (left.length ? houseWithBids()() : houseWithBids(["§7You don't have any outstanding bids."])()),
+        onClick: (title, slot, open) => {
+            if (title === 'Auction House' && slot === 13) {
+                const slots = { 16: thing('diamond_sword', '§6Hyperion', BID_RUNNING, { id: 'HYPERION', uuid: 'aaaa1111-2222' }) };
+                left.forEach((uuid, index) => { slots[10 + index] = thing('stick', '§fStick', BID_WON, { id: 'STICK', uuid: uuid }); });
+                open(menu('Your Bids', slots));
+            }
+            if (title === 'Your Bids') open(menu('Auction View', { 31: thing('gold_block', '§aCollect Auction') }));
+            if (title === 'Auction View' && slot === 31) left.shift();
+        }
+    });
+    const made = panel(bot);
+    made.panel.look();
+    assert.strictEqual(await made.panel.command('bids'), true);
+    assert.deepStrictEqual(bot.clicks, ['Auction House:13', 'Your Bids:10', 'Auction View:31', 'Auction House:13', 'Your Bids:10', 'Auction View:31',
+        'Auction House:13', 'Your Bids:10', 'Auction View:31']);
+    assert.strictEqual(made.read().note.text, '4 bids: 3 claimed, 1 still running.');
+    assert.deepStrictEqual(made.read().bids.items.map((entry) => entry.tag), ['HYPERION']);
+    // every one of them is the bot's own now, at what was bid, and "sell bought" will list it
+    assert.deepStrictEqual(Array.from(made.panel.stock.keys()).sort(), ['bbbb1111-2222', 'cccc1111-2222', 'dddd1111-2222']);
+    assert.ok(Array.from(made.panel.stock.values()).every((entry) => entry.paid === 868));
+    assert.strictEqual(made.state.get(), null);
+    assert.strictEqual(bot.currentWindow, null);
+    // a claim that does not work stops it: the same thing is not tried eight times
+    const stuck = panelBot({
+        ahMenu: houseWithBids(),
+        onClick: (title, slot, open) => {
+            if (title === 'Auction House' && slot === 13) open(menu('Your Bids', { 10: thing('stick', '§fStick', BID_WON, { id: 'STICK', uuid: 'bbbb1111-2222' }), 11: thing('stick', '§fStick', BID_WON, { id: 'STICK', uuid: 'cccc1111-2222' }) }));
+            if (title === 'Your Bids') open(menu('Auction View', { 31: thing('gold_block', '§aCollect Auction') }));
+        }
+    });
+    const second = panel(stuck);
+    assert.strictEqual(await second.panel.command('bids'), true);
+    assert.strictEqual(stuck.clicks.filter((click) => click === 'Auction House:13').length, 8);        // and then it gives the bot back
+    assert.strictEqual(second.state.get(), null);
+});
+
 test('"Claim All" is one click where the list offers it', async () => {
     const bot = panelBot({
         ahMenu: houseWithBids(),

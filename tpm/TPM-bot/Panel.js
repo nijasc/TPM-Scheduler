@@ -69,6 +69,7 @@ const CUT_GAP = 3 * 60 * 1000;      // between two price cuts
 const ARRIVAL = 20000;              // after a purchase or a claim: this long, something new in the inventory is the bot's doing
 const STOCK_GRACE = 90000;          // an item that was just claimed may take this long to show up
 const MAX_STOCK = 200;
+const MAX_CLAIM_VISITS = 8;         // how often one request goes back to a list to claim the next thing
 const FINDERS = [[1, 'Flipper'], [2, 'Sniper'], [4, 'Sniper (median)'], [8, 'AI'], [16, 'User'], [32, 'TFM'], [64, 'Stonks'], [128, 'External'], [256, 'Craft cost']];
 
 function plain(text) {
@@ -893,8 +894,58 @@ class Panel {
         return items;
     }
 
+    /* One visit to "View Bids": write down what is there and claim what has ended. Returns
+       null where the auction house says that there are no bids; otherwise what was seen, how
+       many were claimed, and why not where claiming failed. A menu that is not what was
+       expected throws. The caller holds the bot and closes what is open. */
+    async visitBids() {
+        const { bot } = this;
+        bot.chat('/ah');
+        await betterOnce(bot, 'windowOpen');
+        await this.pause(300);
+        let title = getWindowName(bot.currentWindow) || '';
+        if (!title.includes('Auction House')) throw new Error(`"${title}" opened instead of the Auction House`);
+        const button = itemView(bot.currentWindow.slots[13], 13);
+        if (!button || !/bids/i.test(button.name)) throw new Error(`the auction house has no "View Bids" where it was expected. Menu: ${describeWindow(bot.currentWindow)}`);
+        const about = (getSlotLore(bot.currentWindow.slots[13]) || []).map(plain).join(' ');
+        if (/don't have any|no (outstanding )?bids/i.test(about)) {
+            this.data.bids = { at: Math.round(Date.now() / 1000), items: [] };
+            this.bidItems.clear();
+            return null;
+        }
+        bot.betterClick(13);
+        await betterOnce(bot, 'windowOpen');
+        await this.pause(300);
+        title = getWindowName(bot.currentWindow) || '';
+        if (!/bids/i.test(title)) throw new Error(`"${title}" opened instead of the list of bids. Menu: ${describeWindow(bot.currentWindow)}`);
+        const items = this.sawBids(bot.currentWindow);
+        const ended = items.filter((view) => view.status !== 'active');
+        let claimed = 0;
+        let why = '';
+        try {
+            claimed = await this.claimIn(bot.currentWindow, ended, true);
+        } catch (e) {
+            why = e && e.message ? e.message : String(e);
+        }
+        if (claimed) {
+            // what was claimed is no longer a bid: the next look writes down what is left
+            const gone = new Set(ended.slice(0, claimed).map((view) => view.slot));
+            this.data.bids.items = this.data.bids.items.filter((view) => !gone.has(view.slot));
+            // ... and what was won comes into the inventory as the bot's own, at what was bid for it
+            const now = Date.now();
+            for (const view of ended.slice(0, claimed)) {
+                if (view.uuid && view.mine !== false && this.stock.size < MAX_STOCK) this.stock.set(view.uuid, { paid: Number.isFinite(view.price) ? view.price : null, at: now });
+            }
+            this.saveStock();
+            this.expectArrival();
+        }
+        return { items: items, ended: ended, claimed: claimed, why: why };
+    }
+
     /* "/nt bids": look at what the account bid on, and claim what has ended: an item that
-       was won comes into the inventory, the coins of a bid that was beaten come back. */
+       was won comes into the inventory, the coins of a bid that was beaten come back. Where
+       the list has no "Claim All", one is claimed per visit, so it goes back for the next one,
+       a handful of times: what piled up is cleared in one go. */
     async bids() {
         if (this.busy) {
             this.note('Still busy with the last request.', false);
@@ -911,50 +962,30 @@ class Panel {
             state.set('checking');
             state.setAction();
             taken = true;
-            bot.chat('/ah');
-            await betterOnce(bot, 'windowOpen');
-            await this.pause(300);
-            let title = getWindowName(bot.currentWindow) || '';
-            if (!title.includes('Auction House')) throw new Error(`"${title}" opened instead of the Auction House`);
-            const button = itemView(bot.currentWindow.slots[13], 13);
-            if (!button || !/bids/i.test(button.name)) throw new Error(`the auction house has no "View Bids" where it was expected. Menu: ${describeWindow(bot.currentWindow)}`);
-            const about = (getSlotLore(bot.currentWindow.slots[13]) || []).map(plain).join(' ');
-            if (/don't have any|no (outstanding )?bids/i.test(about)) {
-                this.data.bids = { at: Math.round(Date.now() / 1000), items: [] };
-                this.bidItems.clear();
+            let first = null;       // what the first visit saw
+            let last = null;
+            let claimed = 0;
+            for (let visit = 0; visit < MAX_CLAIM_VISITS; visit++) {
+                const seen = await this.visitBids();
+                if (seen === null) break;
+                if (first === null) first = seen;
+                last = seen;
+                claimed += seen.claimed;
+                if (seen.why || !seen.claimed || seen.ended.length <= seen.claimed) break;      // done, or it did not work
+                try { bot.betterWindowClose(); } catch (e) { /* nothing open */ }
+                state.setAction();
+                await this.pause(700);
+            }
+            if (first === null) {
                 this.note('No bids.');
                 return true;
             }
-            bot.betterClick(13);
-            await betterOnce(bot, 'windowOpen');
-            await this.pause(300);
-            title = getWindowName(bot.currentWindow) || '';
-            if (!/bids/i.test(title)) throw new Error(`"${title}" opened instead of the list of bids. Menu: ${describeWindow(bot.currentWindow)}`);
-            const items = this.sawBids(bot.currentWindow);
-            const ended = items.filter((view) => view.status !== 'active');
-            let claimed = 0;
-            let why = '';
-            try {
-                claimed = await this.claimIn(bot.currentWindow, ended, true);
-            } catch (e) {
-                why = e && e.message ? e.message : String(e);
-            }
-            if (claimed) {
-                // what was claimed is no longer a bid: the next look writes down what is left
-                const gone = new Set(ended.slice(0, claimed).map((view) => view.slot));
-                this.data.bids.items = this.data.bids.items.filter((view) => !gone.has(view.slot));
-                // ... and what was won comes into the inventory as the bot's own, at what was bid for it
-                const now = Date.now();
-                for (const view of ended.slice(0, claimed)) {
-                    if (view.uuid && view.mine !== false && this.stock.size < MAX_STOCK) this.stock.set(view.uuid, { paid: Number.isFinite(view.price) ? view.price : null, at: now });
-                }
-                this.saveStock();
-                this.expectArrival();
-            }
-            const running = items.length - ended.length;
-            if (why) this.note(`${items.length} bid${items.length === 1 ? '' : 's'}; what has ended could not be claimed: ${why}`, false);
-            else this.note(`${items.length} bid${items.length === 1 ? '' : 's'}: ${claimed} claimed, ${running} still running.`);
-            return !why;
+            const count = first.items.length;
+            const running = first.items.length - first.ended.length;
+            claimed = Math.min(claimed, first.ended.length);        // never more than there were to claim
+            if (last.why) this.note(`${count} bid${count === 1 ? '' : 's'}${claimed ? `, ${claimed} claimed` : ''}; what has ended could not be claimed: ${last.why}`, false);
+            else this.note(`${count} bid${count === 1 ? '' : 's'}: ${claimed} claimed, ${running} still running.`);
+            return !last.why;
         } catch (e) {
             this.note(`Could not look at the bids: ${e && e.message ? e.message : e}`, false);
             return false;
