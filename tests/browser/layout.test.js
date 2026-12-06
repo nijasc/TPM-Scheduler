@@ -262,6 +262,32 @@ test('a question before something happens, and the list of accounts', async () =
     }
 });
 
+test('an account without a booster cookie, and one whose cookie ends soon', async () => {
+    const soon = Math.round(Date.now() / 1000) + 30 * 3600;
+    const withCookies = (set, cookies) => {
+        const state = JSON.parse(JSON.stringify(ANSWERS[set]['/api/state']));
+        state.instances.forEach((entry, index) => { entry.cookies = [Object.assign({ name: entry.label }, cookies[index])]; });
+        return state;
+    };
+    const cases = [
+        ['one', 'no cookie', withCookies('one', [{ active: false, ends: null }]), ['Action required', 'no booster cookie']],
+        ['one', 'cookie ends', withCookies('one', [{ active: true, ends: soon }]), ['cookie ends in']],
+        ['two', 'no cookie', withCookies('two', [{ active: false, ends: null }, { active: true, ends: soon }]), ['Action required', 'cookie ends in']],
+    ];
+    for (const [set, label, state, says] of cases) {
+        for (const screen of Object.keys(SCREENS)) {
+            const opened = await open(set, screen, '/#overview', { answers: { '/api/state': state } });
+            try {
+                const shown = await opened.page.evaluate(() => document.body.textContent);
+                for (const words of says) assert.ok(shown.includes(words), set + ' ' + label + ' ' + screen + ': the page does not say "' + words + '"');
+                await look(opened, set + ' ' + label + ' ' + screen);
+            } finally {
+                await opened.context.close();
+            }
+        }
+    }
+});
+
 test('the public report, on the screen and as the PDF "Export PDF" makes', async () => {
     const told = ANSWERS.two['/api/public'];
     assert.ok(told && told.accounts.length === 2, 'the recorded data has no report');
