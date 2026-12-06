@@ -143,6 +143,60 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
+  # The pictures of the job above where they can be looked at without signing in to GitHub (an
+  # artefact cannot): the branch "dashboard-pages" of this repository, replaced on every push
+  # to main. They show the made-up data of tests/web/fixtures.json, nothing of a real account.
+  # A job of its own, so that the right to write to the repository does not exist while the
+  # browser is installed and run.
+  pictures:
+    name: Dashboard pages (pictures)
+    needs: browser
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write     # only for the branch "dashboard-pages"
+    steps:
+      - uses: actions/download-artifact@v8
+        continue-on-error: true     # the job above made no pictures: there is nothing to put there
+        with:
+          name: dashboard-pages
+          path: pages
+      - name: Put them on the branch "dashboard-pages"
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # the artefact holds "shots/" and the findings; with only pictures in it, they lie at its top
+          mkdir -p pages
+          if [ ! -d pages/shots ]; then
+            mkdir pages/shots
+            find pages -maxdepth 1 -type f \( -name '*.png' -o -name '*.pdf' \) -exec mv {} pages/shots/ \;
+          fi
+          if [ -z "$(ls -A pages/shots)" ]; then
+            echo "::notice title=Pictures::This run made none."
+            exit 0
+          fi
+          cd pages
+          {
+            echo "# The dashboard, as drawn"
+            echo
+            echo "Every page of the dashboard as CI drew it in Chromium, at the size of a desktop and of a"
+            echo "phone, from the made-up data in \`tests/web/fixtures.json\` (the accounts are called Notch"
+            echo "and Steve). Made by \`tests/browser/layout.test.js\` for commit \`${GITHUB_SHA}\`, and"
+            echo "replaced on every push to \`main\`: this branch has no history and is not part of the program."
+            echo
+            echo "The pictures are in \`shots/\`. What was measured to be out of place is in \`findings.txt\`;"
+            echo "an empty file means that nothing was."
+          } > README.md
+          git init -q -b dashboard-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "The dashboard as drawn for ${GITHUB_SHA}"
+          # one commit, put in the place of the last one: old pictures are of no use to anybody
+          git push -q --force "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" dashboard-pages
+          echo "::notice title=Pictures::$(ls shots | wc -l) files on the branch dashboard-pages"
+
   commits:
     name: Commit messages
     runs-on: ubuntu-24.04

@@ -902,6 +902,21 @@ class ReleaseToolingTests(unittest.TestCase):
         for needed in ['python: ["3.9", "3.13"]', "python -m unittest discover -s tests",
                        "tools/check_commit.py --range", "uses: ./.github/actions/build-tpm"]:
             self.assertIn(needed, ci, needed)
+        # The pictures of every page go to a branch of their own, where they can be looked at
+        # without a login. Only from main, by a job that does nothing else: the right to write
+        # is not there while anything from npm runs.
+        pictures = ci[ci.index("  pictures:\n"):ci.index("  commits:\n")]
+        for needed in ["needs: browser", "if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'",
+                       "contents: write", "actions/download-artifact@v8", "name: dashboard-pages",
+                       "git init -q -b dashboard-pages", "@github.com/${GITHUB_REPOSITORY}.git\" dashboard-pages"]:
+            self.assertIn(needed, pictures, needed)
+        for never in ["npm ", "npx ", "actions/checkout", "node "]:
+            self.assertNotIn(never, pictures, never)
+        # ... and the branch can never be the one the program is on
+        self.assertNotIn(" main\n", pictures[pictures.index("git push"):])
+        browser = ci[ci.index("  browser:\n"):ci.index("  pictures:\n")]
+        self.assertNotIn("contents: write", browser)
+        self.assertEqual(ci.count("contents: write"), 2)        # the lock file, and the pictures
 
     def test_hook_runs_the_same_check(self):
         hook = support.REPO / ".githooks" / "commit-msg"
