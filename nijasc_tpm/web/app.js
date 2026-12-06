@@ -83,6 +83,7 @@
     trash: [['path', { d: 'M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2' }]],
     key: [['path', { d: 'm15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4M21 2l-9.6 9.6' }], ['circle', { cx: 7.5, cy: 15.5, r: 5.5 }]],
     pin: [['path', { d: 'M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0' }], ['circle', { cx: 12, cy: 10, r: 3 }]],
+    trophy: [['path', { d: 'M7 3h10v6a5 5 0 0 1-10 0z' }], ['path', { d: 'M7 5H4.5v1.5A3.5 3.5 0 0 0 8 10M17 5h2.5v1.5A3.5 3.5 0 0 1 16 10' }], ['path', { d: 'M12 14v4M8 21h8M9.5 18h5' }]],
   };
 
   function icon(name) {
@@ -193,6 +194,7 @@
     items: { data: null, at: 0, loading: false, error: '', selected: {} },   // selected: account -> Set of inventory keys
     worth: { data: null, at: 0, loading: false, span: '2d', lines: { purse: false, auctions: false } },
     flip: { data: null, at: 0, loading: false, span: 'today' },     // flipping time and what it earned, for the period chosen
+    board: { data: null, at: 0, loading: false, error: '', span: 'all', sort: 'most' },     // the leaderboard, for the period chosen
     screens: { data: null, at: 0, loading: false, shot: null, shown: 24 },   // the library of pictures, and the one that is looked at
     plans: { data: null, loading: false },      // Coflnet's plans across accounts, once they were asked for
     menus: { data: null, loading: false },      // the game's menus the bot recorded for the checks, once they were asked for
@@ -208,7 +210,7 @@
   // Every account is a bot of its own. The page is about one of them at a time, chosen in
   // the top bar, or about all of them together on the pages that can show a sum.
 
-  const ALL_PAGES = ['overview', 'items', 'stats'];
+  const ALL_PAGES = ['overview', 'items', 'stats', 'leaderboard'];
   const HEADS = 'https://mc-heads.net/head/';
 
   function storedAccount() { try { return localStorage.getItem('nt-account') || ''; } catch (_) { return ''; } }
@@ -255,6 +257,7 @@
     S.net.data = null; S.net.at = 0; S.net.loading = false;
     S.worth.data = null; S.worth.at = 0; S.worth.loading = false;
     S.flip.data = null; S.flip.at = 0; S.flip.loading = false;
+    S.board.data = null; S.board.at = 0; S.board.loading = false; S.board.error = '';
     S.screens = { data: null, at: 0, loading: false, shot: null, shown: 24 };
     S.plans = { data: null, loading: false };
     S.menus = { data: null, loading: false };
@@ -645,15 +648,18 @@
 
   /* Every page there is: id, name, icon. */
   const TABS = [
-    ['overview', 'Overview', 'grid'], ['items', 'Items', 'box'], ['liquidate', 'Liquidate', 'coins'], ['stats', 'Statistics', 'chart'], ['network', 'Network', 'activity'], ['console', 'Console', 'terminal'],
+    ['overview', 'Overview', 'grid'], ['items', 'Items', 'box'], ['liquidate', 'Liquidate', 'coins'], ['stats', 'Statistics', 'chart'], ['network', 'Network', 'activity'],
+    ['leaderboard', 'Leaderboard', 'trophy'], ['console', 'Console', 'terminal'],
     ['screens', 'Screenshots', 'image'],
     ['settings', 'Settings', 'sliders'], ['accounts', 'Accounts', 'user'], ['config', 'TPM config', 'file'], ['coflnet', 'Coflnet', 'coins'],
     ['danger', 'Danger zone', 'alert'],
   ];
   /* What the row at the top shows: a page, or several pages that share one place there (the
      first one names it; the others are reached through the small row below it). */
-  const NAV = [['overview'], ['items', 'liquidate'], ['stats', 'network'], ['console', 'screens'], ['settings', 'accounts', 'config', 'coflnet', 'danger']];
+  const NAV = [['overview'], ['items', 'liquidate'], ['stats', 'network'], ['leaderboard'], ['console', 'screens'], ['settings', 'accounts', 'config', 'coflnet', 'danger']];
   const SUB_NAMES = { stats: 'Flips', settings: 'General' };       // a page's name inside its group, where it differs
+  // On a phone the places share the bottom edge, six in a row: a long name stands there in short.
+  const SHORT_NAMES = { stats: 'Stats', leaderboard: 'Leaders' };
 
   function renderShell() {
     if (!S.data) return;
@@ -680,7 +686,10 @@
     const tabs = h('nav', { class: 'tabs-list', 'aria-label': 'Pages' }, NAV.map((members) => {
       const [id, label, iconName] = page(members[0]);
       const here = members === group;
-      return h('button', { type: 'button', class: 'tab', 'aria-current': here ? 'page' : null, 'aria-selected': String(here), onclick: () => openTab(id) }, icon(iconName), h('span', { text: label }));
+      // the short name is drawn by the style sheet (and only on a phone): the button is still called by its whole name
+      const short = SHORT_NAMES[id];
+      return h('button', { type: 'button', class: 'tab', 'aria-current': here ? 'page' : null, 'aria-selected': String(here), 'aria-label': short ? label : null,
+        onclick: () => openTab(id) }, icon(iconName), h('span', short ? { text: label, dataset: { short: short } } : { text: label }));
     }));
     const sub = group.length > 1 ? h('div', { class: 'subtabs', role: 'tablist', 'aria-label': page(group[0])[1] }, group.map((id) =>
       h('button', { type: 'button', class: 'subtab', role: 'tab', 'aria-selected': String(S.tab === id), onclick: () => openTab(id), text: SUB_NAMES[id] || page(id)[1] }))) : null;
@@ -692,7 +701,7 @@
     if (chosen && sub.scrollWidth > sub.clientWidth) sub.scrollLeft = Math.max(0, chosen.offsetLeft + chosen.offsetWidth - sub.clientWidth + 28);
     renderUpdateBanner(banner);
     S.forms = {};
-    ({ overview: mountOverview, items: mountItems, stats: mountStats, network: mountNetwork, console: mountConsole, screens: mountScreens, liquidate: mountLiquidate, accounts: mountAccounts, config: mountConfig, settings: mountSettings, coflnet: mountCoflnet, danger: mountDanger })[S.tab](view);
+    ({ overview: mountOverview, items: mountItems, stats: mountStats, leaderboard: mountBoard, network: mountNetwork, console: mountConsole, screens: mountScreens, liquidate: mountLiquidate, accounts: mountAccounts, config: mountConfig, settings: mountSettings, coflnet: mountCoflnet, danger: mountDanger })[S.tab](view);
   }
 
   /* The account switch follows what is chosen and how the accounts are doing. */
@@ -717,6 +726,7 @@
     if (view && S.tab === 'coflnet') mountCoflnet(view);
     if (view && S.tab === 'network' && Date.now() - S.net.at > 15000) loadNetwork();
     if (view && S.tab === 'items' && Date.now() - S.items.at > 10000) loadItems();
+    if (view && S.tab === 'leaderboard' && Date.now() - S.board.at > 30000) loadBoard();
     if (view && S.tab === 'screens' && Date.now() - S.screens.at > 60000) loadScreens();
     // while something is being sold the numbers move: every few seconds; otherwise now and then
     if (view && S.tab === 'liquidate' && Date.now() - S.liq.at > (S.data.liquidation && S.data.liquidation.state === 'running' ? 5000 : 20000)) loadLiquidation();
@@ -1335,6 +1345,182 @@
     return card('Profit', 'What sales really earned: the price, minus Hypixel\'s fees, minus what the item cost. Counted for items the bot bought and listed itself.',
       h('div', { class: 'stack' }, figures, table,
         rows.length ? h('p', { class: 'muted small', text: 'The table covers the last ' + profit.days + ' days. A finder that loses coins here is one to switch off on Coflnet.' }) : null));
+  }
+
+  // ----------------------------------------------------------- leaderboard
+  //
+  // The best of what was flipped (leaderboard.py on the server): the most profitable flips,
+  // the items that were flipped most or earned most, and the accounts next to each other.
+  // All of it is about sales whose real profit is known: items the bot bought and listed.
+
+  const BOARD_SPANS = [['today', 'Today', 1], ['7d', '7 days', 7], ['30d', '30 days', 30], ['all', 'All time', 0]];
+
+  async function loadBoard() {
+    if (S.board.loading) return;
+    S.board.loading = true;
+    const epoch = S.epoch, span = S.board.span;
+    let data = null, error = '';
+    try {
+      data = await api(scoped('/api/leaderboard?span=' + span, true));
+    } catch (failure) {
+      error = failure.message;
+      // said once, where there is nothing to show instead (a page that is there keeps what it has)
+      if (!S.board.data && error !== S.board.error && !(failure instanceof ApiError && failure.status === 401)) toast(error, 'bad');
+    }
+    if (epoch !== S.epoch) return;          // another account was chosen meanwhile: not its data
+    S.board.loading = false;
+    if (span !== S.board.span) { loadBoard(); return; }      // another period was chosen meanwhile
+    if (data) S.board.data = data;
+    S.board.error = error;
+    S.board.at = Date.now();
+    const view = document.getElementById('view');
+    if (view && S.tab === 'leaderboard') renderBoard(view);
+  }
+
+  function mountBoard(view) {
+    view.dataset.kind = 'leaderboard';
+    renderBoard(view);
+    loadBoard();
+  }
+
+  function redrawBoard() {
+    const view = document.getElementById('view');
+    if (view && S.tab === 'leaderboard') renderBoard(view);
+  }
+
+  /* Whose flips these are, and the period: today, a week, a month, or all there ever were. */
+  function boardHead(data) {
+    const pick = BOARD_SPANS.map(([id, label]) => h('button', { type: 'button', class: 'btn sm ' + (id === S.board.span ? 'secondary' : 'ghost'),
+      'aria-pressed': String(id === S.board.span),
+      onclick: () => { if (id !== S.board.span) { S.board.span = id; S.board.data = null; S.board.error = ''; redrawBoard(); loadBoard(); } } }, label));
+    const parts = [];
+    if (several()) parts.push(showingAll() ? 'All accounts' : (current() ? current().label : ''));
+    // counting began later than the period reaches back: say since when
+    const days = (BOARD_SPANS.find((entry) => entry[0] === S.board.span) || BOARD_SPANS[0])[2];
+    const from = new Date();
+    from.setHours(0, 0, 0, 0);
+    from.setDate(from.getDate() - Math.max(0, days - 1));
+    if (data && data.since && (!days || data.since * 1000 > from.getTime())) {
+      parts.push('counted since ' + new Date(data.since * 1000).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' }));
+    }
+    return h('div', { class: 'row' }, h('span', { class: 'muted small', text: parts.filter(Boolean).join(' · ') }), h('div', { class: 'spacer' }), pick);
+  }
+
+  function boardTiles(data) {
+    const share = Math.round(data.won / data.sold * 100);
+    const quick = data.quick;
+    const last = S.board.span === 'today'
+      ? statTile('Return', 'chart', data.paid > 0 ? (data.profit / data.paid * 100).toFixed(1) + '%' : '–',
+        data.paid > 0 ? 'on the ' + fmt.coins(data.paid) + ' coins the items cost' : 'profit by what the items cost',
+        data.paid > 0 ? fmt.int(data.profit) + ' coins of profit on ' + fmt.int(data.paid) + ' coins of cost' : null)
+      : statTile('Best day', 'trophy', data.best_day ? signedCoins(data.best_day.profit) : '–',
+        data.best_day ? fmt.date(data.best_day.day) + ' · ' + fmt.plural(data.best_day.sold, 'sale') : 'no day ended with a profit',
+        data.best_day ? fmt.int(data.best_day.profit) + ' coins' : null);
+    return h('div', { class: 'grid cols-4' },
+      statTile('Profit', 'coins', signedCoins(data.profit), 'from ' + fmt.plural(data.sold, 'sale') + ' · ' + signedCoins(data.profit / data.sold) + ' each',
+        fmt.int(data.profit) + ' coins after fees and what the items cost'),
+      statTile('With a profit', 'check', share + '%', fmt.int(data.won) + ' of ' + fmt.plural(data.sold, 'sale') + ' earned more than the item cost'),
+      statTile('Time to sell', 'clock', data.held === null ? '–' : fmt.dur(data.held),
+        quick ? 'quickest: ' + fmt.dur(quick.held) + ', ' + quick.item : 'from buying an item to its sale',
+        'From buying an item to its sale, on average'),
+      last);
+  }
+
+  /* When a flip was sold: the time for one of today, the day for an older one. */
+  function boardWhen(stamp) {
+    const date = new Date(stamp * 1000);
+    return date.toDateString() === new Date().toDateString() ? fmt.time(stamp) : date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  }
+
+  function rankCell(place) {
+    return h('td', { class: 'rank-cell' }, h('span', { class: 'rank' + (place === 1 ? ' first' : ''), text: String(place) }));
+  }
+
+  function boardTable(columns, rows) {
+    return h('div', { class: 'table-wrap' }, h('table', { class: 'table board' },
+      h('thead', null, h('tr', null, h('th', { class: 'rank-cell', text: '#' }), columns)), h('tbody', null, rows)));
+  }
+
+  function boardFlips(data) {
+    const flips = data.flips;
+    if (!flips.length) return card('Most profitable flips', null, h('div', { class: 'empty', text: 'No sale earned more than the item cost in this period.' }));
+    const rows = flips.map((flip, index) => h('tr', null,
+      rankCell(index + 1),
+      h('td', { class: 'truncate' }, h('span', { class: 'item-line' },
+        typeof flip.account === 'string' && IGN.test(flip.account)
+          ? h('img', { class: 'head xs', src: HEADS + flip.account + '/64', alt: flip.account, title: flip.account, referrerPolicy: 'no-referrer' }) : null,
+        itemIcon(flip.tag), itemName(flip.item, flip.tag, flip.auction))),
+      h('td', { class: 'num nowrap muted hide-sm', text: typeof flip.paid === 'number' ? fmt.coins(flip.paid) : '–', title: typeof flip.paid === 'number' ? fmt.int(flip.paid) + ' coins' : null }),
+      h('td', { class: 'num nowrap muted hide-sm', text: fmt.coins(flip.price), title: fmt.int(flip.price) + ' coins' }),
+      h('td', { class: 'num nowrap strong', text: signedCoins(flip.real),
+        title: fmt.int(flip.real) + ' coins after fees and cost' + (flip.finder ? ', found by ' + (FINDER_NAMES[flip.finder] || flip.finder) : '') }),
+      h('td', { class: 'num nowrap muted hide-sm', text: typeof flip.held === 'number' ? fmt.dur(flip.held) : '–' }),
+      h('td', { class: 'num nowrap muted hide-sm', text: boardWhen(flip.t), title: new Date(flip.t * 1000).toLocaleString() })));
+    return card('Most profitable flips', 'What a single sale earned after fees and what the item cost.', boardTable([
+      h('th', { text: 'Item' }), h('th', { class: 'num hide-sm', text: 'Cost' }), h('th', { class: 'num hide-sm', text: 'Sold for' }),
+      h('th', { class: 'num', text: 'Profit' }), h('th', { class: 'num hide-sm', text: 'Time to sell' }), h('th', { class: 'num hide-sm', text: 'When' })], rows));
+  }
+
+  function boardItems(data) {
+    // next to the accounts the card is half as wide: the name of an item gets the room of the last column
+    const wide = !several();
+    const earning = S.board.sort === 'earning';
+    const list = earning ? data.earning : data.most;
+    const pick = (value, label) => h('button', { type: 'button', class: 'btn sm ' + (S.board.sort === value ? 'secondary' : 'ghost'), 'aria-pressed': String(S.board.sort === value),
+      onclick: () => { if (S.board.sort !== value) { S.board.sort = value; redrawBoard(); } } }, label);
+    const rows = list.map((item, index) => h('tr', null,
+      rankCell(index + 1),
+      h('td', { class: 'truncate' }, h('span', { class: 'item-line' }, itemIcon(item.tag), itemName(item.name, item.tag))),
+      h('td', { class: 'num', text: fmt.int(item.sold) }),
+      h('td', { class: 'num nowrap strong', text: signedCoins(item.profit),
+        title: fmt.int(item.profit) + ' coins from ' + fmt.plural(item.sold, 'sale') + ', the best one ' + signedCoins(item.best)
+          + (item.held === null ? '' : ', sold after ' + fmt.dur(item.held) + ' on average') }),
+      h('td', { class: 'num nowrap muted', text: signedCoins(item.profit / item.sold) }),
+      wide ? h('td', { class: 'num nowrap muted hide-sm', text: item.held === null ? '–' : fmt.dur(item.held) }) : null));
+    return card('Items', fmt.plural(data.kinds, 'different item') + ' sold in this period.',
+      list.length ? boardTable([h('th', { text: 'Item' }), h('th', { class: 'num', text: 'Sales' }), h('th', { class: 'num', text: 'Profit' }),
+        h('th', { class: 'num', text: 'Per sale' }), wide ? h('th', { class: 'num hide-sm', text: 'Time to sell' }) : null], rows)
+        : h('div', { class: 'empty', text: 'No item earned more than it cost in this period.' }),
+      { action: h('div', { class: 'row' }, pick('most', 'Most flipped'), pick('earning', 'Most profit')) });
+  }
+
+  /* Every account next to the others, whichever of them the page is about. */
+  function boardAccounts(data) {
+    const rows = data.accounts.map((row, index) => h('tr', null,
+      rankCell(index + 1),
+      h('td', { class: 'truncate' }, h('span', { class: 'item-line' }, face(row, 'xs'), h('span', { class: 'truncate', text: row.label, title: row.label }))),
+      h('td', { class: 'num', text: fmt.int(row.sold) }),
+      h('td', { class: 'num nowrap strong', text: row.sold ? signedCoins(row.profit) : '–',
+        title: row.sold ? fmt.int(row.profit) + ' coins' + (row.best === null ? '' : ', the best flip ' + signedCoins(row.best)) : null }),
+      h('td', { class: 'num nowrap muted', text: row.sold ? signedCoins(row.profit / row.sold) : '–' }),
+      h('td', { class: 'num nowrap muted hide-sm', text: row.sold ? Math.round(row.won / row.sold * 100) + '%' : '–',
+        title: row.sold ? fmt.int(row.won) + ' of ' + fmt.plural(row.sold, 'sale') + ' earned more than the item cost' : null })));
+    return card('Accounts', 'Every account over the same period, the one that earned most first.',
+      boardTable([h('th', { text: 'Account' }), h('th', { class: 'num', text: 'Sales' }), h('th', { class: 'num', text: 'Profit' }),
+        h('th', { class: 'num', text: 'Per sale' }), h('th', { class: 'num hide-sm', text: 'With a profit' })], rows));
+  }
+
+  function renderBoard(view) {
+    const data = S.board.data;
+    if (!data) {
+      view.dataset.board = '';
+      // the first answer did not come: say so, with a way to ask again
+      if (S.board.error) failedLoad(view, () => { S.board.error = ''; redrawBoard(); loadBoard(); });
+      else fill(view, boardHead(null), h('div', { class: 'empty', text: 'Loading…' }));
+      return;
+    }
+    if (view.dataset.board !== 'shown') { fill(view); view.dataset.board = 'shown'; }
+    const whose = [several(), showingAll(), current() && current().id];
+    keyed(view, 'head', [S.board.span, data.since, whose], () => boardHead(data));
+    keyed(view, 'tiles', [data.span, data.sold, data.won, data.profit, data.paid, data.held, data.quick, data.best_day, data.since], () => (data.sold ? boardTiles(data)
+      : card('Nothing to rank yet', null, h('p', { class: 'muted', text: data.since
+        ? 'No item the bot bought was sold in this period.'
+        : 'The leaderboard fills with every item the bot buys and then sells. The first such sale starts it.' }))));
+    keyed(view, 'flips', data.sold ? data.flips : null, () => (data.sold ? boardFlips(data) : h('div', { hidden: true })));
+    keyed(view, 'lists', data.sold ? [S.board.sort, data.most, data.earning, data.kinds, several() && data.accounts] : null, () => {
+      if (!data.sold) return h('div', { hidden: true });
+      return several() ? h('div', { class: 'grid cols-2' }, boardItems(data), boardAccounts(data)) : boardItems(data);
+    });
   }
 
   // -------------------------------------------- items, purse and total worth
@@ -2784,7 +2970,7 @@
   // accounts and sign-ins are never touched from here.
 
   const RESETS = [
-    ['stats', 'Statistics', 'Flips bought and sold, profit, the finders and the list of recent flips. Counting starts again from now.'],
+    ['stats', 'Statistics', 'Flips bought and sold, profit, the finders, the list of recent flips and the leaderboard. Counting starts again from now.'],
     ['worth', 'Worth and flipping time', 'The line of the worth, the flipping time and profit per hour. The next reading of purse and auction house is the new starting point.'],
     ['network', 'Network measurements', 'Ping, delay and load on the Network tab.'],
     ['screens', 'Screenshots', 'Every picture in the library.'],
@@ -2793,6 +2979,7 @@
   /* What the page has loaded of the data that is gone must not be shown again from memory.
      (The counts of the first page arrive with the live updates.) */
   function forgetLoaded() {
+    S.board.data = null; S.board.at = 0;
     S.worth.data = null; S.worth.at = 0;
     S.flip.data = null; S.flip.at = 0;
     S.net.data = null; S.net.at = 0;

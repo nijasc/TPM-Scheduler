@@ -167,7 +167,7 @@ class FixtureSet:
 
 ONE_ACCOUNT = ("/api/session", "/api/state", "/api/items", "/api/worth", "/api/flipping", "/api/screens", "/api/network", "/api/settings",
                "/api/tunnel", "/api/account", "/api/tpm-config", "/api/update", "/api/public", "/api/liquidation", "/api/passkeys",
-               "/api/menus")
+               "/api/menus", "/api/leaderboard")
 
 
 class OneAccount(FixtureSet, WebBase):
@@ -190,8 +190,8 @@ class TwoAccounts(FixtureSet, WebBase):
         "%s?instance=%s" % (path, instance)
         for instance in ("main", "steve")
         for path in ("/api/state", "/api/items", "/api/worth", "/api/flipping", "/api/screens", "/api/network", "/api/account", "/api/tpm-config",
-                     "/api/menus")
-    ) + ("/api/items?instance=all", "/api/worth?instance=all", "/api/flipping?instance=all")
+                     "/api/menus", "/api/leaderboard")
+    ) + ("/api/items?instance=all", "/api/worth?instance=all", "/api/flipping?instance=all", "/api/leaderboard?instance=all")
 
     def before_start(self):
         super().before_start()

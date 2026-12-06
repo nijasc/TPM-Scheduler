@@ -889,11 +889,18 @@ class StaticFileTests(unittest.TestCase):
 
         text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
         tabs = re.findall(r"\['(\w+)', '[^']+', '\w+'\]", text[text.index("const TABS = ["):text.index("function renderShell")])
-        self.assertEqual(tabs, ["overview", "items", "liquidate", "stats", "network", "console", "screens", "settings", "accounts", "config", "coflnet", "danger"])
-        # the top row shows five places; every page is in exactly one of them
+        self.assertEqual(tabs, ["overview", "items", "liquidate", "stats", "network", "leaderboard", "console", "screens", "settings", "accounts", "config",
+                                "coflnet", "danger"])
+        # the top row shows six places; every page is in exactly one of them
         nav = re.search(r"const NAV = (\[\[.*?\]\]);", text).group(1)
         groups = [re.findall(r"'(\w+)'", group) for group in re.findall(r"\[([^\[\]]+)\]", nav)]
-        self.assertEqual([group[0] for group in groups], ["overview", "items", "stats", "console", "settings"])
+        self.assertEqual([group[0] for group in groups], ["overview", "items", "stats", "leaderboard", "console", "settings"])
+        # six in one row at the bottom of a phone: a long name stands there in short, drawn by the
+        # style sheet, and the button is still called by its whole name
+        self.assertIn("const SHORT_NAMES = { stats: 'Stats', leaderboard: 'Leaders' };", text)
+        self.assertIn("'aria-label': short ? label : null", text)
+        css = (webapp.WEB_ROOT / "app.css").read_text(encoding="utf-8")
+        self.assertIn(".tab span[data-short]::after { content: attr(data-short); font-size: 10.5px; }", css)
         self.assertEqual(sorted(page for group in groups for page in group), sorted(tabs))
         for tab in tabs:
             self.assertRegex(text, r"\b%s: mount\w+" % tab)                    # opening it calls something

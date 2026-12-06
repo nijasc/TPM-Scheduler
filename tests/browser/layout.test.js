@@ -259,7 +259,7 @@ function states(set, change) {
     return out;
 }
 
-const TABS = ['overview', 'items', 'liquidate', 'stats', 'network', 'console', 'screens', 'settings', 'accounts', 'config', 'coflnet', 'danger'];
+const TABS = ['overview', 'items', 'liquidate', 'stats', 'network', 'leaderboard', 'console', 'screens', 'settings', 'accounts', 'config', 'coflnet', 'danger'];
 
 test('every page of the dashboard, with one account', async () => {
     const script = fs.readFileSync(path.join(WEB, 'app.js'), 'utf8');
@@ -270,6 +270,29 @@ test('every page of the dashboard, with one account', async () => {
 
 test('every page of the dashboard, with two accounts', async () => {
     await each('two', TABS.map((tab) => [tab, '/#' + tab]));
+});
+
+test('a leaderboard with ten flips, long names and two accounts', async () => {
+    // The recorded data has one sale. A ranking is measured where it is full: ten flips with
+    // names as long as the game makes them, large and small sums, and both accounts.
+    const names = ['Withered Hyperion \u272a\u272a\u272a\u272a\u272a', 'Heroic Terminator \u272a\u272a\u272a\u272a\u272a', '[Lvl 100] Golden Dragon', 'Ancient Necron\'s Chestplate \u272a\u272a\u272a\u272a\u272a',
+        'Juju Shortbow', 'Fabled Giant\'s Sword', 'Wise Storm\'s Leggings \u272a\u272a\u272a\u272a\u272a', 'Enchanted Book (Ultimate Wise V)', 'Necromancer Lord Chestplate', 'Sharp Livid Dagger'];
+    const tags = ['HYPERION', 'TERMINATOR', 'PET_GOLDEN_DRAGON', 'POWER_WITHER_CHESTPLATE', 'JUJU_SHORTBOW', 'GIANTS_SWORD', 'WISE_WITHER_LEGGINGS', 'ENCHANTED_BOOK', 'NECROMANCER_LORD_CHESTPLATE', 'LIVID_DAGGER'];
+    const flips = names.map((name, index) => ({ t: 1796500000 - index * 40000, item: name, tag: tags[index], auction: 'a'.repeat(32), paid: Math.round(1234567890 / (index + 1)),
+        price: Math.round(1634567890 / (index + 1)), real: Math.round(383654321 / (index + 1)), held: 45 + index * index * 3000, finder: 'SNIPER', who: index % 3 ? 'Notch' : 'Steve',
+        account: index % 3 ? 'Notch' : 'Steve' }));
+    const items = names.map((name, index) => ({ key: tags[index], tag: tags[index], name: name, sold: 120 - index * 11, profit: Math.round(912345678 / (index + 1)), held: 700 + index * 5000,
+        best: Math.round(383654321 / (index + 1)) }));
+    const full = { span: 'all', since: 1790000000, sold: 1284, won: 1011, profit: 9876543210, paid: 81234567890, earned: 92345678901, held: 9300, flips: flips, quick: flips[0],
+        best_day: { day: '2026-11-28', profit: 1234567890, sold: 96 }, most: items, earning: items.slice().reverse(), kinds: 214,
+        accounts: [{ id: 'main', label: 'Notch', head: 'Notch', sold: 901, won: 733, profit: 7654321098, paid: 60000000000, held: 8800, best: 383654321 },
+            { id: 'steve', label: 'Steve', head: 'Steve', sold: 383, won: 278, profit: 2222222112, paid: 21234567890, held: 10400, best: 191827160 }] };
+    const answers = { '/api/leaderboard': full, '/api/leaderboard?instance=all': full, '/api/leaderboard?instance=main': full };
+    await each('two', [['leaderboard full', '/#leaderboard', ['Most profitable flips', 'Golden Dragon', 'Every account over the same period']]], { answers: answers });
+    await each('one', [['leaderboard full', '/#leaderboard', ['Most profitable flips', 'Golden Dragon']]], { answers: answers });
+    // ... and where nothing was ever sold
+    const none = Object.assign({}, full, { since: null, sold: 0, won: 0, profit: 0, paid: 0, earned: 0, held: null, flips: [], quick: null, best_day: null, most: [], earning: [], kinds: 0 });
+    await each('one', [['leaderboard empty', '/#leaderboard', ['Nothing to rank yet']]], { answers: { '/api/leaderboard': none } });
 });
 
 test('in the dark', async () => {

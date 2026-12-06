@@ -183,6 +183,7 @@ const PAGES = [
     ['Liquidate', ['In the purse', 'Still to come', 'End value', 'Sell inventory', 'Stop at', 'Start selling out']],
     ['Statistics', ['Bought today', 'Profit', 'Flips per day', 'Worth over time']],
     ['Network', ['What holds the bot back', 'Ping to Hypixel']],
+    ['Leaderboard', ['All time', 'With a profit', 'Time to sell', 'Most profitable flips', 'Terminator', 'Most flipped']],
     ['Console', ['TPM console', 'Quick commands:']],
     ['Screenshots', ['Take screenshot', 'Library', 'Asked for', 'Auction House', 'Purse:', 'Menus, for the checks']],
     ['Settings', ['Scheduler settings', 'Reaching the dashboard', 'Passkeys', 'Public report', 'Share the report', 'About nijasc-tpm']],
@@ -1099,6 +1100,7 @@ test('with two accounts every page draws, for both together and for each alone',
         const asked = (pathname) => dashboard.requests.filter((request) => request.path === pathname).map((request) => request.instance);
         assert.ok(asked('/api/items').includes('all'));
         assert.ok(asked('/api/worth').includes('all'));
+        assert.ok(asked('/api/leaderboard').includes('all'));
         assert.deepStrictEqual(Array.from(new Set(asked('/api/network'))), ['main']);
         assert.deepStrictEqual(Array.from(new Set(asked('/api/tpm-config'))), ['main']);
 
@@ -1129,6 +1131,124 @@ test('with two accounts every page draws, for both together and for each alone',
         assert.ok(dashboard.requests.some((request) => request.path === '/api/tpm-config' && request.instance === 'steve'));
         await dashboard.open('Console');
         dashboard.says('TPM console of Steve');
+    });
+});
+
+// What the server says for a leaderboard with something to rank: three flips of two accounts,
+// two items, and both accounts next to each other. (The recorded data has one sale.)
+function boardAnswer(change) {
+    const flip = (item, tag, paid, price, real, held, account, finder) => ({ t: 1796500000, item: item, tag: tag, auction: 'a'.repeat(32), paid: paid, price: price,
+        real: real, held: held, finder: finder, who: account, account: account });
+    const flips = [flip('Hyperion', 'HYPERION', 900000000, 1100000000, 178000000, 5400, 'Notch', 'SNIPER'),
+        flip('Terminator', 'TERMINATOR', 500000000, 560000000, 48800000, 86400, 'Steve', 'FLIPPER'),
+        flip('Juju Shortbow', 'JUJU_SHORTBOW', 30000000, 36000000, 5280000, 42, 'Notch', 'SNIPER')];
+    const item = (name, tag, sold, profit, held, best) => ({ key: tag, tag: tag, name: name, sold: sold, profit: profit, held: held, best: best });
+    const hyperion = item('Hyperion', 'HYPERION', 2, 180000000, 5000, 178000000), juju = item('Juju Shortbow', 'JUJU_SHORTBOW', 12, 40000000, 600, 5280000);
+    return Object.assign({
+        span: 'all', since: 1796400000, sold: 40, won: 31, profit: 250000000, paid: 2000000000, earned: 2300000000, held: 7200,
+        flips: flips, quick: flips[2], best_day: { day: '2026-12-05', profit: 190000000, sold: 22 },
+        most: [juju, hyperion], earning: [hyperion, juju], kinds: 9,
+        accounts: [{ id: 'main', label: 'Notch', head: 'Notch', sold: 30, won: 25, profit: 200000000, paid: 1500000000, held: 6000, best: 178000000 },
+            { id: 'steve', label: 'Steve', head: 'Steve', sold: 10, won: 6, profit: 50000000, paid: 500000000, held: 9000, best: 48800000 }],
+    }, change || {});
+}
+
+test('the leaderboard ranks flips, items and accounts, for the period that is chosen', async () => {
+    const answers = { '/api/leaderboard?instance=all': boardAnswer(), '/api/leaderboard?instance=steve': boardAnswer({ sold: 0, won: 0, profit: 0, paid: 0, held: null,
+        flips: [], quick: null, best_day: null, most: [], earning: [], kinds: 0 }) };
+    await withDashboard('two', { answers: answers }, async (dashboard) => {
+        await dashboard.open('Leaderboard');
+        const card = (title) => Array.from(dashboard.document.querySelectorAll('.card')).find((box) => box.querySelector('.card-title') && box.querySelector('.card-title').textContent === title);
+        const names = (title) => Array.from(card(title).querySelectorAll('tbody tr')).map((row) => row.querySelector('td.truncate').textContent.trim());
+        const cells = (title, index) => Array.from(card(title).querySelectorAll('tbody tr')[index].querySelectorAll('td')).map((cell) => cell.textContent.trim());
+        // asked for everybody and for everything that was ever counted, which is what the page opens with
+        const asked = () => dashboard.requests.filter((request) => request.path === '/api/leaderboard').map((request) => [request.instance, request.span]);
+        assert.deepStrictEqual(asked(), [['all', 'all']]);
+        assert.strictEqual(dashboard.document.querySelector('[aria-pressed="true"]').textContent, 'All time');
+        dashboard.says('All accounts');
+        // the four figures at the top
+        const tiles = Array.from(dashboard.document.querySelectorAll('.card.stat')).map((tile) => [tile.querySelector('.stat-label').textContent, tile.querySelector('.stat-value').textContent,
+            tile.querySelector('.stat-sub').textContent]);
+        assert.deepStrictEqual(tiles.map((tile) => tile.slice(0, 2)), [['Profit', '+250M'], ['With a profit', '78%'], ['Time to sell', '2h 0m'], ['Best day', '+190M']]);
+        assert.strictEqual(tiles[0][2], 'from 40 sales · +6.25M each');
+        assert.strictEqual(tiles[1][2], '31 of 40 sales earned more than the item cost');
+        assert.strictEqual(tiles[2][2], 'quickest: 42s, Juju Shortbow');
+        assert.ok(tiles[3][2].endsWith('22 sales'), tiles[3][2]);
+        // the flips, the best one first, each with what it cost, what it sold for and what that earned
+        assert.deepStrictEqual(names('Most profitable flips'), ['Hyperion', 'Terminator', 'Juju Shortbow']);
+        assert.deepStrictEqual(cells('Most profitable flips', 0).slice(0, 6), ['1', 'Hyperion', '900M', '1.10B', '+178M', '1h 30m']);
+        assert.ok(card('Most profitable flips').querySelector('tbody tr .rank').classList.contains('first'));
+        assert.strictEqual(card('Most profitable flips').querySelectorAll('.rank.first').length, 1);
+        // ... of which account, and where Coflnet shows the auction
+        assert.deepStrictEqual(Array.from(card('Most profitable flips').querySelectorAll('img.head')).map((head) => head.alt), ['Notch', 'Steve', 'Notch']);
+        assert.strictEqual(card('Most profitable flips').querySelector('tbody a').href, 'https://sky.coflnet.com/auction/' + 'a'.repeat(32));
+        // the items: the one flipped most first, or the one that earned most
+        assert.deepStrictEqual(names('Items'), ['Juju Shortbow', 'Hyperion']);
+        // (next to the accounts the card is half as wide: how long an item took to sell is in the hint of its profit)
+        assert.deepStrictEqual(cells('Items', 0), ['1', 'Juju Shortbow', '12', '+40.0M', '+3.33M']);
+        assert.strictEqual(card('Items').querySelector('tbody tr td.strong').title, '40,000,000 coins from 12 sales, the best one +5.28M, sold after 10m 00s on average');
+        card('Items').querySelector('.card-description') && assert.strictEqual(card('Items').querySelector('.card-description').textContent, '9 different items sold in this period.');
+        await dashboard.press('Most profit');
+        assert.deepStrictEqual(names('Items'), ['Hyperion', 'Juju Shortbow']);
+        assert.strictEqual(dashboard.button('Most profit').getAttribute('aria-pressed'), 'true');
+        assert.deepStrictEqual(asked(), [['all', 'all']]);                 // sorted on the page: nothing was asked again
+        // the accounts next to each other, the one that earned most first
+        assert.deepStrictEqual(names('Accounts'), ['Notch', 'Steve']);
+        assert.deepStrictEqual(cells('Accounts', 1), ['2', 'Steve', '10', '+50.0M', '+5.00M', '60%']);
+        // another period is asked for, and shown once it arrived
+        await dashboard.press('7 days');
+        assert.deepStrictEqual(asked(), [['all', 'all'], ['all', '7d']]);
+        assert.strictEqual(dashboard.button('7 days').getAttribute('aria-pressed'), 'true');
+        assert.deepStrictEqual(names('Most profitable flips'), ['Hyperion', 'Terminator', 'Juju Shortbow']);
+        // today has no best day: what the coins that were put in came to, in percent
+        await dashboard.press('Today');
+        assert.deepStrictEqual(Array.from(dashboard.document.querySelectorAll('.card.stat .stat-label')).map((label) => label.textContent), ['Profit', 'With a profit', 'Time to sell', 'Return']);
+        assert.strictEqual(dashboard.document.querySelectorAll('.card.stat .stat-value')[3].textContent, '12.5%');
+        // the state arrives again and again: nothing is drawn anew, and nothing is asked before half a minute is over
+        const table = card('Most profitable flips');
+        dashboard.push('state', ANSWERS.two['/api/state']);
+        await pause();
+        assert.strictEqual(card('Most profitable flips'), table);
+        assert.strictEqual(asked().length, 3);
+
+        // one account alone that sold nothing: the page says so, and the period can still be chosen
+        await dashboard.press('All accounts');
+        Array.from(dashboard.document.querySelectorAll('.menu.accounts button')).find((entry) => entry.textContent.includes('Steve')).click();
+        await pause(80);
+        dashboard.says('Nothing to rank yet');
+        dashboard.says('No item the bot bought was sold in this period.');
+        assert.strictEqual(card('Most profitable flips'), undefined);
+        assert.ok(dashboard.button('All time'));
+        assert.deepStrictEqual(asked()[asked().length - 1], ['steve', 'today']);
+    });
+});
+
+test('a leaderboard that cannot be loaded says so, and one that never counted a sale says how it fills', async () => {
+    await withDashboard('one', { failing: { '/api/leaderboard': [502, 'The scheduler does not answer.'] } }, async (dashboard) => {
+        await dashboard.open('Leaderboard');
+        dashboard.says('This page could not be loaded.');
+        assert.strictEqual(dashboard.text().includes('Loading'), false);
+        delete dashboard.failing['/api/leaderboard'];
+        dashboard.answers['/api/leaderboard'] = boardAnswer({ since: null, sold: 0, won: 0, profit: 0, paid: 0, held: null, flips: [], quick: null, best_day: null,
+            most: [], earning: [], kinds: 0, accounts: [{ id: 'main', label: 'Notch', head: 'Notch', sold: 0, won: 0, profit: 0, paid: 0, held: null, best: null }] });
+        await dashboard.press('Try again');
+        await pause(60);
+        dashboard.says('Nothing to rank yet');
+        dashboard.says('The first such sale starts it.');
+        // with one account there is nobody to stand next to
+        assert.strictEqual(dashboard.text().includes('Every account over the same period'), false);
+    });
+    // the one sale of the recorded data: first of one, without the accounts
+    await withDashboard('one', {}, async (dashboard) => {
+        await dashboard.open('Leaderboard');
+        dashboard.says('Most profitable flips');
+        assert.strictEqual(dashboard.document.querySelectorAll('.rank.first').length, 2);          // the flip and its item
+        // alone the card of the items has the whole width, and a column for how long an item took to sell
+        const headings = Array.from(dashboard.document.querySelectorAll('.card')).filter((box) => box.querySelector('.card-title') && box.querySelector('.card-title').textContent === 'Items')
+            .map((box) => Array.from(box.querySelectorAll('th')).map((cell) => cell.textContent));
+        assert.deepStrictEqual(headings, [['#', 'Item', 'Sales', 'Profit', 'Per sale', 'Time to sell']]);
+        assert.strictEqual(dashboard.text().includes('Every account over the same period'), false);
+        assert.strictEqual(dashboard.document.querySelector('.grid.cols-2'), null);
     });
 });
 

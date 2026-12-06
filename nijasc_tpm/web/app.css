@@ -858,6 +858,9 @@ details.said > div { margin-top: 8px; padding: 10px 12px; border: 1px solid hsl(
   }
   .tab { flex: 1; min-width: 0; height: 48px; padding: 0 2px; flex-direction: column; justify-content: center; gap: 3px; font-size: 10.5px; }
   .tab span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  /* six places in one row: a long name stands there in short (the button keeps its whole name) */
+  .tab span[data-short] { font-size: 0; }
+  .tab span[data-short]::after { content: attr(data-short); font-size: 10.5px; }
   .tab svg.icon { width: 20px; height: 20px; }
   .tab[aria-selected="true"] { background: transparent; box-shadow: none; color: hsl(var(--foreground)); }
   .tab[aria-selected="true"] svg.icon { stroke-width: 2.4; }
@@ -934,4 +937,21 @@ details.said > div { margin-top: 8px; padding: 10px 12px; border: 1px solid hsl(
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+/* ----------------------------------------------------------- leaderboard */
+
+/* a place in a ranking: a small round number, the first one in gold */
+.rank {
+  display: inline-grid; place-items: center; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 999px;
+  background: hsl(var(--muted)); color: hsl(var(--muted-foreground)); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums;
+}
+.rank.first { background: hsl(var(--warn-soft)); color: hsl(var(--warn)); }
+.table .rank-cell { width: 1%; padding-right: 10px; white-space: nowrap; }
+/* the name takes what the numbers leave, and is shortened before a number is */
+.table.board td.truncate { width: 100%; }
+@media (max-width: 640px) {
+  /* on a phone a long name goes on in a second line: cut short, most of it would be gone */
+  .table.board td.truncate { width: auto; max-width: none; }
+  .table.board td.truncate, .table.board td.truncate .truncate { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
 }
