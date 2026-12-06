@@ -663,7 +663,8 @@ img.head { flex: none; }
 }
 .account-open:hover { background: hsl(var(--accent)); }
 .account-who { display: grid; gap: 2px; min-width: 0; }
-.account-name { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 600; }
+/* the name and what is to be said about the account; on a narrow screen the badges go below the name */
+.account-name { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; min-width: 0; font-weight: 600; }
 .account-meta { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .account-figure { text-align: right; min-width: 76px; }
 .account-actions { display: flex; gap: 2px; }
