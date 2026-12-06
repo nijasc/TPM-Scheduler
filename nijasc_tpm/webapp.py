@@ -587,6 +587,10 @@ class WebApp:
                 "hold": any(account["hold"] for account in instance._panel_overview()["accounts"]),
                 # "Sell regularly": everything in its inventory that can be sold is listed every round (upkeep.py)
                 "regular_sell": instance.regular_sell,
+                # The booster cookie of each of its accounts that says something about one: whether
+                # it is active and when it runs out. Without one the bot cannot work from its island.
+                "cookies": [{"name": account["name"], "active": account["cookie"]["active"], "ends": account["cookie"]["ends"]}
+                            for account in instance._panel_overview()["accounts"] if account["cookie"] is not None],
             })
         return listed
 

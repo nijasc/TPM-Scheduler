@@ -1172,6 +1172,19 @@ class PanelTests(unittest.TestCase):
         merged = panel.merged([{"accounts": [view]}, {"accounts": [view]}])
         self.assertEqual((merged["totals"]["stock"], merged["totals"]["stock_count"]), (90_000_000, 4))
 
+    def test_the_booster_cookie(self):
+        soon = int(self.now) + 3600
+        for written, read in (({"active": True, "ends": soon}, {"active": True, "ends": soon}),
+                              ({"active": False, "ends": soon}, {"active": False, "ends": None}),                # none: no end to name
+                              ({"active": None, "ends": None}, {"active": None, "ends": None}),                  # TPM has not found out yet
+                              ({"active": "yes", "ends": "soon"}, {"active": None, "ends": None}),
+                              ({"active": True, "ends": "soon"}, {"active": True, "ends": None}),
+                              ({}, {"active": None, "ends": None}), (None, None), ("active", None), ([True], None)):
+            support.write_panel(self.paths, "Notch", at=self.now, cookie=written)
+            self.assertEqual(panel.read(self.paths.saved_data, "Notch", self.now)["cookie"], read, written)
+        support.write_panel(self.paths, "Notch", at=self.now)                       # an older TPM says nothing about it
+        self.assertIsNone(panel.read(self.paths.saved_data, "Notch", self.now)["cookie"])
+
     def test_the_rank_is_one_of_hypixels_or_none(self):
         for written, read in (("MVP+", "MVP+"), ("VIP", "VIP"), ("MVP++", "MVP++"), ("YOUTUBE", "YOUTUBE"), (None, None), ("ADMIN", None),
                               ("<b>MVP+</b>", None), ("mvp+", None), (["MVP+"], None), (5, None), ("MVP+ ", None)):

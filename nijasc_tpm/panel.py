@@ -141,6 +141,17 @@ def _auctions(raw: Any) -> Optional[Dict[str, Any]]:
     return {"at": _time(raw.get("at")), "items": items}
 
 
+def _cookie(raw: Any) -> Optional[Dict[str, Any]]:
+    """The booster cookie as TPM knows it: whether one is active (None: it has not found out
+    yet) and when it runs out. None where TPM says nothing about one: an older TPM, or a bot
+    that flips from the hub and needs none."""
+    if not isinstance(raw, dict):
+        return None
+    active = raw.get("active")
+    active = active if isinstance(active, bool) else None
+    return {"active": active, "ends": _time(raw.get("ends")) if active else None}
+
+
 def _bids(raw: Any) -> Optional[Dict[str, Any]]:
     """What the account bid on, as TPM last saw it in "View Bids". None when it never looked."""
     if not isinstance(raw, dict) or not isinstance(raw.get("items"), list):
@@ -236,6 +247,7 @@ def read(saved_data: Path, name: str, now: Optional[float] = None) -> Optional[D
         "note": None,
         "cuts": None,       # TPM's "priceCuts" settings, when it says them
         "hold": raw.get("hold") is True,     # on hold the bot buys nothing (tpm/TPM-bot/Hold.js)
+        "cookie": _cookie(raw.get("cookie")),
         "bids": _bids(raw.get("bids")),
         # The account's Hypixel rank, once TPM has seen it on the account's name tag.
         "rank": raw.get("rank") if isinstance(raw.get("rank"), str) and raw.get("rank") in RANKS else None,

@@ -424,6 +424,44 @@ test('how an amount of coins may be written', async () => {
     });
 });
 
+test('an account without a booster cookie says "Action required", and one that runs out soon says when', async () => {
+    await withDashboard('one', {}, async (dashboard) => {
+        assert.ok(!dashboard.text().includes('Action required'), 'an account with a cookie asks for action');
+        const state = JSON.parse(JSON.stringify(ANSWERS.one['/api/state']));
+        // the cookie has run out
+        state.instances[0].cookies = [{ name: 'Notch', active: false, ends: null }];
+        dashboard.push('state', state);
+        await pause(40);
+        dashboard.says('Action required: Notch has no booster cookie');
+        dashboard.says('Buy a booster cookie in the game and eat it.');
+        assert.ok(Array.from(dashboard.document.querySelectorAll('.hero .badge')).some((badge) => badge.textContent === 'Action required'), 'the account has no badge');
+        // one is active and has a day left: no alarm, but the account says when it ends
+        state.instances[0].cookies = [{ name: 'Notch', active: true, ends: Math.round(Date.now() / 1000) + 30 * 3600 }];
+        dashboard.push('state', state);
+        await pause(40);
+        assert.ok(!dashboard.text().includes('Action required'));
+        dashboard.says('cookie ends in 1d');
+        // plenty of time, or nothing known: nothing is said
+        state.instances[0].cookies = [{ name: 'Notch', active: true, ends: Math.round(Date.now() / 1000) + 5 * 86400 }];
+        dashboard.push('state', state);
+        await pause(40);
+        assert.ok(!dashboard.text().includes('cookie ends'));
+        state.instances[0].cookies = [{ name: 'Notch', active: null, ends: null }];
+        dashboard.push('state', state);
+        await pause(40);
+        assert.ok(!dashboard.text().includes('Action required') && !dashboard.text().includes('cookie ends'));
+    });
+    await withDashboard('two', {}, async (dashboard) => {
+        const state = JSON.parse(JSON.stringify(ANSWERS.two['/api/state']));
+        state.instances[1].cookies = [{ name: 'Steve', active: false, ends: null }];
+        dashboard.push('state', state);
+        await pause(40);
+        dashboard.says('Action required: Steve has no booster cookie');
+        const rows = Array.from(dashboard.document.querySelectorAll('.account-row'));
+        assert.deepStrictEqual(rows.map((row) => row.textContent.includes('Action required')), [false, true]);
+    });
+});
+
 test('"Sell regularly" is switched for one account, and for all of them at once', async () => {
     await withDashboard('one', {}, async (dashboard) => {
         await dashboard.open('Items');

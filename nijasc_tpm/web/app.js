@@ -615,10 +615,31 @@
       button('Buy again', { variant: 'sm', icon: 'play', onclick: () => run(api('/api/liquidation', { action: 'release', instance: entry.id }), entry.label + ' buys again in a moment.') }));
   }
 
+  /* The accounts of an entry that have no booster cookie: something only a person can fix. */
+  function cookieless(entry) {
+    return ((entry && entry.cookies) || []).filter((cookie) => cookie.active === false).map((cookie) => cookie.name);
+  }
+
+  /* A booster cookie that runs out within two days, in words; '' while there is time. */
+  function cookieSoon(entry) {
+    const ends = ((entry && entry.cookies) || []).filter((cookie) => cookie.active && cookie.ends).map((cookie) => cookie.ends).sort()[0];
+    return ends && ends - now() < 2 * 86400 ? ends : 0;
+  }
+
+  function cookieAlert(entry) {
+    const names = cookieless(entry);
+    if (!names.length) return null;
+    return alertBox('bad', 'Action required: ' + names.join(', ') + (names.length === 1 ? ' has' : ' have') + ' no booster cookie',
+      'Without one the bot cannot use the auction house from its island, and it cannot buy one by itself either: the bazaar needs the cookie too. '
+      + 'Buy a booster cookie in the game and eat it. From then on the bot gets the next one before it runs out.');
+  }
+
   function accountAlerts(entry) {
     const who = entry.label;
     const mine = { instance: entry.id };
     const alerts = [];
+    const cookie = cookieAlert(entry);
+    if (cookie) alerts.push(cookie);
     const held = holdAlert(entry);
     if (held) alerts.push(held);
     if (entry.login) {
@@ -656,12 +677,13 @@
       if (entry.state !== 'online' && entry.detail) parts.push(entry.detail);
       if (flip.seconds >= 1) parts.push('flipped ' + fmt.dur(flip.seconds) + ' today');
       if (entry.next_restart_at) parts.push(h('span', null, 'restart in ', h('span', { dataset: { until: entry.next_restart_at }, text: fmt.dur(entry.next_restart_at - now()) })));
+      if (cookieSoon(entry)) parts.push(h('span', null, 'cookie ends in ', h('span', { dataset: { until: cookieSoon(entry) }, text: fmt.dur(cookieSoon(entry) - now()) })));
       parts.forEach((part, index) => { if (index) meta.append(' \u00b7 '); meta.append(part); });
       return h('div', { class: 'list-item account-row' },
         h('button', { type: 'button', class: 'account-open', title: 'Show ' + entry.label + ' alone', onclick: () => chooseAccount(entry.id) },
           face(entry, 'lg'),
           h('span', { class: 'account-who' }, h('span', { class: 'account-name' }, h('span', { class: 'truncate', text: entry.label }), badge(label, kind, dot),
-            entry.hold ? badge('On hold', 'info') : null), meta)),
+            cookieless(entry).length ? badge('Action required', 'bad') : null, entry.hold ? badge('On hold', 'info') : null), meta)),
         figure(entry.money ? fmt.coins(entry.money.total) : '\u2013', 'worth',
           entry.money ? fmt.int(entry.money.total) + ' coins: the purse plus everything on the auction house' : 'Shown once the account has joined SkyBlock'),
         figure(flip.profit === null ? '\u2013' : signedCoins(flip.profit), 'today',
@@ -684,7 +706,7 @@
   function mountFleet(view) {
     const d = S.data, totals = d.totals || {}, stats = totals.stats, money = totals.money;
     if (view.dataset.kind !== 'fleet') { fill(view); view.dataset.kind = 'fleet'; }
-    keyed(view, 'alerts', [d.liquidation, instances().map((entry) => [entry.id, entry.label, entry.state, entry.detail, entry.login, entry.halted_reason, entry.cofl, entry.problems, entry.hold])], () => {
+    keyed(view, 'alerts', [d.liquidation, instances().map((entry) => [entry.id, entry.label, entry.state, entry.detail, entry.login, entry.halted_reason, entry.cofl, entry.problems, entry.hold, cookieless(entry)])], () => {
       const box = h('div', { class: 'stack' });
       const selling = liquidationAlert();
       if (selling) box.append(selling);
@@ -697,7 +719,7 @@
     if (money && Date.now() - S.flip.at > 30000) loadFlipping();
     keyed(view, 'flipping', money ? [S.flip.at, S.flip.span] : null, () => (money ? flippingCard() : h('div', { hidden: true })));
     keyed(view, 'today', stats ? [stats.today, stats.profit && stats.profit.today] : null, () => (stats ? todayLine(stats) : h('div', { hidden: true })));
-    keyed(view, 'accounts', instances().map((entry) => [entry.id, entry.label, entry.head, entry.state, entry.detail, entry.paused, entry.next_restart_at, entry.money, entry.hold,
+    keyed(view, 'accounts', instances().map((entry) => [entry.id, entry.label, entry.head, entry.state, entry.detail, entry.paused, entry.next_restart_at, entry.money, entry.hold, entry.cookies,
       entry.flip && [Math.floor(entry.flip.seconds / 60), entry.flip.profit, entry.flip.per_hour]]), accountsCard);
     keyed(view, 'latest', stats ? stats.recent : null, () => recentCard(stats ? stats.recent : [], false));
   }
@@ -709,8 +731,10 @@
 
     // alerts
     keyed(view, 'alerts', [st.state, st.login, st.halted_reason, st.outdated, st.paused_until, st.problems, st.web && st.web.error, stats.cofl.linked, stats.cofl.logins, st.resume_at, d.download, d.liquidation,
-      Boolean(current() && current().hold)], () => {
+      Boolean(current() && current().hold), cookieless(current())], () => {
       const box = h('div', { class: 'stack' });
+      const cookie = cookieAlert(current());
+      if (cookie) box.append(cookie);
       const selling = liquidationAlert() || holdAlert(current());
       if (selling) box.append(selling);
       if (st.login) {
@@ -752,7 +776,8 @@
     // hero
     const names = st.logged_in.length ? st.logged_in : st.accounts;
     const held = Boolean(current() && current().hold);       // on hold it buys nothing (a liquidation)
-    keyed(view, 'hero', [st.state, names, st.tpm_version, st.online_since, st.next_restart_at, st.detail, st.restart_every, st.paused, held], () => {
+    const noCookie = cookieless(current()).length > 0, cookieEnds = cookieSoon(current());
+    keyed(view, 'hero', [st.state, names, st.tpm_version, st.online_since, st.next_restart_at, st.detail, st.restart_every, st.paused, held, noCookie, cookieEnds], () => {
       const [label, kind, dot] = STATE_BADGES[st.state] || [st.state, '', true];
       const head = names.length === 1 && IGN.test(names[0]) ? h('img', { src: 'https://mc-heads.net/head/' + names[0] + '/96', alt: '', referrerPolicy: 'no-referrer' }) : icon('user');
       const meta = [];
@@ -760,6 +785,7 @@
       if (st.state === 'online' && st.online_since) meta.push(h('span', null, 'online for ', h('span', { dataset: { since: st.online_since }, text: fmt.dur(now() - st.online_since) })));
       if (st.next_restart_at) meta.push(h('span', null, 'planned restart in ', h('span', { dataset: { until: st.next_restart_at }, text: fmt.dur(st.next_restart_at - now()) })));
       else if (st.tpm_pid && !st.restart_every) meta.push('planned restarts off');
+      if (cookieEnds) meta.push(h('span', null, 'cookie ends in ', h('span', { dataset: { until: cookieEnds }, text: fmt.dur(cookieEnds - now()) })));
       const metaLine = h('div', { class: 'hero-meta' });
       meta.forEach((part, index) => { if (index) metaLine.append(' · '); metaLine.append(part); });
       const pauseButton = button('Pause', { variant: 'outline', icon: 'pause' });
@@ -776,7 +802,7 @@
       return h('section', { class: 'card' }, h('div', { class: 'card-content' }, h('div', { class: 'hero' },
         h('div', { class: 'avatar' }, head),
         h('div', { class: 'hero-text' }, h('div', { class: 'hero-name' }, names.length ? names.join(', ') : 'TPM', badge(label, kind, dot),
-          held ? badge('On hold', 'info') : null), metaLine),
+          noCookie ? badge('Action required', 'bad') : null, held ? badge('On hold', 'info') : null), metaLine),
         actions)));
     });
 
