@@ -661,6 +661,7 @@ test('an account says where it is in the game: its island, the hub, a lobby, lim
 
 test('the Coflnet page says what became of the flips of the last hour, and why none was bought', async () => {
     await withDashboard('one', {}, async (dashboard) => {
+        await dashboard.open('Settings');
         await dashboard.open('Coflnet');
         const state = JSON.parse(JSON.stringify(ANSWERS.one['/api/state']));
         const card = () => Array.from(dashboard.document.querySelectorAll('.card')).find((box) => box.textContent.includes('Flips in the last'));
