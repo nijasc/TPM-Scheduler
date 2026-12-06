@@ -305,6 +305,16 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(settings.adopt_new_defaults(self.path), [])
         self.assertEqual(json.loads(self.path.read_text()), {"restart_every": "1h"})
 
+    def test_the_limit_for_tpms_memory_is_a_number_of_megabytes(self):
+        self.assertEqual(settings.Settings()["memory_limit"], 1500)
+        for good, kept in ((0, 0), ("0", 0), (300, 300), ("2048", 2048), (1000000, 1000000)):
+            self.assertEqual(settings.normalize("memory_limit", good), kept)
+        for bad in (-1, "lots", 1.5, 1000001, None, True):
+            with self.assertRaises(settings.SettingError, msg=repr(bad)):
+                settings.normalize("memory_limit", bad)
+        self.assertTrue(settings.SPECS["memory_limit"].web and settings.SPECS["idle_timeout"].web)       # both are in the dashboard's form
+        self.assertEqual(settings.Settings().idle_timeout, 900)
+
     def test_minimums_apply_outside_test_mode(self):
         with support.env(NIJASC_TPM_TEST_MODE=None):
             with self.assertRaises(settings.SettingError):
@@ -1305,6 +1315,28 @@ class NetworkVerdictTests(unittest.TestCase):
         self.assertIn("Nothing is holding", verdict["summary"])
         self.assertEqual(verdict["areas"]["connection"]["value"], "35 ms")
         self.assertEqual(verdict["areas"]["server"]["value"], "20.0 TPS")
+
+    def test_the_memory_a_process_holds_and_the_limit_for_it(self):
+        from unittest import mock
+
+        held = netstat.process_memory(os.getpid())
+        self.assertTrue(1024 * 1024 < held < 4 * 1024 ** 3, held)               # this test-suite: more than a megabyte, less than four gigabytes
+        self.assertIsNone(netstat.process_memory(2 ** 22 + 12345))               # a process that is not there
+        self.assertGreater(netstat.machine_memory(), 64 * 1024 * 1024)
+        megabyte = netstat.MEGABYTE
+        # the setting, and never more than half of what the machine has
+        for machine, setting, expected in ((32 * 1024 * megabyte, 1500, 1500 * megabyte), (2048 * megabyte, 1500, 1024 * megabyte),
+                                           (1024 * megabyte, 1500, 512 * megabyte), (1024 * megabyte, 300, 300 * megabyte),
+                                           (None, 1500, 1500 * megabyte), (1024 * megabyte, 0, 0), (None, 0, 0), (1024 * megabyte, -5, 0)):
+            with mock.patch.object(netstat, "machine_memory", return_value=machine):
+                self.assertEqual(netstat.memory_limit(setting), expected, (machine, setting))
+        with mock.patch.object(netstat.os, "sysconf", side_effect=ValueError("unknown")):
+            self.assertIsNone(netstat.machine_memory())
+            self.assertIsNone(netstat.process_memory(os.getpid()))
+        # what the machine's tile says: with the memory where it is known
+        self.assertIn("TPM uses 12% of a CPU core, 310 MB of memory, load 0.20 per core", self.verdict(mem=310.4)["areas"]["client"]["text"])
+        self.assertNotIn("memory", self.verdict()["areas"]["client"]["text"])
+        self.assertEqual(self.verdict(mem=5000)["areas"]["client"]["status"], "good")       # memory alone holds nothing back
 
     def test_each_area_can_be_the_bottleneck(self):
         cases = {"connection": dict(hypixel=210), "server": dict(tps=15.5), "client": dict(lag=80),

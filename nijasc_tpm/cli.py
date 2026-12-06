@@ -448,6 +448,7 @@ def cmd_status(args: argparse.Namespace, paths: Paths, ui: UI) -> int:
     if isinstance(last, dict):
         what = {"scheduled": "planned restart", "manual": "restart on request", "exit": "TPM stopped by itself",
                 "kicked": "kicked from Hypixel", "stalled": "TPM froze", "idle": "restarted because it could not flip",
+                "memory": "restarted because its memory grew",
                 "startup-timeout": "login took too long",
                 "pause": "paused", "spawn-failed": "TPM could not be started",
                 "outdated": "TPM is too old for Hypixel"}.get(str(last.get("kind")), str(last.get("kind")))

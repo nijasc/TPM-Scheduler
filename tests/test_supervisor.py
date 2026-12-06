@@ -644,6 +644,10 @@ class NetworkTests(Base):
                 sample = next(sample for sample in sup.net.recent if sample["tps"])
                 self.assertEqual((sample["tps"], sample["lag"], sample["buy"]), (19.75, 6.0, 91.0))
                 await wait_for(lambda: any(sample["cpu"] is not None for sample in sup.net.recent), 10, "CPU use")
+                # the memory TPM holds, in MB: the stand-in is a small program, and it is not nothing
+                held = [sample["mem"] for sample in sup.net.recent if sample["mem"] is not None]
+                self.assertTrue(held and all(1 < value < 500 for value in held), held)
+                self.assertIn("MB of memory", sup.network_view()["verdict"]["areas"]["client"]["text"])
                 self.assertTrue(all(sample["hypixel"] is not None for sample in sup.net.recent))
                 view = sup.network_view()
                 self.assertTrue(view["enabled"])
@@ -895,6 +899,42 @@ class GuardTests(Base):
                 await running.state(sup_mod.ONLINE)
                 instance_reasons.append(running.sup.primary._idle_for_a_reason())
         self.assertEqual(instance_reasons, [False, False, False])
+
+    async def test_a_tpm_whose_memory_passed_the_limit_is_restarted_once_it_ran_for_an_hour(self):
+        # 1 MB: any program holds more. "An hour" is two seconds here.
+        flipping = "try:Notch; in:Notch; logmc:[TPM] Flipping Notch on; chat"
+        paths = self.configure(flipping, settings={"memory_limit": 1})
+        with self.assertLogs("nijasc_tpm", level="WARNING") as logged:
+            async with RunningSupervisor(paths, guard_every=2.0) as running:
+                sup = running.sup
+                await running.state(sup_mod.ONLINE)
+                started = time.monotonic()
+                await asyncio.sleep(1.2)
+                self.assertEqual(sup.stats["starts"], 1)                 # over the limit from the first moment, and left alone
+                await running.starts(2, timeout=8)
+                self.assertGreaterEqual(time.monotonic() - started, 1.5)
+                self.assertEqual(sup.last_end["kind"], "memory")
+                self.assertEqual((sup.stats["crashes"], sup.stats["planned_restarts"], sup.primary.failures), (0, 0, 0))
+                await running.state(sup_mod.ONLINE)
+                titles = await self.titles(3)
+        self.assertEqual(titles[:3], ["🟢 Online", "📈 TPM used a lot of memory", "🟢 Back online"])
+        said = [request["body"]["embeds"][0]["description"] for request in self.discord.requests if request.get("body")][1]
+        self.assertRegex(said, r"^TPM held \d+ MB of memory after \ds of running; the limit is 1 MB\.")
+        self.assertTrue(any("MB of memory after" in line and "the limit is 1 MB" in line for line in logged.output))
+
+    async def test_memory_that_is_within_the_limit_or_has_none_sets_nothing_off(self):
+        flipping = "try:Notch; in:Notch; logmc:[TPM] Flipping Notch on; chat"
+        for what, settings, tunables in (
+            ("a limit far above", {"memory_limit": 100000}, {"guard_every": 0.5}),
+            ("no limit", {"memory_limit": 0}, {"guard_every": 0.5}),
+            ("the limit that is the default", {}, {"guard_every": 0.5}),
+            ("over the limit, and not running for an hour yet", {"memory_limit": 1}, {}),
+        ):
+            paths = self.configure(flipping, settings=settings)
+            async with RunningSupervisor(paths, **tunables) as running:
+                await running.state(sup_mod.ONLINE)
+                await asyncio.sleep(2.2)
+                self.assertEqual(running.sup.stats["starts"], 1, what)
 
     async def test_what_does_not_set_it_off(self):
         for what, scenario, settings, tpm in (

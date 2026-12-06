@@ -291,6 +291,12 @@ def not_flipping(ctx: Context, *, idle_for: float, again_after: float) -> Messag
     return Message(_embed(ctx, "💤 TPM was not flipping", text, ORANGE))
 
 
+def memory_high(ctx: Context, *, held: int, limit: int, uptime: float) -> Message:
+    text = ("TPM held {:,} MB of memory after {} of running; the limit is {:,} MB. Memory that only grows is "
+            "given back by a restart. Restarting it now.").format(held, format_duration(uptime), limit)
+    return Message(_embed(ctx, "📈 TPM used a lot of memory", text, ORANGE))
+
+
 def updated(ctx: Context, *, old: str, new: str) -> Message:
     text = "Downloaded TPM **%s**%s." % (new, " (was %s)" % old if old else "")
     return Message(_embed(ctx, "⬆️ TPM updated", text, BLURPLE, thumbnail=False))

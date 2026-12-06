@@ -1321,6 +1321,11 @@ class Instance:
         # looked for. Not with autoRotate, where an account that rests is exactly that.
         idle_timeout = 0.0 if rotating else settings.idle_timeout
         idle_since: Optional[float] = None
+        # A TPM whose memory only grows (a leak) was given a fresh start every hour, like every
+        # other. Now it gets one when it holds more than the limit, and has run for as long
+        # as the hour that used to be: a limit that is too low for a healthy TPM then costs
+        # no more restarts than there were before.
+        memory_limit = netstat.memory_limit(float(settings["memory_limit"]))
         self._set_state(STARTING, "TPM %s" % self.tpm_version if self.tpm_version else "")
         self.log.info("started TPM %s (process %d)", self.tpm_version, self._proc.pid)  # type: ignore[union-attr]
 
@@ -1381,8 +1386,15 @@ class Instance:
                     break
             else:
                 idle_since = None
+            if memory_limit and now - started >= self.guard_every:
+                held = netstat.process_memory(self._proc.pid) if self._proc is not None else None
+                if held is not None and held > memory_limit:
+                    end = RunEnd("memory", "%d:%d" % (held, memory_limit))
+                    break
 
             deadlines = [30.0]
+            if memory_limit and now - started < self.guard_every:
+                deadlines.append(started + self.guard_every - now)
             if idle_since is not None:
                 deadlines.append(self._guard_due(idle_since + idle_timeout) - now)
             if cycle_deadline is not None:
@@ -1483,6 +1495,15 @@ class Instance:
             self._announce = "not flipping"
             self.log.warning("TPM was online and could not flip for %s; restarting it", end.detail)
             self._notify(messages.not_flipping(ctx, idle_for=settings.idle_timeout, again_after=self.guard_every))
+            return
+
+        if kind == "memory":
+            held, limit = (int(part) for part in end.detail.split(":"))
+            self._guard_restart_at = time.monotonic()
+            self._announce = "not flipping"
+            self.log.warning("TPM held %d MB of memory after %s (the limit is %d MB); restarting it",
+                             held // netstat.MEGABYTE, format_duration(end.uptime), limit // netstat.MEGABYTE)
+            self._notify(messages.memory_high(ctx, held=held // netstat.MEGABYTE, limit=limit // netstat.MEGABYTE, uptime=end.uptime))
             return
 
         if kind == "needs-setup":

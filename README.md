@@ -502,7 +502,7 @@ over as well.
 | --- | --- | --- |
 | Ping to Hypixel | A Minecraft server-list ping to `mc.hypixel.net` every 30 seconds, the same one a Minecraft client sends for its server list | The connection |
 | Server speed (TPS) | TPM compares the server's tick counter with real time and reports it every half minute. Needs the TPM built from this repository | Hypixel's server |
-| TPM timer lag, CPU use, load | TPM reports how late its own timers fire; the scheduler reads TPM's CPU time and the machine's load | This machine |
+| TPM timer lag, CPU use, memory, load | TPM reports how late its own timers fire; the scheduler reads TPM's CPU time, the memory it holds and the machine's load | This machine |
 | Coflnet | The time to open a secure connection to `sky.coflnet.com`; and, every ten minutes while one account is online, Coflnet's own answers to `/cofl ping` and `/cofl delay` (they appear in the console) | Coflnet |
 | Buy speed | TPM's "Auction bought in … ms" lines | All of it together |
 
@@ -510,6 +510,8 @@ The verdict looks at the last ten minutes and uses the middle value of each meas
 spike does not change it. Its limits are rules of thumb: a ping under 70 ms, 19.5 TPS or more,
 timers less than 15 ms late and flips arriving within 80 ms without a Coflnet delay count as
 good. Coflnet's free flip finder always counts as the bottleneck, because it gets flips later.
+Memory holds nothing back and has no rating; its chart is there to show a line that only
+climbs (see [planned restarts](#planned-restarts)).
 `nijasc-tpm config set network_checks false` stops the checks of Hypixel and Coflnet.
 
 ### Screenshots
@@ -738,6 +740,7 @@ TPM only says what is going on through what it prints, so nijasc-tpm reads every
 | Login never completes | No "logged in" within `startup_timeout` (TPM prints nothing when a login is refused) | Restart, with a warning that grows louder if it keeps happening |
 | TPM freezes | Nothing printed, and TPM's own log untouched, for `stall_timeout` | Restart |
 | Online, but not flipping | TPM says whenever it starts or stops being able to flip (on its island and connected to Coflnet). Not able to for `idle_timeout`, and neither on hold nor without a booster cookie | Restart, and an alert. If that does not help, again at most once an hour |
+| TPM's memory grows | The memory its process holds is read every half minute. More than `memory_limit` (or than half of the machine's memory) once it has run for an hour | Restart, and an alert with both numbers |
 | Hypixel wants a newer Minecraft | Hypixel's own line `You must be using Minecraft Version … or later to play SkyBlock!` (TPM is sent back to the lobby again and again while still looking "online") | TPM is stopped, because restarting cannot fix it. One alert. Every 30 minutes nijasc-tpm looks for a new TPM release and starts it by itself; `resume` tries again at once |
 | Microsoft sign-in needed | The sign-in library's two exact lines | Code shown in `status`, the dashboard and Discord. A new code replaces the old message instead of pinging again |
 | Coflnet not linked | Coflnet's own `Please click … to login` line | The link becomes a button on the dashboard. Only Coflnet's own sign-in page is ever offered. While the link is out the bot asks Coflnet whether somebody signed in, and has the account verified once somebody did |
@@ -767,10 +770,15 @@ looked for instead, and a restart follows when one is found:
   not connected to Coflnet. A bot that is on hold (a [liquidation](#liquidate)) or has no
   [booster cookie](#the-booster-cookie) does not flip for a reason a restart cannot change,
   and is left alone.
+- **TPM's memory grows** past `memory_limit` (1500 MB, and never more than half of what the
+  machine has): a program that leaks memory gets it back only by starting anew. The Network
+  tab draws the memory TPM holds over the last two hours or the last day, so a line that only
+  climbs can be seen long before it matters.
 
-A restart for the second reason happens at most once an hour for one account. If it does not
-cure anything, the bot is therefore never restarted more often than it used to be for no
-reason at all.
+A restart for the second reason happens at most once an hour for one account, and for the
+third only when TPM has run for an hour. If neither cures anything (or a limit is set lower
+than what a healthy TPM needs), the bot is therefore never restarted more often than it used
+to be for no reason at all.
 
 An installation that was set to one hour, which is what every installation was unless somebody
 changed it, is moved to six hours once when this version first starts; the log says so. To
@@ -823,6 +831,7 @@ Times are written like `30s`, `5m`, `1h`, `1h30m`, or `off`.
 | `startup_timeout` | `5m` | Restart if TPM has not logged in after this long |
 | `stall_timeout` | `20m` | Restart if TPM prints nothing for this long while online |
 | `idle_timeout` | `15m` | Restart if TPM is online but cannot flip for this long (not on its island, or not connected to Coflnet). At most once an hour. See [planned restarts](#planned-restarts) |
+| `memory_limit` | `1500` | Restart TPM when it holds more memory than this, in MB, or more than half of the machine's memory, whichever is less. Looked at once TPM has run for an hour. `0` = no limit |
 | `kick_restart_delay` | `1m` | Wait before reconnecting after a kick |
 | `other_location_delay` | `10m` | Stay offline when you log in elsewhere |
 | `max_backoff` | `5m` | Longest wait between retries when TPM keeps failing |

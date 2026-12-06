@@ -2213,6 +2213,8 @@
     { key: 'cofl', title: 'Connection to Coflnet', unit: 'ms', digits: 0, help: 'Time to open a secure connection to Coflnet.' },
     { key: 'lag', title: 'TPM timer lag', unit: 'ms', digits: 0, help: 'How late TPM\'s own timers fire. High when the machine is too busy.' },
     { key: 'cpu', title: 'TPM CPU use', unit: '%', digits: 0, help: 'Share of one CPU core that TPM uses.' },
+    { key: 'mem', title: 'TPM memory', unit: 'MB', digits: 0, help: 'Memory TPM holds. A line that only climbs is a leak: TPM is restarted when it passes the limit in the settings.' },
+    { key: 'load', title: 'Machine load', unit: 'per core', digits: 2, help: 'What this machine has to do, per CPU core. Above 1 there is more work than it can do at once.' },
     { key: 'buy', title: 'Buy speed', unit: 'ms', digits: 0, help: 'From opening an auction to the purchase, as TPM reports it.' },
   ];
 
@@ -3587,6 +3589,7 @@
     webhook_url: 'Alert webhook', webhook_username: 'Alert sender name', webhook_avatar_url: 'Alert sender picture',
     ping_on_alert: 'Mention me when it matters', notify_scheduled_restarts: 'Announce planned restarts',
     startup_timeout: 'Give up on a login after', stall_timeout: 'Restart when silent for', idle_timeout: 'Restart when not flipping for',
+    memory_limit: 'Restart when TPM holds more than (MB)',
     kick_restart_delay: 'Reconnect after a kick in', other_location_delay: 'Stay offline when I log in elsewhere',
     max_backoff: 'Longest wait between retries', stop_timeout: 'Time TPM gets to stop', tpm_log_retention_days: 'Keep TPM\'s dated logs (days)',
     check_for_updates: 'Look for nijasc-tpm updates', network_checks: 'Measure the connection',

@@ -56,7 +56,8 @@ _RE_COFL_PING = re.compile(r"^\[Coflnet\]:?.*The time to receive flips is estima
 _RE_COFL_DELAY = re.compile(r"^\[Coflnet\]:?.*You are currently delayed by (\d{1,4}(?:\.\d{1,3})?)s")
 _COFL_NO_DELAY = "You are currently not delayed at all"
 
-FIELDS = ("hypixel", "cofl", "load", "cpu", "tps", "lag", "buy", "cofl_ping", "cofl_delay")
+FIELDS = ("hypixel", "cofl", "load", "cpu", "mem", "tps", "lag", "buy", "cofl_ping", "cofl_delay")
+MEGABYTE = 1024 * 1024
 
 
 class NetError(Exception):
@@ -166,6 +167,36 @@ def process_cpu_seconds(pid: int) -> Optional[float]:
         return None
 
 
+def process_memory(pid: int) -> Optional[int]:
+    """The memory a process holds at this moment (what of it is really in the machine's
+    memory, its "resident set"), in bytes. None where that cannot be read."""
+    try:
+        with open("/proc/%d/statm" % pid, "rb") as handle:
+            return int(handle.read().split()[1]) * int(os.sysconf("SC_PAGE_SIZE"))
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def machine_memory() -> Optional[int]:
+    """How much memory this machine has, in bytes. None where it does not say."""
+    try:
+        total = int(os.sysconf("SC_PHYS_PAGES")) * int(os.sysconf("SC_PAGE_SIZE"))
+    except (OSError, ValueError, AttributeError):
+        return None
+    return total if total > 0 else None
+
+
+def memory_limit(megabytes: float) -> int:
+    """The memory a TPM may hold before it is restarted, in bytes: what the setting says, and
+    never more than half of what the machine has (on a small server the kernel would end
+    TPM, or something else, long before a limit that suits a large one). 0: no limit."""
+    if megabytes <= 0:
+        return 0
+    limit = int(megabytes * MEGABYTE)
+    machine = machine_memory()
+    return min(limit, machine // 2) if machine else limit
+
+
 def load_per_core() -> Optional[float]:
     try:
         return os.getloadavg()[0] / float(os.cpu_count() or 1)
@@ -246,7 +277,7 @@ def assess(samples: Sequence[Dict[str, Any]], *, plan: str = "", failures: int =
         areas["server"] = {"status": status, "value": "%.1f TPS" % tps, "text": text}
         cost["server"] = max(0.0, 1000.0 / max(tps, 1.0) - 50.0) * 2
 
-    load, cpu, lag = med("load"), med("cpu"), med("lag")
+    load, cpu, lag, mem = med("load"), med("cpu"), med("lag"), med("mem")
     levels = [_level(load, 0.8, 1.2), _level(cpu, 70, 95), _level(lag, 15, 50)]
     status = _worst(levels)
     parts = []
@@ -254,6 +285,8 @@ def assess(samples: Sequence[Dict[str, Any]], *, plan: str = "", failures: int =
         parts.append("TPM's timers run %s late" % _ms(lag))
     if cpu is not None:
         parts.append("TPM uses %d%% of a CPU core" % round(cpu))
+    if mem is not None:
+        parts.append("%d MB of memory" % round(mem))
     if load is not None:
         parts.append("load %.2f per core" % load)
     text = {GOOD: "This machine keeps up easily.", FAIR: "This machine is fairly busy.",
@@ -400,6 +433,9 @@ class Monitor:
             self._cpu = (pid, used, now)
         else:
             self._cpu = None
+        held = process_memory(pid) if pid else None
+        if held is not None:
+            entry["mem"] = round(held / MEGABYTE, 1)
 
         pending, self._pending = self._pending, {"tps": [], "lag": [], "buy": []}
         if pending["tps"]:

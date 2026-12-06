@@ -78,6 +78,10 @@ SPECS: "OrderedDict[str, Spec]" = OrderedDict(
         ("idle_timeout", Spec("15m", "duration",
             "Restart TPM if it is online but cannot flip for this long: not on its island, or not "
             "connected to Coflnet. At most once an hour. 'off' disables.", minimum=120)),
+        ("memory_limit", Spec(1500, "int",
+            "Restart TPM when it holds more memory than this, in MB, or more than half of this "
+            "machine's memory, whichever is less. Looked at once TPM has run for an hour. "
+            "0 = no limit.", minimum=0, maximum=1000000)),
         ("kick_restart_delay", Spec("1m", "duration",
             "How long to wait before reconnecting after a kick.")),
         ("other_location_delay", Spec("10m", "duration",
