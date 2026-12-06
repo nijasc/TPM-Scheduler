@@ -14,53 +14,22 @@ Risk: how much can go wrong for the account or the coins if the feature has a bu
 
 | # | Idea | Effort | Risk |
 | --- | --- | --- | --- |
-| 1 | [Make the browser check strict, and let it press things](#1-make-the-browser-check-strict-and-let-it-press-things) | S | none |
-| 2 | [Record the real menus, once](#2-record-the-real-menus-once) | S | none |
-| 13 | [Tell flips from coins you moved yourself](#13-tell-flips-from-coins-you-moved-yourself) | M | none |
-| 8 | [Say why no flips arrive](#8-say-why-no-flips-arrive) | S | none |
-| 16 | [A second factor for the login](#16-a-second-factor-for-the-login) | M | none |
+| 10 | [Tell flips from coins you moved yourself](#10-tell-flips-from-coins-you-moved-yourself) | M | none |
+| 35 | [Restart less often](#35-restart-less-often) | S | low |
+| 33 | [Say how old a number is](#33-say-how-old-a-number-is) | S | none |
+| 31 | [The packager and three unused packages](#31-the-packager-and-three-unused-packages) | S | low |
+| 13 | [A second factor for the login](#13-a-second-factor-for-the-login) | M | none |
 
-The first two are about trust in what is already there: the pages are looked at in a real
-browser now, but only as warnings and without pressing anything, and everything the bot clicks
-through is still checked against menus written from memory. The third makes the two numbers
-you look at most, profit and profit per hour, mean flips and nothing else. "Say why no flips
-arrive" is small and answers the question the dashboard gets asked most. The second factor
-matters because the dashboard can sell items and move Coflnet plans, and is reachable from the
-internet.
+The first makes the two numbers you look at most, profit and profit per hour, mean flips and
+nothing else. The second is the cheapest two percent of flipping time there is to be had. The
+third keeps a number from looking current when its bot went away hours ago. The fourth closes
+the one part of a release that no lock file names. The last matters because the dashboard can
+sell items and move Coflnet plans, and is reachable from the internet: a passkey signs in now,
+but the password alone still does too.
 
 ## Trust in what is there
 
-### 1. Make the browser check strict, and let it press things
-
-Every page is opened in Chromium before a release now and its layout measured (nothing out of
-the screen, no text cut off or squeezed, no label outside its chart, no control on top of text
-or of another control), and its pictures are kept on the branch `dashboard-pages`. Looking at
-those pictures once found some thirty faults the measuring had missed; the measuring was taught
-the kinds it can know, the rest needs eyes. What it finds is a warning; once a few releases
-went by without a false alarm it should fail the build. And it only looks: pressing through
-the flows there (set-up, selling out, a reset) would catch what a page looks like after
-something happened.
-
-Effort S. No risk.
-
-### 2. Record the real menus, once
-
-`/nt record` exists, and `tpm/test/menus/` holds one example written by hand. The step that
-makes it worth something is yours and takes ten minutes: switch recording on (`/nt record on`),
-let the bot list, sell, collect and relist once, and copy the files from `SavedData/menus/` into
-`tpm/test/menus/`. From then on every release is checked against what Hypixel really sends.
-
-The menus that matter: Auction House, Manage Auctions, Create BIN Auction, BIN Auction View
-(somebody else's, your own running one, your own expired one, your own sold one with its
-"Collect" button), Confirm Purchase, Auction View with the bid button and one that has ended
-with something to claim, Your Bids (with and without "Claim All"), the profile menu and the
-SkyBlock menu with the cookie. Collecting and claiming (the Items tab, selling out) click
-through the last few of these, and those are the ones written purely from memory.
-
-Effort S. No risk: recording only reads. Read the files before committing them; other players'
-names are in the lore.
-
-### 3. Stop a broken build before it is merged
+### 1. Stop a broken build before it is merged
 
 A release without the TPM program can no longer happen: the release workflow builds and checks
 TPM first and releases nothing unless that worked, and nijasc-tpm skips a release without TPM.
@@ -73,7 +42,7 @@ setting of the repository, not something a commit can do.
 
 Effort S.
 
-### 4. Try a new TPM before trusting it
+### 2. Try a new TPM before trusting it
 
 After an update, watch the new TPM for a quarter of an hour. If it crashes repeatedly or never
 reaches SkyBlock, go back to the version that ran before and say so on Discord. The scheduler
@@ -83,14 +52,14 @@ Effort M.
 
 ## Items and selling
 
-### 5. "Never sell this" from the inventory
+### 3. "Never sell this" from the inventory
 
 `sellInventoryKeep` is a list in the TPM config. Make it a press: hold an item in the inventory
 grid, choose "keep", and its tag goes onto the list; the item gets a small lock. And the reverse.
 
 Effort S.
 
-### 6. Show the price a cut would stop at
+### 4. Show the price a cut would stop at
 
 The Cut button says the next price. Next to the cost, show the floor as well: the price at which
 the sale still covers the cost and every fee. An auction then says at a glance how much room it
@@ -98,7 +67,7 @@ has left, without pressing anything.
 
 Effort S. The number is already worked out; it is not passed on.
 
-### 7. Stacks
+### 5. Stacks
 
 Stacks are never sold from the dashboard, because it is not certain whether Coflnet's price for
 a stack is for one item or for all of them. Find that out (compare with the price per piece from
@@ -109,16 +78,7 @@ why it is not done yet.
 
 ## Coflnet
 
-### 8. Say why no flips arrive
-
-"Your settings blocked 135 in the last minute" is in the console every minute and nobody reads
-it. Count those lines, and Coflnet's "skipped buying … because …" lines, and show them on the
-Coflnet page as one row: offered, blocked by your settings, skipped for the purse, bought. A bot
-that is online and buys nothing then explains itself.
-
-Effort S.
-
-### 9. Change Coflnet's settings from the dashboard
+### 6. Change Coflnet's settings from the dashboard
 
 The flip settings are shown now. Minimum profit, maximum cost and the finders could be changed
 there too (`/cofl set …`), and whole configs loaded by name. Presets follow from that: a careful
@@ -126,14 +86,14 @@ one for a small purse, another for the hours you are asleep.
 
 Effort M. Risk: low. Coflnet applies the same limits to whatever is sent.
 
-### 10. Switch a losing finder off where you see it
+### 7. Switch a losing finder off where you see it
 
 The Profit card lists what each finder earned. Next to a finder that lost coins over the last 30
-days, a button that switches it off on Coflnet, and one to switch it back on. Depends on idea 9.
+days, a button that switches it off on Coflnet, and one to switch it back on. Depends on idea 6.
 
-Effort S after 9.
+Effort S after 6.
 
-### 11. Warn before a plan or a slot ends
+### 8. Warn before a plan or a slot ends
 
 The Coflnet page can read when each plan, slot and license ends. Read it once a day by itself
 and say so on Discord three days before one ends, with the account it is on: a bot that drops
@@ -141,7 +101,7 @@ to the free flip finder overnight earns a fraction and looks fine on the dashboa
 
 Effort S. No risk: it only asks Coflnet what the page already asks.
 
-### 12. Sell out faster
+### 9. Sell out faster
 
 Selling out lists at Coflnet's price and waits for buyers. Give the plan an urgency: "by
 tomorrow" lowers every auction by a few percent every few hours, down to a floor you set (what
@@ -153,7 +113,7 @@ say what that costs before it starts.
 
 ## Money
 
-### 13. Tell flips from coins you moved yourself
+### 10. Tell flips from coins you moved yourself
 
 Profit is the worth at the end minus the worth at the start, so coins you put into the purse
 or take out of it count as profit or loss. The bot knows what it bought and sold, and what
@@ -163,7 +123,7 @@ it on the line of the worth and leave it out of profit and profit per hour.
 Effort M. No risk, it only reads. It needs care with the first minutes after a start, when
 sales that happened while the bot was away are collected.
 
-### 14. A spending limit
+### 11. A spending limit
 
 Stop buying when the purse falls below a floor, when a day's spending passes a limit, or when one
 flip would cost more than a share of the purse. Coflnet has part of this; a limit on the bot's
@@ -172,7 +132,7 @@ side also holds when Coflnet's settings are wrong or were reset, which happened 
 
 Effort S in TPM, plus three fields under TPM config. Risk: low, it only ever buys less.
 
-### 15. Bank: keep the purse at a set level
+### 12. Bank: keep the purse at a set level
 
 TPM already knows how to move coins to and from the bank. Use it: deposit what is above a ceiling
 (so that one mistake cannot cost everything), withdraw when the purse is below what the next
@@ -183,16 +143,18 @@ menu before confirming" guard the verification bid has.
 
 ## Access
 
-### 16. A second factor for the login
+### 13. A second factor for the login
 
 The dashboard can sell the inventory and cut prices, and it is reachable from the internet
-through the tunnel. One password protects it. Add a six-digit code from an authenticator app
-(TOTP): a QR code to scan under Settings, recovery codes, and the code is asked for after the
-password. It needs nothing but the standard library.
+through the tunnel. A passkey signs in without the password now, but the password alone still
+does too. Two ways to close that: a six-digit code from an authenticator app (TOTP) that is
+asked for after the password, or a switch "passkeys only" that takes the password out of the
+sign-in form once a passkey exists (the command line stays the way back in). Both need nothing
+but the standard library.
 
 Effort M. No risk to the bot; the risk is locking yourself out, which the command line can undo.
 
-### 17. Who is signed in
+### 14. Who is signed in
 
 A list of the browsers that are signed in (when, from where, which device) with "sign out" next
 to each and "sign out everywhere". Today a session ends when it expires or when you press the
@@ -200,7 +162,7 @@ button in that same browser.
 
 Effort S.
 
-### 18. A link that only shows
+### 15. A link that only shows
 
 A second, read-only password: everything is visible, nothing can be pressed. For a second
 screen on the wall, or for somebody who helps you with the settings. (Showing the profit around
@@ -211,7 +173,7 @@ Effort S.
 
 ## Telling you things
 
-### 19. A picture when something goes wrong
+### 16. A picture when something goes wrong
 
 Screenshots are kept every quarter of an hour. The ones worth having are from the moment
 before a kick, a purchase that failed, or a menu the bot did not expect. Keep one by itself at
@@ -219,7 +181,7 @@ those moments, mark it in the library, and link it from the Discord message abou
 
 Effort S. No risk: TPM writes its screen down anyway.
 
-### 20. The report as a weekly post
+### 17. The report as a weekly post
 
 The public report's numbers, once a week, as one Discord message to a webhook of its own:
 profit, per hour, flipping time, flips. Like the page, without names and with rounded coins,
@@ -227,14 +189,14 @@ so that it can go into a channel other people read.
 
 Effort S.
 
-### 21. A daily summary on Discord
+### 18. A daily summary on Discord
 
 At a set time: bought, sold, real profit, total worth, the best and the worst flip, anything that
 needed attention. One message instead of a stream. Everything it needs is counted already.
 
 Effort S.
 
-### 22. A word on Discord before the cookie ends
+### 19. A word on Discord before the cookie ends
 
 The dashboard says when a booster cookie ends within two days and asks for action when there
 is none, and the bot gets the next one while the last still runs. What is missing is a message
@@ -243,7 +205,7 @@ too small): the dashboard says it, but nobody may be looking.
 
 Effort S.
 
-### 23. What the bot did, in words
+### 20. What the bot did, in words
 
 The console is the bot's raw output. A second view of the same thing for people: one line per
 event, newest first ("bought Hyperion for 45M", "listed it for 60M", "cut Terminator to 1.9M",
@@ -252,7 +214,7 @@ not on the Overview.
 
 Effort M.
 
-### 24. An address for outside monitoring
+### 21. An address for outside monitoring
 
 A plain `/healthz` without login that says "running" or "needs attention" and nothing else, so
 that a service such as Uptime Kuma or healthchecks.io can call when the machine itself is gone,
@@ -262,7 +224,7 @@ Effort S. It must give away nothing but the one word.
 
 ## Bigger
 
-### 25. Measure the network once for all accounts
+### 22. Measure the network once for all accounts
 
 Every account checks the connection to Hypixel and to Coflnet by itself. With eight accounts
 that is eight times the same answer from the same machine. Measure once and share it; what
@@ -270,14 +232,14 @@ differs per account (its own ping in the game, Coflnet's delay for it) stays its
 
 Effort S.
 
-### 26. Take a reset back
+### 23. Take a reset back
 
 The danger zone deletes for good. Before it resets anything, keep what was there for a week
 and offer "undo" on the same page.
 
 Effort S.
 
-### 27. Split an old config with several names into accounts
+### 24. Split an old config with several names into accounts
 
 A config from before accounts existed may still hold several names in one TPM: they share one
 process, one console and one set of statistics, and a crash takes all of them down. Offer one
@@ -286,7 +248,7 @@ its saved login and its part of the settings, and leaves the first where it is.
 
 Effort S. Risk: low. Nothing is deleted before the new accounts have started once.
 
-### 28. A copy of what cannot be rebuilt
+### 25. A copy of what cannot be rebuilt
 
 The bot folder holds the config, the saved Microsoft login, the statistics, the worth history and
 the ledger of what each item cost. Write a dated archive of it once a day (without the TPM
@@ -295,7 +257,7 @@ program and the logs), keep the last seven, and offer the newest as a download u
 Effort S. The archive contains the login, so it must be written with the same rights as the
 folder and never leave the machine by itself.
 
-### 29. The Network charts show the period that is chosen
+### 26. The Network charts show the period that is chosen
 
 A line chart runs from its first measurement to its last. With "Last 2 hours" chosen and one
 measurement taken, both ends of the axis read the same minute and the chart is a dot at its
@@ -304,7 +266,7 @@ where its first values lie in it, and a gap in the measuring shows as a gap.
 
 Effort S. No risk.
 
-### 30. One way to write coins
+### 27. One way to write coins
 
 "900.0M" stands next to "900K" and "1.20B": below 10M a number has two decimals, above it one,
 whatever it needs. Three significant digits everywhere ("900M", "87.3M", "4.15M") would read
@@ -313,7 +275,7 @@ matter of what you want to see; the exact figure stays in the tooltip either way
 
 Effort S. No risk.
 
-### 31. Pin the build's actions to a commit, and let a bot move the pins
+### 28. Pin the build's actions to a commit, and let a bot move the pins
 
 The workflows name actions by major version (`actions/checkout@v7`). Whoever controls such
 a tag controls what runs, and the release job runs with the right to publish. Naming each
@@ -323,7 +285,7 @@ workflows are kept up to date, which is yours to decide.
 
 Effort S. No risk to accounts; a pin that is never updated is a maintenance cost.
 
-### 32. Pictures through the server
+### 29. Pictures through the server
 
 Skins come from mc-heads.net and item pictures from Coflnet, fetched by the browser: both see
 the address of whoever looks at the dashboard, together with account names and item tags.
@@ -332,7 +294,7 @@ The public report already draws its own faces for that reason.
 
 Effort M. No risk.
 
-### 33. Only answer to names the dashboard is known by
+### 30. Only answer to names the dashboard is known by
 
 The dashboard answers whatever `Host` a request names. A page on another site can abuse
 that to reach the sign-in of a dashboard that only listens on the machine itself (DNS
@@ -343,11 +305,107 @@ those who want it.
 
 Effort S. Risk: a wrong entry locks the owner out until it is fixed on the server.
 
+## From the reviews of December 2026
+
+Found by the reviews (security, the numbers, what slows buying, the pages' flows) and not built
+with the rest, each for a reason that is yours to weigh.
+
+### 31. The packager and three unused packages
+
+The program that turns `tpm/` into one file (`@yao-pkg/pkg`) is fetched by version with `npx`,
+and its own dependencies are resolved anew at every build: it is the one part of a release
+that no lock file names. And `tpm/package.json` lists `fs`, `path` and `readline`, which Node
+has built in; the packages of those names are never loaded, only installed. Put the packager
+into a lock file of its own and drop the three. Both change `package.json`, so the build makes
+a new lock file once.
+
+Effort S. Risk: a build that fails until the new lock file is in.
+
+### 32. Only let Coflnet type what it needs to
+
+Whatever Coflnet sends as "execute" is typed into the game as it is. That is how Coflnet
+opens auctions and runs its own commands, and it is also everything a Coflnet server that was
+taken over would need to make the bot run any command. On hold the bot buys nothing now,
+however an auction is opened. The next step is a list of what may be typed (`/cofl ...`,
+`/viewauction <id>`), with the rest written to the console instead.
+
+Effort S. Risk: a command Coflnet relies on that is not on the list stops working; it would
+show in the console.
+
+### 33. Say how old a number is
+
+Purse, auctions and total are shown the same way whether the bot wrote them a second ago or
+went offline yesterday; with several accounts the sum mixes both. The Items tab says "as of";
+the Overview does not. One line under the three tiles when something is not current: "Steve as
+of 14:32", "auctions not read yet".
+
+Effort S. No risk.
+
+### 34. Look at the bids only when there are some
+
+The upkeep opens "View Bids" four times an hour. The auction house's first menu already says
+whether there are bids at all, and the look at the auctions passes through it. Reading it there
+would cut the looks that take the bot from five or six an hour to about two.
+
+Effort S. Risk: low; the check of that button's words is one more thing written from memory
+until the menus are recorded.
+
+### 35. Restart less often
+
+A planned restart costs about a minute of flipping each time (the way back to the island and
+the start-up checks), which at one an hour is about 2% of the time: more than everything the
+dashboard's own looks take together. The default could be every six hours, with the restart
+kept for when something is wrong (a bot that says nothing, a memory that grows).
+
+Effort S. Risk: whatever the hourly restart was hiding shows up.
+
+### 36. What the bot was told not to list
+
+TPM has a list of items and finders it never lists by itself (`doNotRelist`). The upkeep's
+"sell what the bot bought" does not know that list and lists such an item at Coflnet's price.
+It should leave them where TPM leaves them, and the Items tab should say why they lie there.
+
+Effort S. Risk: none; it lists less than before.
+
+### 37. The same word for the same thing
+
+The reviews found the same thing under several names: the total is "Total", "worth" and "End
+value"; an account that is away is "Not online" or "Offline"; a hold is lifted by "Flip again"
+or "Buy again"; "Update" and "Update everything" do the same. "Profit" is the growth of the
+worth on one card and what sales earned on another. One pass over the words, and a short list
+of them in the README.
+
+Effort S. No risk.
+
+### 38. A root setup into somebody else's folder
+
+`nijasc-tpm setup --run-as NAME` as root takes that user's home folder for the bot. If the
+folder is a link the user made to an empty folder of root's, root hands that folder over. It
+needs a local user who plans for it; the fix is to refuse a home that is a link when root sets
+up for another user.
+
+Effort S. No risk.
+
 ---
 
 ## Built from the last list
 
 For the record, what was on this list before and exists now:
+
+- **Why no flips arrive**: the Coflnet page counts what became of the last hour's flips (sent,
+  blocked by your settings, bought, lost to somebody faster) and says what the numbers mean.
+- **Passkeys**: sign in with a fingerprint, a face or a security key; added with the password,
+  bound to the address they were made at.
+- **The real menus, with one switch**: the bot records the menus it opens for half an hour, and
+  the dashboard hands them out as one archive without anybody's name in it.
+- **The browser check is strict and presses things**: a layout finding fails the build, and
+  pages are looked at after something was pressed or went wrong.
+- **Where an account is**: its island, the hub, a lobby or limbo, read off its scoreboard.
+- **A second round of reviews** (security, every number, what slows buying, every flow of the
+  pages), each by an independent reading, and what they found fixed: an installer that could be
+  made to install somebody else's program, auctions counted twice in the total, a menu left
+  open that stopped all buying, bids claimed in a loop, a verification bid anybody in Coflnet's
+  chat could start, and an account switch that left the buttons on the wrong account.
 
 - **Real profit per flip**: what each sale earned after fees and cost, per day and per finder.
 - **Worth over time**: purse plus auctions as a line over 2, 30 or 90 days.
