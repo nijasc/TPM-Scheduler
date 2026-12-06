@@ -19,7 +19,7 @@ function coflnetAddress(address) {
     try {
         const url = new URL(String(address));
         const host = url.hostname.toLowerCase();
-        if (url.protocol !== 'wss:' && url.protocol !== 'ws:') return false;
+        if (url.protocol !== 'wss:') return false;        // never in the clear: the session id is in the address
         if (url.username || url.password) return false;
         return host === 'coflnet.com' || host.endsWith('.coflnet.com');
     } catch (e) {
@@ -92,11 +92,17 @@ class CoflWs {
         })
 
         websocket.on('message', (message) => {
-            const msg = this.parseMessage(message);
-            if (this.testMessage(msg)) {
-                logmc(consoleText(msg));
-            } else {
-                debug(`Blocked cofl message: ${noColorCodes(msg)}`);
+            //nijasc-tpm: whatever Coflnet sends, it is a message that could not be read and no
+            //more than that. Unguarded, one malformed frame ended the whole program.
+            try {
+                const msg = this.parseMessage(message);
+                if (this.testMessage(msg)) {
+                    logmc(consoleText(msg));
+                } else {
+                    debug(`Blocked cofl message: ${noColorCodes(msg)}`);
+                }
+            } catch (e) {
+                debug(`Could not read a message from Coflnet: ${e}`);
             }
         })
 

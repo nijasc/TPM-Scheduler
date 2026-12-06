@@ -8,9 +8,11 @@ const assert = require('node:assert');
 const { coflnetAddress, consoleText } = require('../TPM-bot/CoflWs.js');
 
 test('the session id is only sent to an address of Coflnet', () => {
-    for (const address of ['wss://sky.coflnet.com/modsocket', 'ws://sky-us.coflnet.com/modsocket', 'wss://SKY-US.Coflnet.com/modsocket', 'wss://coflnet.com/x']) {
+    for (const address of ['wss://sky.coflnet.com/modsocket', 'wss://sky-us.coflnet.com/modsocket', 'wss://SKY-US.Coflnet.com/modsocket', 'wss://coflnet.com/x']) {
         assert.strictEqual(coflnetAddress(address), true, address);
     }
+    // ... and never in the clear: the session id is part of the address
+    assert.strictEqual(coflnetAddress('ws://sky-us.coflnet.com/modsocket'), false);
     for (const address of ['wss://evil.example/modsocket', 'wss://sky.coflnet.com.evil.example/modsocket', 'wss://evilcoflnet.com/modsocket',
         'wss://sky.coflnet.com@evil.example/modsocket', 'wss://user:pass@sky.coflnet.com/modsocket', 'https://sky.coflnet.com/modsocket',
         'javascript:alert(1)', 'sky.coflnet.com/modsocket', '//sky.coflnet.com/modsocket', '', undefined, null, 5, 'wss://', 'wss://localhost/modsocket']) {

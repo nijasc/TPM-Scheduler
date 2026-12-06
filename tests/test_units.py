@@ -1779,8 +1779,17 @@ class TpmSourceTests(unittest.TestCase):
                       "What's your minecraft name", "error('There was an error:', e)",
                       "Started cofl connection!", "Cofl connection stopped", "Auction bought in ${buyspeed}ms",
                       "You purchased (.+?) for ([\\d,]+) coins!",
-                      "Until you do you are using the free version", "You use the FREE version of the flip finder"]:
+                      "Until you do you are using the free version", "You use the FREE version of the flip finder",
+                      # what became of a flip (flow.py)
+                      "is trying to purchase ${data.itemName}", "added to pipeline because ${reasons.join(' and ')}!",
+                      "Can't open flips while ${currentState} :(", "Potatoed :("]:
             self.assertIn(piece, text, piece)
+        from nijasc_tpm import flow
+
+        for line, kind in [("[TPM] Notch is trying to purchase Hyperion for 900M (target 1.2B)", "offered"),
+                           ("[TPM] Hyperion added to pipeline because state is listing!", "busy"),
+                           ("[TPM] Can't open flips while moving :(", "away"), ("[TPM] Potatoed :(", "lost")]:
+            self.assertEqual(flow.kind_of(line), {kind: 1}, line)
         for line in ["Trying to log into Notch", "Notch logged in!", "[TPM] Notch kicked because Server closed :(",
                      "What's your minecraft name (caps matter): ", "There was an error: TypeError: x"]:
             self.assertIsNotNone(detectors.detect(line), line)

@@ -219,7 +219,8 @@ class AhBot {
     }
 
     initAskPrefix(igns, sub = 3) {
-        debug(igns);
+        //nijasc-tpm: an account can be given as a login token instead of a name: that never goes into the log
+        debug(Array.isArray(igns) ? igns.map((ign) => (String(ign).length > 16 ? '(token login)' : ign)) : '');
         let thisPrefix = this.ign.substring(0, sub);
         debug(`|${thisPrefix}|`)
         if (sub > 10) return this.safeIgn;//recursive safety

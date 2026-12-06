@@ -66,6 +66,16 @@ class AutoBuy {
                 firstGui = Date.now();
                 webhook.setBuySpeed(firstGui);
                 let item = itemKind(await this.itemLoad(31));
+                //nijasc-tpm: on hold nothing is bought (Hold.js), however the auction got opened. A
+                //flip is let go at the door (see the 'flip' handler); this is the door for everything
+                //else that can open one, a command Coflnet sends to be typed among them.
+                if (state.hold && (item === 'gold_nugget' || item === 'bed')) {
+                    logmc(`§6[§bTPM§6] §3On hold: an auction was opened and is not bought.`);
+                    bot.betterWindowClose();
+                    if (state.get() === 'buying') state.set(null);
+                    state.setAction(firstGui);
+                    return;
+                }
                 if (item === 'gold_nugget') {
                     packets.click(31, windowID, 371);
                     bot.betterClick(31, 0, 0);
