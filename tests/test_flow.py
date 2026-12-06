@@ -134,6 +134,20 @@ class RunningTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(sup.status()["flow"]["offered"], 0)
 
 
+    async def test_a_tpm_with_several_accounts_is_counted_while_one_of_them_is_away(self):
+        # TPM keeps "<account>: " in front of the game's lines as long as it runs several
+        # accounts, also while only one of them is logged in.
+        support.write_scenario(self.home, "try:Notch; in:Notch; logmc:Notch: You purchased Hyperion for 900,000,000 coins!; "
+                                          "logmc:Herobrine: You purchased Hyperion for 900,000,000 coins!; echo")
+        paths = support.configure(self.home, igns=["Notch", "jeb_"])
+        async with RunningSupervisor(paths) as running:
+            sup = running.sup
+            await wait_for(lambda: any("ready for input" in line for line in sup.recent_lines()), 10, "the echo loop")
+            self.assertEqual(sup.logged_in, ["Notch"])
+            self.assertEqual((sup.flow.view()["bought"], sup.flips.total["bought"]), (1, 1))
+            self.assertEqual(sup.flips.recent[-1]["who"], "Notch")
+
+
 class FlowApiTests(WebBase):
     scenario = "try:Notch; in:Notch; logmc:" + OFFER + "; echo"
 

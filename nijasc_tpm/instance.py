@@ -297,6 +297,15 @@ class Instance:
     def _uses_tokens(self) -> bool:
         return any(len(name) > 16 for name in self.expected)
 
+    def _line_names(self) -> List[str]:
+        """The accounts whose lines TPM may print with "<account>: " in front: every one it was
+        told to run, logged in right now or not. A TPM with several accounts keeps that prefix
+        while one of them is away (kicked, signing in again), and what the others buy and sell
+        in that time still has to be counted."""
+        names = self._plain_names()
+        names.extend(name for name in self.logged_in if name not in names)
+        return names
+
     def _webhook_target(self) -> Optional[Target]:
         settings = self.settings
         if not settings["notifications"]:
@@ -1592,9 +1601,10 @@ class Instance:
             with contextlib.suppress(asyncio.QueueFull):
                 queue.put_nowait(safe)
         try:
-            if self.flips.feed(clean, self.logged_in) == "cofl":
+            names = self._line_names()
+            if self.flips.feed(clean, names) == "cofl":
                 self._update_clock()        # for a TPM that does not say when it flips
-            self.flow.feed(clean, self.logged_in)
+            self.flow.feed(clean, names)
         except Exception:
             self.log.exception("could not update the statistics")
         if self.echo:
