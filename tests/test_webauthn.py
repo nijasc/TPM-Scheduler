@@ -369,8 +369,9 @@ class DashboardTests(WebBase):
         self.assertTrue(used["used"] and used["added"])
         self.assertEqual(tunnel.load_secrets(self.paths)["passkeys"][0]["count"], key.count)     # the device counts its uses
         # the very same answer again signs nobody in: a challenge is good once
-        status, data, _ = await self.post("/api/passkey/login", answer, cookie="")
-        self.assertEqual((status, "too long" in data["error"]), (401, True))
+        status, data, headers = await self.post("/api/passkey/login", answer, cookie="")
+        self.assertEqual((status, "too long" in data["error"]), (400, True))
+        self.assertNotIn("Set-Cookie", headers)
 
         # remove it: it no longer signs in, and the form no longer offers it
         self.assertEqual((await self.post("/api/passkey/remove", {"id": "not-one"}))[0], 404)
@@ -393,17 +394,18 @@ class DashboardTests(WebBase):
         status, data, _ = await self.sign_in(Passkey(ident=b"somebody-else"))
         self.assertEqual((status, data["error"]), (401, "That passkey is not known here."))
         # an answer without its parts
-        for missing in ("client", "signature"):
+        for missing, refused in (("client", 400), ("signature", 401)):
             status, _, headers = await self.sign_in(key, **{missing: None})
-            self.assertEqual(status, 401, missing)
+            self.assertEqual(status, refused, missing)
             self.assertNotIn("Set-Cookie", headers)
         # the dashboard reached under another name: the passkey is not offered there, and an
         # answer made for the right name is not taken there either
         other = {"Host": "other.example.com", "Origin": "https://other.example.com"}
         self.assertEqual((await self.call("POST", "/api/passkey/options", {"for": "login"}, headers=other, cookie=""))[0], 404)
         status, options, _ = await self.post("/api/passkey/options", {"for": "login"}, cookie="")
-        status, data, _ = await self.call("POST", "/api/passkey/login", key.get(options, self.origin), headers=other, cookie="")
-        self.assertEqual(status, 401)
+        status, data, headers = await self.call("POST", "/api/passkey/login", key.get(options, self.origin), headers=other, cookie="")
+        self.assertEqual(status, 400)
+        self.assertNotIn("Set-Cookie", headers)
         # under a number there are no passkeys at all, and none can be added
         self.assertEqual((await self.call("POST", "/api/passkey/options", {"for": "login"}, cookie=""))[0], 400)
         await self.login()
@@ -429,6 +431,96 @@ class DashboardTests(WebBase):
         self.assertEqual(status, 429)
         self.assertIn("Retry-After", headers)
         self.assertEqual((await self.login())[0], 429)
+
+    async def test_a_sign_in_that_is_under_way_while_the_password_is_changed_does_not_outlive_it(self):
+        from unittest import mock
+
+        key = Passkey()
+        await self.login()
+        self.assertEqual((await self.add(key))[0], 200)
+        self.cookie = ""
+        quiet = UI(assume_yes=True)
+        quiet.note = lambda text: None
+        real_verify, real_assertion = webapp.verify_password, webauthn.assertion
+
+        # The password: checking it takes a third of a second. It is set anew in that time by the
+        # owner; whoever knew the old one must not come out of the check with a session.
+        def verify_while_changed(password, stored):
+            right = real_verify(password, stored)
+            webcli.set_password(self.paths, quiet, password="the-owners-new-password-1")
+            return right
+
+        with mock.patch.object(webapp, "verify_password", verify_while_changed):
+            status, _, headers = await self.call("POST", "/api/login", {"password": PASSWORD}, cookie="")
+        self.assertEqual(status, 200)                                           # the old password was right when it was typed
+        stale = headers["Set-Cookie"].split(";")[0]
+        self.assertEqual((await self.call("GET", "/api/state", cookie=stale))[0], 401)     # ... and its session ended with it
+        self.assertNotIn("passkeys", tunnel.load_secrets(self.paths))
+
+        # The passkey: its signature is checked while the password is set anew, which removes
+        # every passkey. It does not sign in, and it does not write itself back into the file.
+        self.assertEqual((await self.login("the-owners-new-password-1"))[0], 200)
+        status, options, _ = await self.post("/api/passkey/options", {"for": "add", "password": "the-owners-new-password-1"})
+        self.assertEqual((await self.post("/api/passkey/add", key.create(options, self.origin)))[0], 200)
+        self.cookie = ""
+
+        def assertion_while_changed(*args, **kwargs):
+            count = real_assertion(*args, **kwargs)
+            webcli.set_password(self.paths, quiet, password="the-owners-third-password-1")
+            return count
+
+        with mock.patch.object(webauthn, "assertion", assertion_while_changed):
+            status, data, headers = await self.sign_in(key)
+        self.assertEqual(status, 401, data)
+        self.assertNotIn("Set-Cookie", headers)
+        self.assertIn("was removed, or the password was changed", data["error"])
+        kept = tunnel.load_secrets(self.paths)
+        self.assertNotIn("passkeys", kept)
+        self.assertTrue(webapp.verify_password("the-owners-third-password-1", kept["password"]))
+
+    async def test_a_stranger_asking_in_a_loop_does_not_push_out_the_owners_challenge(self):
+        app = webapp.WebApp(self.sup)
+        mine = app._challenge("login", self.origin, "198.51.100.7")
+        adding = app._challenge("add", self.origin, "198.51.100.7")
+        for _ in range(webapp.MAX_CHALLENGES * 3):
+            app._challenge("login", self.origin, "203.0.113.99")              # somebody else, again and again
+        self.assertIn(mine, app._challenges)
+        self.assertIn(adding, app._challenges)
+        self.assertEqual(sum(1 for entry in app._challenges.values() if entry[3] == "203.0.113.99"), webapp.CHALLENGES_EACH)
+        # many strangers together fill what there is for signing in, and still not the pool for adding
+        for index in range(webapp.MAX_CHALLENGES * 2):
+            app._challenge("login", self.origin, "203.0.113.%d" % (index % 250))
+        self.assertLessEqual(sum(1 for entry in app._challenges.values() if entry[1] == "login"), webapp.MAX_CHALLENGES)
+        self.assertIn(adding, app._challenges)
+        # an answer to a challenge that is not there is no wrong try: nobody is locked out by it
+        await self.login()
+        self.assertEqual((await self.add(Passkey()))[0], 200)
+        self.cookie = ""
+        for _ in range(webapp.MAX_FAILURES + 2):
+            status, options, _ = await self.post("/api/passkey/options", {"for": "login"}, cookie="")
+            answer = Passkey().get(dict(options, publicKey=dict(options["publicKey"], challenge=webauthn.b64e(b"x" * 32))), self.origin)
+            self.assertEqual((await self.post("/api/passkey/login", answer, cookie=""))[0], 400)
+        self.assertEqual((await self.sign_in(Passkey()))[0], 200)
+
+    async def test_two_writers_of_the_secrets_take_turns(self):
+        import threading
+
+        def many(prefix):
+            for index in range(40):
+                tunnel.update_secrets(self.paths, **{"%s%d" % (prefix, index): index})
+
+        threads = [threading.Thread(target=many, args=(prefix,)) for prefix in ("a", "b", "c")]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        kept = tunnel.load_secrets(self.paths)
+        self.assertEqual(sum(1 for key in kept if key[0] in "abc" and key[1:].isdigit()), 120)      # nothing one wrote was lost to another
+        self.assertTrue(kept["password"])
+        # a change that finds things otherwise than it needs them writes nothing
+        before = tunnel.secrets_path(self.paths).read_text()
+        self.assertIs(tunnel.change_secrets(self.paths, lambda data: data.update(x=1) or False), False)
+        self.assertEqual(tunnel.secrets_path(self.paths).read_text(), before)
 
     async def test_no_more_than_ten_and_what_is_in_the_file_is_checked(self):
         await self.login()

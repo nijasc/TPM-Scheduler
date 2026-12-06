@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import collections
 import contextlib
+import fcntl
 import json
 import logging
 import os
@@ -27,7 +28,7 @@ import secrets as secrets_mod
 import signal
 import time
 from pathlib import Path
-from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
+from typing import Any, Callable, Deque, Dict, Iterator, List, Optional, Tuple
 
 from . import settings as settings_mod, updater
 from .fsutil import atomic_write
@@ -69,15 +70,44 @@ def save_secrets(paths: Paths, data: Dict[str, Any]) -> None:
     atomic_write(secrets_path(paths), json.dumps(data, indent=2), 0o600)
 
 
+@contextlib.contextmanager
+def _one_writer(paths: Paths) -> Iterator[None]:
+    """Held while the file of secrets is read, changed and written again. Two programs change
+    it: the scheduler (a passkey that was used or added, the tunnel) and the command line (a
+    new password). Without this, whoever writes last puts back what the other had just taken
+    out: a new password removes every passkey, and a sign-in at that very moment must not
+    write the passkeys back."""
+    paths.ensure()
+    handle = os.open(str(secrets_path(paths)) + ".lock", os.O_RDWR | os.O_CREAT | getattr(os, "O_CLOEXEC", 0), 0o600)
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(handle)        # closing gives the lock back
+
+
+def change_secrets(paths: Paths, change: Callable[[Dict[str, Any]], Any]) -> Any:
+    """Read the secrets, let ``change`` alter them and write them down, as one step that no
+    other writer gets in between. Returns what ``change`` returns; if that is False, nothing
+    is written (it found things otherwise than it needs them)."""
+    with _one_writer(paths):
+        data = load_secrets(paths)
+        result = change(data)
+        if result is not False:
+            save_secrets(paths, data)
+        return result
+
+
 def update_secrets(paths: Paths, **changes: Any) -> Dict[str, Any]:
-    data = load_secrets(paths)
-    for key, value in changes.items():
-        if value is None:
-            data.pop(key, None)
-        else:
-            data[key] = value
-    save_secrets(paths, data)
-    return data
+    def apply(data: Dict[str, Any]) -> Dict[str, Any]:
+        for key, value in changes.items():
+            if value is None:
+                data.pop(key, None)
+            else:
+                data[key] = value
+        return data
+
+    return change_secrets(paths, apply)
 
 
 def cloudflared_dir(paths: Paths) -> Path:
