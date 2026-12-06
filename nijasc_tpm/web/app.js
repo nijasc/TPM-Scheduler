@@ -2431,7 +2431,8 @@
     const tile = (label, value, sub, title) => h('div', { class: 'card stat' }, h('div', { class: 'stat-label', text: label }),
       h('div', { class: 'stat-value', text: value, title: title || null }), h('div', { class: 'stat-sub', text: sub }));
     const raised = running && data.purse_at_start !== null && sums.known ? sums.purse - data.purse_at_start : null;
-    const tiles = h('div', { class: 'grid cols-3' },
+    // on a phone these stand one under the other with the number at the right, as on the Overview
+    const tiles = h('div', { class: 'grid cols-3 tight money' },
       tile(sums.accounts === 1 ? 'In the purse' : 'In the purses', sums.known ? fmt.coins(sums.purse) : '\u2013',
         raised !== null ? signedCoins(raised) + ' since the start' : 'coins that are there already', sums.known ? fmt.int(sums.purse) + ' coins' : null),
       tile('Still to come', fmt.coins(sums.coming), sums.what, fmt.int(sums.coming) + ' coins: auctions at what they ask, bids and inventory at Coflnet\'s prices'),
@@ -2441,7 +2442,7 @@
     const bar = h('i');
     bar.style.width = share + '%';
     const progress = running ? h('div', { class: 'liq-progress' }, h('div', { class: 'progress', role: 'progressbar', 'aria-valuenow': share, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-label': 'Raised so far' }, bar),
-      h('span', { class: 'muted small tabular', text: share + '%' })) : null;
+      h('span', { class: 'muted small tabular', text: share + '% raised' })) : null;
 
     const accounts = card(data.accounts.length === 1 ? 'Account' : 'Accounts',
       running ? 'What is left for each. The inventory switch can still be changed.' : 'Who sells out, and whether what lies in the inventory goes as well.',
@@ -3192,7 +3193,8 @@
       tunnelCard(tunnelInfo, view),
       shared ? publicReportCard(shared, view) : null,
       card('About nijasc-tpm', 'This program. New versions are offered at the top of the page.', about, {
-        footer: [button('Update everything', { variant: 'sm', icon: 'download', onclick: updateEverything }),
+        // the button stands out only while there is something to update to
+        footer: [button('Update everything', { variant: (S.data.status.update || {}).available ? 'sm' : 'outline sm', icon: 'download', onclick: updateEverything }),
           button('Look for updates now', { variant: 'outline sm', icon: 'refresh', onclick: async () => {
           const result = await run(api('/api/update', { action: 'check' }));
           if (result) toast(result.status.available ? 'nijasc-tpm ' + result.status.latest + ' is available.' : 'You have the newest version.');

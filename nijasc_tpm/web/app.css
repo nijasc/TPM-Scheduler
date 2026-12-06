@@ -707,6 +707,8 @@ img.head { flex: none; }
   .switcher .truncate { max-width: 28vw; }
   .account-row { gap: 10px; }
   .account-open { flex-basis: 100%; }
+  /* what is to be said about an account is said in full on a phone, on two lines if need be */
+  .account-meta { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
   .account-figure { text-align: left; min-width: 0; flex: 1; }
   .liq-account .account-figure { width: auto; flex: 1 1 100%; display: flex; gap: 6px; align-items: baseline; text-align: left; }
   .liq-account .account-figure:empty { display: none; }
