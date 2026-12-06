@@ -43,7 +43,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Deque, Dict, List, Optional, Sequence, Set, Tuple
 
-from . import APP_NAME, accounts, detectors, flipclock, licenses, liquidate, messages, netstat, panel, screens, tpmconfig, updater, upkeep, worth
+from . import APP_NAME, accounts, detectors, flipclock, flow, licenses, liquidate, messages, netstat, panel, screens, tpmconfig, updater, upkeep, worth
 from .durations import format_duration
 from .fsutil import atomic_write, redact
 from .notifier import Notifier, Target
@@ -198,6 +198,8 @@ class Instance:
         # about that in this run: account name -> flipping. Empty: this TPM does not say.
         self.clock = flipclock.FlipClock(paths.runtime / "flipping.json")
         self._flip_said: Dict[str, bool] = {}
+        # What became of the flips of the last hour (see flow.py): read off the console, kept in memory.
+        self.flow = flow.Flow()
         # Pictures of what the bot sees (see screens.py): kept whenever asked, and by itself.
         self.shots = screens.Library(paths.runtime / "screens")
         self._shot_asked = -60.0
@@ -401,6 +403,8 @@ class Instance:
             "money": self.money(),
             "cofl_settings": self.cofl_settings(),
             "flipping": self.clock.flipping,
+            # the flips of the last hour: offered, blocked by the settings, bought, lost (flow.py)
+            "flow": self.flow.view(),
         }
 
     # ------------------------------------------------------------------
@@ -783,6 +787,7 @@ class Instance:
                 continue
             if kind == "stats":
                 self.flips.clear()
+                self.flow.reset()
             elif kind == "worth":
                 # The worth over time and the flipping time belong together: profit per hour is
                 # one divided by the other. The next sample of the worth is the new start.
@@ -1589,6 +1594,7 @@ class Instance:
         try:
             if self.flips.feed(clean, self.logged_in) == "cofl":
                 self._update_clock()        # for a TPM that does not say when it flips
+            self.flow.feed(clean, self.logged_in)
         except Exception:
             self.log.exception("could not update the statistics")
         if self.echo:
