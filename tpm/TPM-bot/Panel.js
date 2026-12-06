@@ -23,6 +23,7 @@ const { writeHold } = require('./Hold.js');
 //     rank        the account's Hypixel rank ("MVP+"), once its name tag has shown one
 //     hold        true while the bot is on hold: it buys nothing (see Hold.js)
 //     bids        what the account bid on, as last seen in "View Bids", each with Coflnet's price
+//     cookie      the booster cookie: whether one is active, and when it runs out
 //
 // An item of the inventory that the bot itself brought there (it bought it, claimed it from
 // its bids, or took it back from the auction house) says so: "bought", and "paid" where what
@@ -70,6 +71,7 @@ const ARRIVAL = 20000;              // after a purchase or a claim: this long, s
 const STOCK_GRACE = 90000;          // an item that was just claimed may take this long to show up
 const MAX_STOCK = 200;
 const MAX_CLAIM_VISITS = 8;         // how often one request goes back to a list to claim the next thing
+const COOKIE_RETRY = 30 * 60 * 1000;    // after trying to get a new booster cookie: not again before this
 const FINDERS = [[1, 'Flipper'], [2, 'Sniper'], [4, 'Sniper (median)'], [8, 'AI'], [16, 'User'], [32, 'TFM'], [64, 'Stonks'], [128, 'External'], [256, 'Craft cost']];
 
 function plain(text) {
@@ -306,7 +308,7 @@ class Panel {
         this.folder = base;
         this.holdFolder = options.folder;       // where the hold is written down (Hold.js); TPM's own folder unless a test says otherwise
         this.file = path.join(base, `panel-${this.name.replace(/[^A-Za-z0-9_]/g, '_')}.json`);
-        this.data = { v: VERSION, name: this.name, at: 0, purse: null, slots: null, inventory: null, auctions: null, cofl: null, note: null, cuts: null, rank: null, hold: Boolean(state && state.hold), bids: null };
+        this.data = { v: VERSION, name: this.name, at: 0, purse: null, slots: null, inventory: null, auctions: null, cofl: null, note: null, cuts: null, rank: null, hold: Boolean(state && state.hold), bids: null, cookie: null };
         this.bidItems = new Map();      // item key -> the item as "View Bids" showed it, for its price
         // What the bot itself brought into the inventory and has not listed yet: item key -> { paid, at }.
         this.stockFile = path.join(base, `stock-${this.name.replace(/[^A-Za-z0-9_]/g, '_')}.json`);
@@ -315,6 +317,10 @@ class Panel {
         this.pending = [];              // purchases whose item has not shown up in the inventory yet
         this.arriving = 0;              // until when something new in the inventory is the bot's doing
         this.loadStock();
+        // The booster cookie: what TPM last read of it (ms left, and when that was read).
+        this.cookieLeft = null;
+        this.cookieAt = 0;
+        this.cookieTried = 0;
         // The rank shows on the way through the lobby only. What an earlier run saw still holds.
         try {
             const before = JSON.parse(fs.readFileSync(this.file, 'utf8'));
@@ -443,9 +449,68 @@ class Panel {
         }
     }
 
+    // -- the booster cookie ----------------------------------------------------------
+    //
+    // On its island the bot reaches the auction house and the bazaar through the cookie's
+    // buff. TPM reads how long the cookie lasts when it starts, and buys the next one then if
+    // little is left ("autoCookie"). Two things were missing: it only looked at its start, so
+    // a cookie that ran low between two starts ran out; and nobody was told when there was
+    // none. Without a cookie the bot cannot buy one either (the bazaar needs the buff too),
+    // so that is something only a person can fix.
+
+    /* Write down whether a cookie is active and when it runs out, from what TPM knows. */
+    lookAtCookie(now = Date.now()) {
+        if (config.useCookie === false || !this.relist) {
+            this.data.cookie = null;        // the bot flips from the hub: it needs none
+            return;
+        }
+        const left = this.relist.cookieTime;
+        if (typeof left === 'number' && Number.isFinite(left) && left !== this.cookieLeft) {
+            this.cookieLeft = left;         // read in the SkyBlock menu, or worked out after eating one
+            this.cookieAt = now;
+        }
+        const ends = this.cookieLeft === null ? null : this.cookieAt + this.cookieLeft;
+        let active = null;
+        if (this.relist.hasCookie === false) active = false;        // the game said so: "You need the Cookie Buff"
+        else if (ends !== null) active = ends > now;
+        this.data.cookie = { active: active, ends: active && ends !== null ? Math.round(ends / 1000) : null };
+    }
+
+    /* Get the next cookie while the last one still runs: when less is left than "autoCookie"
+       says, the bot is idle, and it was not tried in the last half hour. TPM's own way of
+       buying and eating one is used (RelistHandler.buyCookie); this only decides when. */
+    async feedCookie(now = Date.now()) {
+        if (config.useCookie === false || !this.relist || typeof this.relist.buyCookie !== 'function') return false;
+        const within = normalTime(String(config.autoCookie === undefined ? '' : config.autoCookie));
+        if (!(within > 0) || this.cookieLeft === null || this.relist.hasCookie === false) return false;
+        const left = this.cookieAt + this.cookieLeft - now;
+        if (left <= 0 || left > within) return false;
+        if (now - this.cookieTried < COOKIE_RETRY || this.busy || !this.idle()) return false;
+        this.cookieTried = now;
+        this.busy = true;
+        const { state } = this;
+        try {
+            state.set('cookie');            // no flip is opened while the bazaar's menus are
+            state.setAction();
+            logmc(`§6[§bTPM§6] §3The booster cookie runs out in ${Math.max(1, Math.round(left / 60000))} minutes. Getting the next one.`);
+            const failed = await this.relist.buyCookie(left / 1000);
+            this.note(failed ? `No new booster cookie: ${failed}` : 'Ate a new booster cookie.', !failed);
+            return !failed;
+        } catch (e) {
+            this.note(`No new booster cookie: ${e && e.message ? e.message : e}`, false);
+            return false;
+        } finally {
+            if (state.get() === 'cookie') state.set(null);
+            state.setAction();
+            this.busy = false;
+        }
+    }
+
     tick() {
         try {
             this.look();
+            this.lookAtCookie();
+            this.feedCookie().catch((e) => debug(`Could not see to the booster cookie: ${e}`));
             this.data.cuts = this.cutSettings();
             this.reprice().catch((e) => debug(`Could not cut a price: ${e}`));
             const every = Number(config.panelRefreshMinutes === undefined ? 30 : config.panelRefreshMinutes);

@@ -1174,3 +1174,112 @@ test('a list of the bot\'s own that was tampered with does no harm', () => {
         assert.ok(made.stock.size <= 1, content);
     }
 });
+
+// ---------------------------------------------------------------------- the booster cookie
+
+const HOUR = 3600000;
+
+test('the cookie: whether one is active and when it runs out', () => {
+    const { config } = require('../config.js');
+    const made = panel(panelBot());
+    const relist = made.relist;
+    made.panel.tick();
+    assert.deepStrictEqual(made.read().cookie, { active: null, ends: null });               // TPM has not read it yet
+    relist.cookieTime = 3 * 24 * HOUR;                                                      // "Duration: 3d" in the SkyBlock menu
+    const before = Date.now();
+    made.panel.tick();
+    const cookie = made.read().cookie;
+    assert.strictEqual(cookie.active, true);
+    assert.ok(Math.abs(cookie.ends - (before + 3 * 24 * HOUR) / 1000) < 5, String(cookie.ends));
+    // time passes: the end stays where it is, it does not move along with the clock
+    made.panel.lookAtCookie(before + 2 * HOUR);
+    assert.strictEqual(made.panel.data.cookie.ends, cookie.ends);
+    // it has run out: no cookie, and no end to name
+    made.panel.lookAtCookie(before + 4 * 24 * HOUR);
+    assert.deepStrictEqual(made.panel.data.cookie, { active: false, ends: null });
+    // the game said there is none ("You need the Cookie Buff"): that counts whatever was read before
+    made.panel.lookAtCookie(before);
+    relist.hasCookie = false;
+    made.panel.lookAtCookie(before);
+    assert.deepStrictEqual(made.panel.data.cookie, { active: false, ends: null });
+    // one was eaten: TPM adds four days to what it knows, and the end moves
+    relist.hasCookie = true;
+    relist.cookieTime += 4 * 24 * HOUR;
+    made.panel.lookAtCookie(before + HOUR);
+    assert.ok(Math.abs(made.panel.data.cookie.ends - (before + HOUR + 7 * 24 * HOUR) / 1000) < 5);
+    // a bot that flips from the hub needs none, and says nothing about one
+    const kept = config.useCookie;
+    config.useCookie = false;
+    try {
+        made.panel.lookAtCookie(before);
+        assert.strictEqual(made.panel.data.cookie, null);
+    } finally {
+        config.useCookie = kept;
+    }
+});
+
+test('the next cookie is got while the last one still runs, and not more often than every half hour', async () => {
+    const { config } = require('../config.js');
+    assert.strictEqual(config.autoCookie, '1h');
+    const made = panel(panelBot());
+    const relist = made.relist;
+    const asked = [];
+    let answer;
+    relist.hasCookie = true;
+    relist.buyCookie = async (seconds) => {
+        asked.push([Math.round(seconds), made.state.get()]);
+        if (!answer) relist.cookieTime += 4 * 24 * HOUR;
+        return answer;
+    };
+    const start = Date.now();
+    // nothing is known about the cookie: nothing is bought on a guess
+    assert.strictEqual(await made.panel.feedCookie(start), false);
+    relist.cookieTime = 2 * HOUR;
+    made.panel.lookAtCookie(start);
+    assert.strictEqual(await made.panel.feedCookie(start), false);                          // two hours left: not yet
+    assert.deepStrictEqual(asked, []);
+    // less than "autoCookie" is left: TPM's own way of buying one is used, and no flip is opened meanwhile
+    assert.strictEqual(await made.panel.feedCookie(start + 90 * 60000), true);
+    assert.deepStrictEqual(asked, [[1800, 'cookie']]);
+    assert.strictEqual(made.state.get(), null);                                              // the bot was given back
+    assert.strictEqual(made.read().note.text, 'Ate a new booster cookie.');
+    made.panel.lookAtCookie(start + 90 * 60000);
+    assert.ok(made.panel.data.cookie.ends * 1000 > start + 4 * 24 * HOUR);                   // four days more
+    // it did not work (too expensive, the inventory is full): said so, and not tried again for half an hour
+    relist.cookieTime = HOUR / 2;
+    made.panel.lookAtCookie(start + 10 * HOUR);
+    made.panel.cookieTried = 0;
+    answer = 'Cookie expensive :(';
+    assert.strictEqual(await made.panel.feedCookie(start + 10 * HOUR), false);
+    assert.strictEqual(made.read().note.text, 'No new booster cookie: Cookie expensive :(');
+    assert.strictEqual(made.read().note.ok, false);
+    assert.strictEqual(await made.panel.feedCookie(start + 10 * HOUR + 10 * 60000), false);
+    assert.strictEqual(asked.length, 2);
+    assert.strictEqual(await made.panel.feedCookie(start + 10 * HOUR + 25 * 60000), false);  // still within the half hour
+    assert.strictEqual(asked.length, 2);
+    made.panel.cookieTried = 0;
+    // not while the bot is at something else, not once the cookie has run out (it cannot buy one then), and not when told not to
+    made.state.set('buying');
+    assert.strictEqual(await made.panel.feedCookie(start + 10 * HOUR + 26 * 60000), false);
+    made.state.set(null);
+    assert.strictEqual(await made.panel.feedCookie(start + 11 * HOUR), false);               // past its end
+    relist.hasCookie = false;
+    assert.strictEqual(await made.panel.feedCookie(start + 10 * HOUR + 26 * 60000), false);
+    relist.hasCookie = true;
+    const kept = config.autoCookie;
+    try {
+        for (const off of ['', '0', 'off', undefined]) {
+            config.autoCookie = off;
+            assert.strictEqual(await made.panel.feedCookie(start + 10 * HOUR + 26 * 60000), false, String(off));
+        }
+    } finally {
+        config.autoCookie = kept;
+    }
+    assert.strictEqual(asked.length, 2);
+    // a way of buying that throws does not take the bot with it
+    relist.buyCookie = async () => { throw new Error('the bazaar did not open'); };
+    made.panel.cookieTried = 0;
+    assert.strictEqual(await made.panel.feedCookie(start + 10 * HOUR + 27 * 60000), false);
+    assert.strictEqual(made.state.get(), null);
+    assert.ok(made.read().note.text.includes('the bazaar did not open'));
+});
