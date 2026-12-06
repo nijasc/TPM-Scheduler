@@ -17,6 +17,8 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
+from .fsutil import read_regular
+
 VERSION = 1
 MAX_FILE = 2 * 1024 * 1024
 MAX_COINS = 10 ** 13
@@ -228,11 +230,12 @@ def read(saved_data: Path, name: str, now: Optional[float] = None) -> Optional[D
     path = file_for(saved_data, name)
     if path is None:
         return None
+    data = read_regular(path, MAX_FILE)
+    if data is None:
+        return None
     try:
-        if path.stat().st_size > MAX_FILE:
-            return None
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        raw = json.loads(data.decode("utf-8"))
+    except (ValueError, RecursionError):        # the last: a file of nothing but "[[[[..."
         return None
     if not isinstance(raw, dict) or raw.get("v") != VERSION:
         return None

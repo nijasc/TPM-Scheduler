@@ -31,6 +31,7 @@ _SIMPLE_ESCAPES = {
 }
 _HEX = "0123456789abcdefABCDEF"
 _DIGITS = "0123456789"
+_MAX_DIGITS = 400          # no number in a config is longer than this
 
 
 class JSON5Error(ValueError):
@@ -308,6 +309,8 @@ class _Parser:
             if self.pos == digits_start:
                 raise self.error("invalid hexadecimal number", start)
             self._number_boundary(start)
+            if self.pos - digits_start > _MAX_DIGITS:
+                raise self.error("the number is too long", start)
             return sign * int(text[digits_start : self.pos], 16)
 
         int_start = self.pos
@@ -341,6 +344,10 @@ class _Parser:
                 raise self.error("invalid number exponent", start)
             exponent = text[exp_start : self.pos]
         self._number_boundary(start)
+        # Python refuses to read a whole number of several thousand digits, with an error of
+        # its own: a config file is never the place for one.
+        if self.pos - start > _MAX_DIGITS:
+            raise self.error("the number is too long", start)
         if is_float:
             return sign * float((int_digits or "0") + "." + (frac_digits or "0") + exponent)
         return sign * int(int_digits)

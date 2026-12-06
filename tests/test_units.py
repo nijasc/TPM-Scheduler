@@ -132,6 +132,71 @@ c', $dollar_1: [1, 2, 3,], nested: {a: {b: [{}]}}, /* x */ }"""
         self.assertEqual(error.line, 3)
 
 
+class OtherPeoplesFilesTests(unittest.TestCase):
+    """Files TPM writes are read like something a stranger sent: TPM is somebody else's program."""
+
+    def setUp(self):
+        self.home = support.make_home("units")
+        self.paths = support.configure(self.home)
+        self.paths.saved_data.mkdir(parents=True, exist_ok=True)
+
+    def tearDown(self):
+        support.cleanup(self.home)
+
+    def test_only_an_ordinary_file_of_a_sensible_size_is_read(self):
+        folder = self.home
+        (folder / "plain").write_bytes(b"x" * 100)
+        self.assertEqual(fsutil.read_regular(folder / "plain", 100), b"x" * 100)
+        self.assertEqual(fsutil.read_regular(str(folder / "plain"), 100), b"x" * 100)
+        self.assertIsNone(fsutil.read_regular(folder / "plain", 99))                     # too large
+        self.assertIsNone(fsutil.read_regular(folder / "missing", 100))
+        self.assertIsNone(fsutil.read_regular(folder, 100))                              # a folder
+        os.symlink(str(folder / "plain"), str(folder / "link"))
+        self.assertIsNone(fsutil.read_regular(folder / "link", 100))                     # a link is not followed
+        os.symlink("/dev/zero", str(folder / "endless"))
+        self.assertIsNone(fsutil.read_regular(folder / "endless", 100))
+        os.mkfifo(str(folder / "pipe"))
+        started = time.monotonic()
+        self.assertIsNone(fsutil.read_regular(folder / "pipe", 100))                     # a pipe nobody writes to is not waited for
+        self.assertLess(time.monotonic() - started, 1.0)
+
+    def test_what_stands_in_the_place_of_tpms_files_stops_nothing(self):
+        from nijasc_tpm import screens
+
+        data = self.paths.saved_data
+        for name, reader in (("panel-Notch.json", panel.read), ("screen-Notch.json", screens.read)):
+            path = data / name
+            os.mkfifo(str(path))
+            started = time.monotonic()
+            self.assertIsNone(reader(data, "Notch"), name)
+            self.assertLess(time.monotonic() - started, 1.0)
+            path.unlink()
+            os.symlink("/dev/zero", str(path))
+            self.assertIsNone(reader(data, "Notch"), name)
+            path.unlink()
+            path.write_text("[" * 100000)                                                # nested deeper than anything can be read
+            self.assertIsNone(reader(data, "Notch"), name)
+            path.write_text('{"v": 1, "at": 1e999}')
+            self.assertIsNone(reader(data, "Notch"), name)
+            path.unlink()
+        self.assertEqual(panel.overview(data, ["Notch"])["accounts"], [])
+        # a picture in the library that is no file
+        library = screens.Library(self.home / "screens")
+        (self.home / "screens").mkdir()
+        os.mkfifo(str(self.home / "screens" / "1800000000a.json"))
+        self.assertIsNone(library.get("1800000000a"))
+
+    def test_a_number_of_thousands_of_digits_is_a_mistake_in_the_config_and_no_more(self):
+        for text in ('{"delay": %s}' % ("9" * 5000), '{"delay": 0x%s}' % ("f" * 6000), '{"delay": -%s.5}' % ("1" * 5000), '{"delay": 1e%s}' % ("9" * 500)):
+            with self.assertRaises(json5.JSON5Error, msg=text[:30]):
+                json5.loads(text)
+        self.assertEqual(json5.loads('{"delay": %s}' % ("9" * 300))["delay"], int("9" * 300))
+        self.paths.tpm_config.write_text('{"igns": ["Notch"], "delay": %s}' % ("9" * 5000))
+        with self.assertRaises(tpmconfig.TPMConfigError) as raised:
+            tpmconfig.read(self.paths.tpm_config)
+        self.assertIn("syntax error", str(raised.exception))
+
+
 class SettingsTests(unittest.TestCase):
     def setUp(self):
         self.home = support.make_home("units")
@@ -213,6 +278,12 @@ class TpmConfigTests(unittest.TestCase):
 
     def tearDown(self):
         support.cleanup(self.home)
+
+    def test_names_from_the_file_carry_nothing_a_terminal_would_act_on(self):
+        # "status", "doctor" and the setup print them, some as root, and TPM writes the file too
+        self.assertEqual(tpmconfig.igns({"igns": ["\x1b]0;pwn\x07", " Notch ", "", 5, "a\u2028b", "\x00", "\x9bjeb_"]}), ["]0;pwn", "Notch", "ab", "jeb_"])
+        self.assertEqual(tpmconfig.igns({"igns": "\x1b[2JNotch"}), ["[2JNotch"])
+        self.assertEqual(tpmconfig.webhooks({"webhook": ["https://discord.com/api/webhooks/1/x\r\n", "\x00"]}), ["https://discord.com/api/webhooks/1/x"])
 
     def test_views(self):
         data = json5.loads(TPM_STYLE)
@@ -604,6 +675,21 @@ class StatsTests(unittest.TestCase):
             else:
                 os.environ["TZ"] = before
             time.tzset()
+
+    def test_a_statistics_file_that_holds_anything_never_stops_the_start(self):
+        path = self.home / "stats.json"
+        for content in [
+            '{"days": {"2026-12-06": {"bought": Infinity, "spent": -Infinity, "sold": NaN, "earned": "lots"}}, "total": {"bought": 1e400}}',
+            '{"profit": {"2026-12-06": {"SNIPER": {"sold": Infinity, "profit": -Infinity, "held": NaN}}}}',
+            '{"recent": [{"kind": "bought", "t": "yesterday", "price": Infinity, "item": 5, "who": []}, {"kind": "sold", "t": Infinity}, "junk", {"kind": "bought", "t": NaN}]}',
+            '{"speeds": "fast", "session": 5, "cofl": [1, 2], "recent": {"not": "a list"}, "days": []}',
+            "[" * 50000, "", "null", '{"days": {"2026-12-06": 5}}',
+        ]:
+            path.write_text(content)
+            book = stats.Stats(path)                                        # does not raise
+            json.dumps(book.snapshot(), allow_nan=False)                    # and what it then says can be sent to a browser
+        path.write_text('{"days": {"2026-12-06": {"bought": Infinity, "spent": -5, "sold": 3, "earned": 1e30}}}')
+        self.assertEqual(stats.Stats(path).days["2026-12-06"], {"bought": 10 ** 16, "spent": 0, "sold": 3, "earned": 10 ** 16})
 
     def test_profit_file_is_checked_on_the_way_in(self):
         path = self.home / "stats.json"

@@ -97,7 +97,12 @@ class Stats:
                                      "logins": [], "verify": None}
         self._dirty = False
         self._saved_at = 0.0
-        self._load()
+        try:
+            self._load()
+        except (ValueError, TypeError, OverflowError, KeyError, AttributeError):
+            # Whatever is in the file: it is the scheduler's own notes, and a note that cannot
+            # be read must never be the reason the bot does not start. What was read so far stays.
+            pass
 
     # -- persistence ----------------------------------------------------
 
@@ -106,7 +111,7 @@ class Stats:
             return
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):
             return
         if not isinstance(data, dict):
             return
@@ -133,7 +138,7 @@ class Stats:
             for entry in recent[-RECENT:]:
                 if isinstance(entry, dict) and entry.get("kind") in ("bought", "sold"):
                     loaded = {
-                        "t": float(entry.get("t") or 0),
+                        "t": _stamp(entry.get("t")),
                         "kind": entry["kind"],
                         "item": _clean_item(str(entry.get("item") or "")),
                         "price": _as_int(entry.get("price")),
@@ -426,13 +431,20 @@ def _flip_details(source: Dict[str, Any]) -> Dict[str, Any]:
     return details
 
 
+def _stamp(value: Any) -> float:
+    """A moment as it is kept (seconds since 1970), or 0 for what is none."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= value <= 4 * 10 ** 9:
+        return 0.0
+    return float(value)
+
+
 def _signed(value: Any) -> int:
     if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
         return 0
-    return max(-10 ** 16, min(int(value), 10 ** 16))
+    return int(max(-10 ** 16, min(value, 10 ** 16)))        # limited first: Infinity is no whole number
 
 
 def _as_int(value: Any) -> int:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value != value:
         return 0
-    return max(0, min(int(value), 10 ** 16))
+    return int(max(0, min(value, 10 ** 16)))

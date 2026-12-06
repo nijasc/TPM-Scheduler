@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from . import panel
-from .fsutil import atomic_write
+from .fsutil import atomic_write, read_regular
 
 VERSION = 1
 MAX_FILE = 512 * 1024
@@ -199,11 +199,12 @@ def read(saved_data: Path, name: str, now: Optional[float] = None) -> Optional[D
     path = file_for(saved_data, name)
     if path is None:
         return None
+    data = read_regular(path, MAX_FILE)
+    if data is None:
+        return None
     try:
-        if path.stat().st_size > MAX_FILE:
-            return None
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        raw = json.loads(data.decode("utf-8"))
+    except (ValueError, RecursionError):
         return None
     return clean(raw, name, now)
 
@@ -262,11 +263,12 @@ class Library:
         if not isinstance(ident, str) or not _ID.match(ident):
             return None
         path = self.folder / (ident + ".json")
+        data = read_regular(path, MAX_FILE)
+        if data is None:
+            return None
         try:
-            if path.stat().st_size > MAX_FILE:
-                return None
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            raw = json.loads(data.decode("utf-8"))
+        except (ValueError, RecursionError):
             return None
         if not isinstance(raw, dict):
             return None

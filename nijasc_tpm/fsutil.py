@@ -6,6 +6,7 @@ import contextlib
 import os
 import pwd
 import re
+import stat
 from pathlib import Path
 from typing import Iterator, Optional, Tuple, Union
 
@@ -150,3 +151,33 @@ def format_bytes(size: float) -> str:
             return "%d %s" % (size, unit) if unit == "B" else "%.1f %s" % (size, unit)
         size /= 1024.0
     return "%.1f TB" % size
+
+
+def read_regular(path: Union[str, Path], limit: int) -> Optional[bytes]:
+    """What is in ``path``, if it is an ordinary file of at most ``limit`` bytes; None otherwise.
+
+    For files another program writes (TPM's, which is somebody else's code). A link is not
+    followed, a pipe is not waited for and a device is not read: asking a file for its size
+    and then reading all of it trusts the size, and something that is no file has none.
+    """
+    try:
+        handle = os.open(str(path), os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
+    except OSError:
+        return None
+    try:
+        info = os.fstat(handle)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+            return None
+        chunks = []
+        size = 0
+        while size <= limit:
+            chunk = os.read(handle, min(1 << 16, limit + 1 - size))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+        return b"".join(chunks) if size <= limit else None
+    except OSError:
+        return None
+    finally:
+        os.close(handle)
