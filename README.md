@@ -306,7 +306,7 @@ goes through one round, a step at a time with half a minute between them:
 
 | Step | Command | What the bot does |
 | --- | --- | --- |
-| Collect | `/nt collect` | Claims the coins of auctions that sold, where some wait |
+| Collect | `/nt collect` | Claims the coins of auctions that sold, where some wait: all of them, one after the other if "Claim All" cannot be used because an auction has expired |
 | Sell | `/nt sell bought` | Lists what the bot itself brought into the inventory and did not get to list: what it bought, claimed from its bids or took back from the auction house. First of all, because it makes room |
 | Bids | `/nt bids` | Looks at "View Bids" and claims what has ended there, several in a row if they piled up. An item that was bought while the inventory was full waits there |
 | Relist | `/nt relist` | Lists expired auctions again |
@@ -323,7 +323,9 @@ keep list. It is kept across restarts.
 
 What "the bot itself brought into the inventory" means: TPM notes every item that arrives
 right after a purchase, a claim or a delisting, with what it cost, and keeps that across
-restarts. Items that were in the inventory before this version are not on that list; press
+restarts. A purchase counts from the moment the game confirms it, also while its item is still
+on its way or waits among the bids because the inventory was full: the coins are never
+nowhere. Items that were in the inventory before this version are not on that list; press
 *Sell all* once (or switch *Sell regularly* on) to clear them.
 
 ### The booster cookie
