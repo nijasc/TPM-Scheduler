@@ -10,6 +10,9 @@ Security model in short:
 * the start command, the dashboard's port and address and its password are
   command-line only. The tunnel can be changed here, through its own endpoint
   that only accepts the four known modes, a validated hostname and a token;
+* TPM's "backend" (a server that is sent the webhook and may control the bot)
+  can be seen here but only be changed in the file on the server: a stolen
+  session must not be able to hand the bot and a secret to somebody else;
 * an update of nijasc-tpm can be started here, but never chosen: it is always
   the newest official release (see selfupdate.py).
 """
@@ -53,6 +56,8 @@ MAX_FAILURES_TOTAL = 40     # ... and from everybody together
 FAILURE_WINDOW = 600.0      # ... within ten minutes
 HIDDEN = "•••••• hidden (leave as is to keep it)"
 SECRET_KEYS = ("session", "webhook", "sendAllFlips")
+# Keys of TPM's config that the dashboard shows and never changes (see the top of this file).
+LOCKED_KEYS = ("backend",)
 WEB_ROOT = Path(__file__).with_name("web")
 
 _STATIC = {
@@ -94,6 +99,8 @@ SECURITY_HEADERS: List[Tuple[str, str]] = [
     ("Cross-Origin-Opener-Policy", "same-origin"),
     ("Cross-Origin-Resource-Policy", "same-origin"),
     ("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()"),
+    # neither the sign-in page nor the public report belongs in a search engine
+    ("X-Robots-Tag", "noindex, nofollow"),
     ("Content-Security-Policy",
      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: "
      "https://mc-heads.net https://sky.coflnet.com; connect-src 'self'; font-src 'self'; base-uri 'none'; "
@@ -911,6 +918,11 @@ class WebApp:
         instance = self._pick(body.get("instance"))
         original = tpmconfig.read_or_empty(instance.paths.tpm_config)
         final = unmask_config(edited, original)
+        for key in LOCKED_KEYS:
+            if (final.get(key) or "") != (original.get(key) or ""):
+                raise BadRequest(400, "\"%s\" cannot be changed from the dashboard: whoever runs that server is sent "
+                                      "the webhook and can control the bot. Change it in config.json5 on the server "
+                                      "if you mean it." % key)
         if not tpmconfig.igns(final):
             raise BadRequest(400, "At least one Minecraft name is needed in \"igns\".")
         tpmconfig.write(instance.paths.tpm_config, final)

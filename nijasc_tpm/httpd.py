@@ -21,6 +21,8 @@ MAX_HEADER_BYTES = 32 * 1024
 MAX_BODY = 256 * 1024
 READ_TIMEOUT = 15.0
 MAX_CONNECTIONS = 96
+# Half a year of "HTTPS only" for an address that was reached over HTTPS once.
+HSTS = ("Strict-Transport-Security", "max-age=15552000")
 
 _REQUEST_LINE = re.compile(rb"^(GET|POST|HEAD) (/[^\s]*) HTTP/1\.[01]$")
 _HEADER_NAME = re.compile(rb"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
@@ -237,25 +239,34 @@ class Server:
         except BadRequest as exc:
             result = Response.json({"error": str(exc)}, exc.status)
         head_only = request.method == "HEAD"
+        # The request came in over HTTPS (the tunnel says so): the browser is told to use
+        # nothing else for this address from now on. Over plain HTTP a browser ignores this.
+        secure = request.headers.get("x-forwarded-proto", "").strip().lower() == "https"
         if isinstance(result, EventStream):
-            await self._stream(reader, writer, result)
+            await self._stream(reader, writer, result, secure)
         else:
-            await self._send(writer, result, head_only)
+            await self._send(writer, result, head_only, secure)
 
-    async def _send(self, writer: asyncio.StreamWriter, response: Response, head_only: bool) -> None:
+    async def _send(self, writer: asyncio.StreamWriter, response: Response, head_only: bool, secure: bool = False) -> None:
         headers = [("Content-Type", response.content_type),
                    ("Content-Length", str(len(response.body))),
                    ("Connection", "close")] + self.base_headers + response.headers
+        # Nothing is kept by a browser or a proxy unless the answer itself says how long:
+        # an answer that forgot to say must not be the one that ends up in a shared cache.
+        if not any(name.lower() == "cache-control" for name, _ in headers):
+            headers.append(("Cache-Control", "no-store"))
+        if secure:
+            headers.append(HSTS)
         writer.write(_head(response.status, headers))
         if not head_only:
             writer.write(response.body)
         await asyncio.wait_for(writer.drain(), 30)
 
     async def _stream(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter,
-                      stream: EventStream) -> None:
+                      stream: EventStream, secure: bool = False) -> None:
         headers = [("Content-Type", "text/event-stream; charset=utf-8"),
                    ("Cache-Control", "no-store"), ("X-Accel-Buffering", "no"),
-                   ("Connection", "close")] + self.base_headers
+                   ("Connection", "close")] + self.base_headers + ([HSTS] if secure else [])
         writer.write(_head(200, headers))
         await writer.drain()
 

@@ -124,6 +124,31 @@ class LoginTests(WebBase):
                                              headers={"X-Forwarded-Proto": "https"})
         self.assertIn("Secure", headers["Set-Cookie"])
 
+    async def test_an_address_reached_over_https_is_https_only_from_then_on(self):
+        # behind the tunnel every answer says so: the page, the data, an error, the live connection
+        secure = {"X-Forwarded-Proto": "https"}
+        for path in ["/", "/app.js", "/api/session", "/api/state", "/nothing", "/api/public"]:
+            headers = (await self.call("GET", path, headers=secure))[2]
+            self.assertEqual(headers.get("Strict-Transport-Security"), "max-age=15552000", path)
+        # over plain HTTP nothing of the kind is said (a browser would ignore it anyway)
+        for path in ["/", "/api/session", "/api/state"]:
+            self.assertNotIn("Strict-Transport-Security", (await self.call("GET", path))[2], path)
+        self.assertNotIn("Strict-Transport-Security", (await self.call("GET", "/", headers={"X-Forwarded-Proto": "http"}))[2])
+
+    async def test_no_answer_is_kept_by_a_cache_unless_it_says_how_long(self):
+        # answers that say nothing about it themselves: an unknown address, a refused request, a malformed one
+        await self.login()
+        for method, path, body in [("GET", "/nothing", None), ("GET", "/api/nothing", None), ("GET", "/api/screen?id=none", None),
+                                   ("POST", "/api/action", {"action": "nonsense"}), ("POST", "/api/items", {"action": "nonsense"}),
+                                   ("GET", "/api/tpm-config?instance=nobody", None)]:
+            status, _, headers = await self.call(method, path, body)
+            self.assertGreaterEqual(status, 400, path)
+            self.assertEqual(headers.get("Cache-Control"), "no-store", path)
+        status, _, headers = await self.call("GET", "/api/state", cookie="")
+        self.assertEqual((status, headers.get("Cache-Control")), (401, "no-store"))
+        # what does say how long keeps its own word
+        self.assertEqual((await self.call("GET", "/favicon.svg"))[2]["Cache-Control"], "no-cache")
+
     async def test_wrong_passwords_lock_the_login(self):
         for _ in range(webapp.MAX_FAILURES):
             self.assertEqual((await self.login("guess-%d" % _))[0], 401)
@@ -357,6 +382,29 @@ class ApiTests(WebBase):
         self.assertNotIn("SECRET", shown)
         await self.call("POST", "/api/settings", {"changes": {"webhook_url": shown, "restart_every": "2h"}})
         self.assertEqual(settings_mod.load(self.paths.settings)[0]["webhook_url"], HOOK)
+
+    async def test_the_server_that_may_control_the_bot_cannot_be_changed_from_here(self):
+        # TPM's "backend" is sent the webhook and may control the bot: a stolen session must not be able to set it
+        status, data, _ = await self.call("GET", "/api/tpm-config")
+        self.assertEqual(status, 200)
+        shown = dict(data["values"])
+        for value in ("wss://evil.example:1241", "wss://sky.coflnet.com/x", " x "):
+            status, data, _ = await self.call("POST", "/api/tpm-config", {"text": json.dumps(dict(shown, backend=value))})
+            self.assertEqual(status, 400, value)
+            self.assertIn("backend", data["error"])
+        self.assertNotIn("evil.example", self.paths.tpm_config.read_text())
+        # everything else is saved as before, with the key left as it is, left out or empty
+        for edited in (dict(shown, delay=321), {key: value for key, value in dict(shown, delay=322).items() if key != "backend"}, dict(shown, backend="", delay=323)):
+            status, data, _ = await self.call("POST", "/api/tpm-config", {"text": json.dumps(edited)})
+            self.assertEqual(status, 200, data)
+        self.assertEqual(tpmconfig.read(self.paths.tpm_config)["delay"], 323)
+        # one that was set on the server stays, and can still not be changed here
+        tpmconfig.update(self.paths.tpm_config, {"backend": "wss://mine.example:1241"})
+        status, data, _ = await self.call("GET", "/api/tpm-config")
+        self.assertEqual(data["values"]["backend"], "wss://mine.example:1241")
+        self.assertEqual((await self.call("POST", "/api/tpm-config", {"text": json.dumps(dict(data["values"], delay=324))}))[0], 200)
+        self.assertEqual((await self.call("POST", "/api/tpm-config", {"text": json.dumps(dict(data["values"], backend=""))}))[0], 400)
+        self.assertEqual(tpmconfig.read(self.paths.tpm_config)["backend"], "wss://mine.example:1241")
 
     async def test_tpm_config_roundtrip_keeps_secrets(self):
         status, data, _ = await self.call("GET", "/api/tpm-config")

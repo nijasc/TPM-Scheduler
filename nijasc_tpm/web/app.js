@@ -3029,7 +3029,8 @@
         textarea.value = JSON.stringify(values, null, 4);
         cards.push(card('TPM config as text', 'The whole file. Hidden values stay as they are unless you replace them. TPM adds its explanatory comments back the next time it starts.', textarea));
       } else {
-        const used = new Set(ACCOUNT_KEYS);
+        // "backend" is not offered: the server refuses to change it (it hands the bot to another server)
+        const used = new Set(ACCOUNT_KEYS.concat(['backend']));
         for (const [title, keys] of GROUPS) {
           const present = keys.filter((key) => key in values && (typeof values[key] !== 'object' || Array.isArray(values[key])));
           present.forEach((key) => used.add(key));
