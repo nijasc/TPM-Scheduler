@@ -877,7 +877,8 @@
       const flip = entry.flip || { seconds: 0, profit: null, per_hour: null, flipping: false };
       const where = whereabouts(entry);
       if (where) parts.push(where);
-      if (entry.state !== 'online' && entry.detail) parts.push(entry.detail);
+      // what the account waits for, unless that is its Microsoft sign-in: the code stands in the alert above already
+      if (entry.state !== 'online' && entry.detail && !entry.login) parts.push(entry.detail);
       if (flip.seconds >= 1) parts.push('flipped ' + fmt.dur(flip.seconds) + ' today');
       if (entry.next_restart_at) parts.push(h('span', null, 'restart in ', h('span', { dataset: { until: entry.next_restart_at }, text: fmt.dur(entry.next_restart_at - now()) })));
       if (cookieSoon(entry)) parts.push(h('span', null, 'cookie ends in ', h('span', { dataset: { until: cookieSoon(entry) }, text: fmt.dur(cookieSoon(entry) - now()) })));

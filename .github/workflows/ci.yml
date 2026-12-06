@@ -199,6 +199,8 @@ jobs:
           tail -40 test.log
           # What was measured to be wrong, as annotations: all that can be read of a run
           # without signing in to GitHub. A handful of lines each, so that none is cut short.
+          # A finding fails the build: something on a page is out of the screen, cut off or on
+          # top of something else, and that is not released without somebody having looked.
           if [ -s findings.txt ]; then
             echo "Layout findings: $(wc -l < findings.txt)"
             cat findings.txt
@@ -208,14 +210,15 @@ jobs:
               shown=$((shown + 1))
               if [ "$shown" -gt 9 ]; then break; fi
               message="$(sed 's/%/%25/g' "$part" | awk '{printf "%s%%0A", $0}')"
-              echo "::warning title=Layout ($(wc -l < findings.txt) findings, part ${shown})::${message}"
+              echo "::error title=Layout ($(wc -l < findings.txt) findings, part ${shown})::${message}"
             done
+            status=1
           else
             echo "::notice title=Layout::Nothing out of place on any page, at either size."
           fi
           if [ "$status" -ne 0 ]; then
             summary="$(grep -A40 -E "^[[:space:]]*(not ok|✖)" test.log | grep -v -E "^[[:space:]]*(---|\.\.\.|duration_ms:|type:)" | head -120 | sed 's/%/%25/g' | awk '{printf "%s%%0A", $0}')"
-            echo "::error title=Browser checks failed::${summary}"
+            if [ -n "$summary" ]; then echo "::error title=Browser checks failed::${summary}"; fi
             exit 1
           fi
       - name: Keep a picture of every page

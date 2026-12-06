@@ -719,7 +719,8 @@ img.head { flex: none; }
   .account-open { flex-basis: 100%; }
   /* what is to be said about an account is said in full on a phone, on two lines if need be */
   .account-meta { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
-  .account-figure { text-align: left; min-width: 0; flex: 1; }
+  /* the three figures stand on one line at the top: one whose words run over three lines does not push its number up */
+  .account-figure { text-align: left; min-width: 0; flex: 1; align-self: flex-start; }
 }
 
 /* the flipping card: three figures over the line of the worth */

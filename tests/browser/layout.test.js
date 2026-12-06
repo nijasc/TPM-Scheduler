@@ -72,6 +72,9 @@ async function open(set, screen, address, options = {}) {
             return route.fulfill({ status: 200, contentType: 'text/event-stream', body: 'retry: 600000\nevent: state\ndata: ' + JSON.stringify(state) + '\n\n' });
         }
         if (url.pathname.startsWith('/api/')) {
+            // options.failing: a path -> [status, what the server says], for a request that is refused
+            const failure = (options.failing || {})[url.pathname];
+            if (failure) return route.fulfill({ status: failure[0], json: { error: failure[1] } });
             if (request.method() === 'POST') return route.fulfill({ json: posts[url.pathname] || { ok: true } });
             const instance = url.searchParams.get('instance');
             let data = answers[url.pathname + (instance ? '?instance=' + instance : '')];
@@ -327,6 +330,55 @@ test('a question before something happens, and the list of accounts', async () =
             await opened.page.waitForTimeout(200);
             assert.ok(await opened.page.locator('.menu.accounts').count(), 'the list of accounts did not open');
             await look(opened, 'two list of accounts ' + screen);
+        } finally {
+            await opened.context.close();
+        }
+    }
+});
+
+test('where an account is, what became of the flips, and the passkeys that may sign in', async () => {
+    // an account that is not in SkyBlock is said in the colour of a warning, in the list and under a single name
+    const place = (kind, label) => (state) => { state.instances[0].locations = [{ name: 'Notch', kind: kind, label: label, area: '' }]; };
+    await each('two', [['in limbo', '/#overview', ['Limbo']]], { answers: states('two', place('limbo', 'Limbo')) });
+    await each('one', [['in a lobby', '/#overview', ['Lobby']]], { answers: states('one', place('lobby', 'Lobby')) });
+    // an hour of flips of which none was bought: every row, and the sentence that says why
+    const flow = { offered: 40, blocked: 1350, bought: 0, lost: 30, busy: 4, away: 2, poor: 1, minutes: 60 };
+    await each('one', [['flips of the hour', '/#coflnet', ['Flips in the last hour', 'Blocked by your settings', 'Somebody else was faster', 'Others were faster']]],
+        { answers: states('one', (state) => { state.status.flow = flow; }) });
+    // two passkeys, one of them made at another address
+    const keys = { limit: 10, passkeys: [
+        { id: 'a2V5LW9uZQ', name: 'My phone', origin: ORIGIN, added: 1796000000, used: 1796500000 },
+        { id: 'a2V5LXR3bw', name: 'A security key with a rather long name', origin: 'https://tpm.example.com', added: 1796100000, used: null }] };
+    await each('one', [['passkeys', '/#settings', ['My phone', 'last used', 'works at tpm.example.com']]], { answers: { '/api/passkeys': keys } });
+});
+
+test('what a page looks like after something was pressed or went wrong', async () => {
+    // a page that could not be loaded says so and offers to try again
+    await each('one', [['accounts not loaded', '/#accounts', ['This page could not be loaded.']]], { failing: { '/api/account': [502, 'Bad gateway'] } });
+    for (const screen of Object.keys(SCREENS)) {
+        // the question that needs the password
+        let opened = await open('one', screen, '/#danger');
+        try {
+            await opened.page.getByRole('button', { name: 'Reset all data', exact: true }).click();
+            await opened.page.waitForTimeout(200);
+            assert.ok(await opened.page.locator('.dialog input[type="password"]').count(), 'the question does not ask for the password');
+            await look(opened, 'one password question ' + screen);
+        } finally {
+            await opened.context.close();
+        }
+        // selling out with an amount typed in, and the question before it starts
+        opened = await open('one', screen, '/#liquidate');
+        try {
+            await opened.page.getByLabel('Stop when the purses hold this many coins').fill('500m');
+            await opened.page.waitForTimeout(200);
+            assert.ok(await opened.page.getByText('Stops when the purses hold 500,000,000 coins.').count(), 'the amount was not understood');
+            await look(opened, 'one liquidate amount ' + screen);
+            const start = opened.page.getByRole('button', { name: 'Start selling out', exact: true });
+            if (await start.count() && await start.isEnabled()) {
+                await start.click();
+                await opened.page.waitForTimeout(200);
+                if (await opened.page.locator('.dialog').count()) await look(opened, 'one liquidate question ' + screen);
+            }
         } finally {
             await opened.context.close();
         }
