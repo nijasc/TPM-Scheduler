@@ -1,5 +1,32 @@
 # Changelog
 
+## [2.22.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.21.2...v2.22.0) (2026-12-06)
+
+
+### Features
+
+* **dashboard:** a step of the upkeep that keeps failing is told on the Overview ([4c6483e](https://github.com/nijasc/TPM-Scheduler/commit/4c6483e1d15085dc1d5cd3a7a83f263a21533360))
+* the upkeep knows how its steps went, and tells the ones that keep failing ([ee684ea](https://github.com/nijasc/TPM-Scheduler/commit/ee684ea56ca02a2ebab1cf218748e20defb7253f))
+
+
+### Bug Fixes
+
+* **dashboard:** a live connection ends with its session ([a492068](https://github.com/nijasc/TPM-Scheduler/commit/a49206819c4f434aedfc3cf484156c252cb4caf5))
+* **dashboard:** a visitor cannot use up the server's connections ([a492068](https://github.com/nijasc/TPM-Scheduler/commit/a49206819c4f434aedfc3cf484156c252cb4caf5))
+* **dashboard:** a webhook typed into the config as text has to be a Discord webhook ([a492068](https://github.com/nijasc/TPM-Scheduler/commit/a49206819c4f434aedfc3cf484156c252cb4caf5))
+* **dashboard:** an address reached over HTTPS is HTTPS-only from then on ([13a14c9](https://github.com/nijasc/TPM-Scheduler/commit/13a14c92710e5b27b5c9e885fa994e8f4cfb963e))
+* **dashboard:** answers are not kept by a cache unless they say how long ([13a14c9](https://github.com/nijasc/TPM-Scheduler/commit/13a14c92710e5b27b5c9e885fa994e8f4cfb963e))
+* **dashboard:** coins are written the same way at every size ([4c6483e](https://github.com/nijasc/TPM-Scheduler/commit/4c6483e1d15085dc1d5cd3a7a83f263a21533360))
+* **dashboard:** malformed requests are answered, not left to crash ([a492068](https://github.com/nijasc/TPM-Scheduler/commit/a49206819c4f434aedfc3cf484156c252cb4caf5))
+* **dashboard:** plain http through the tunnel is sent on to https ([a492068](https://github.com/nijasc/TPM-Scheduler/commit/a49206819c4f434aedfc3cf484156c252cb4caf5))
+* **dashboard:** small things from the last look at the pages ([4c6483e](https://github.com/nijasc/TPM-Scheduler/commit/4c6483e1d15085dc1d5cd3a7a83f263a21533360))
+* **dashboard:** the Network charts show the period that is chosen ([4c6483e](https://github.com/nijasc/TPM-Scheduler/commit/4c6483e1d15085dc1d5cd3a7a83f263a21533360))
+* **dashboard:** the server that may control the bot cannot be set from the dashboard ([13a14c9](https://github.com/nijasc/TPM-Scheduler/commit/13a14c92710e5b27b5c9e885fa994e8f4cfb963e))
+* **dashboard:** the sign-in lock counts IPv6 by network, and the owner can lift it ([a492068](https://github.com/nijasc/TPM-Scheduler/commit/a49206819c4f434aedfc3cf484156c252cb4caf5))
+* **report:** the bar over a name can be seen on a dark page ([5febcb6](https://github.com/nijasc/TPM-Scheduler/commit/5febcb6349dacf62c2e4be3abfea3c8e04e2c5aa))
+* **report:** the public report no longer says exactly how many flips there were ([9d6bbfd](https://github.com/nijasc/TPM-Scheduler/commit/9d6bbfd89e0972ff0ff0939b60c3b735d0712505))
+* **tpm:** the Coflnet session is only ever sent to Coflnet ([625a00c](https://github.com/nijasc/TPM-Scheduler/commit/625a00ca8ca2fda038548a94f76f5d96a4c5bda9))
+
 ## [2.21.2](https://github.com/nijasc/TPM-Scheduler/compare/v2.21.1...v2.21.2) (2026-12-06)
 
 
