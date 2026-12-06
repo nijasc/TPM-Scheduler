@@ -790,29 +790,50 @@ the old service. What changed:
   read; it was written by a third party and is run as an unprivileged user for that reason.
 - **TPM talks to nobody you did not choose.** The original TPM connected, unencrypted, to its
   author's server on every start; that server could control the bot and was sent your webhook.
-  In the TPM built here that connection only exists if you set `backend` in `config.json5`.
-  Left are Hypixel, Microsoft (sign-in), Coflnet, Mojang's and Hypixel's public APIs and your
-  Discord webhooks.
+  In the TPM built here that connection only exists if you set `backend` in `config.json5`,
+  and that can only be done in the file on the server, not from the dashboard. Left are
+  Hypixel, Microsoft (sign-in), Coflnet, Mojang's and Hypixel's public APIs and your Discord
+  webhooks. The Coflnet session is sent to addresses of coflnet.com and to nothing else, also
+  when Coflnet moves the connection to another of its servers.
 - **Updates cannot be steered from the bot's side.** The dashboard (and so TPM, which runs as
   the same user) can only *ask* for an update of nijasc-tpm. On a system-wide install root does
   the work, reads nothing from the bot folder that decides what is installed, and touches the
   two status files there only while acting as the bot's user.
 - **Secrets stay on the server.** Config, settings and logs are readable by the bot's user only.
   Webhook addresses, the Coflnet session and login tokens are masked in `status`, `config`, the
-  dashboard and Discord messages.
+  dashboard and Discord messages, and taken out of console lines before they are shown or
+  logged, whoever printed them.
+- **What other players write cannot steer anything.** The scheduler reads TPM's console and
+  acts on TPM's and Coflnet's own lines (a sign-in link, a kick, a required version). Chat is
+  on that console too. Every such line is only recognised at the start of a line, where chat
+  has its sender; a chat message cannot bring a line break or a carriage return of its own.
 - **The public report** is the one page without a password, and it is off until you switch it
   on. It is not the dashboard with things hidden: it is built from a short list of rounded
   numbers, and names, items and single flips are never sent to it. See
   [the public report](#the-public-report).
 - **The dashboard** has one password (stored as a PBKDF2 hash), an HttpOnly/SameSite cookie,
   refuses cross-site requests, locks the login after repeated wrong passwords, sends a strict
-  Content-Security-Policy, and never lets the browser change the start command, its password or
-  the port and address it listens on. The tunnel can be changed in the browser, through a form
-  that accepts only the four modes, a validated hostname and a token (which is never sent back).
-  Sessions survive a restart as hashes of their random tokens. Anyone who knows the password can
-  type into TPM's console and move the tunnel, so choose a good one (the generated one is). For
-  another lock in front of it, put
+  Content-Security-Policy, and never lets the browser change the start command, its password,
+  the port and address it listens on, or TPM's `backend`. The tunnel can be changed in the
+  browser, through a form that accepts only the four modes, a validated hostname and a token
+  (which is never sent back). Sessions survive a restart as hashes of their random tokens, and
+  end everywhere when the password is changed: an open page stops receiving within seconds.
+  Through the tunnel it is HTTPS only: plain `http://` is sent on, and browsers are told to
+  stay with HTTPS. Anyone who knows the password can type into TPM's console and move the
+  tunnel, so choose a good one (the generated one is). For another lock in front of it, put
   [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/policies/access/) on the hostname.
+- **If the sign-in is locked and it was not you.** Eight wrong passwords from one address (one
+  /64 for IPv6), or forty from everybody, lock the sign-in for ten minutes; browsers that are
+  signed in keep working. Somebody can do that to you on purpose. `nijasc-tpm web password` on
+  the server ends the lock at once, with a new password or the old one typed again.
+- **Without the tunnel.** The dashboard listens on the server itself. If you make it listen
+  on a public address instead, the password and everything else travel unencrypted: put a
+  proxy with TLS in front. Behind a proxy of your own every visitor counts as the same one
+  for the sign-in lock (only Cloudflare's word on who a visitor is gets believed, and only
+  while a tunnel is on).
+- **Releases** are built by jobs that cannot write to the repository or to a release, because
+  building runs the install scripts of TPM's dependencies. The jobs that publish run none of
+  that code. See the top of [`release.yml`](.github/workflows/release.yml).
 - **Discord messages** cannot be abused to ping people or plant links: game text is only shown
   inside code blocks and mentions are restricted to your own ID.
 - **The installer** downloads from this repository over HTTPS, checks a release against its
