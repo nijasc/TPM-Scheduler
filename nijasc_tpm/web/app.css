@@ -154,7 +154,10 @@ svg.icon { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: no
   .grid.cols-3 { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 640px) {
-  .grid.cols-4, .grid.cols-2 { grid-template-columns: minmax(0, 1fr); }
+  .grid.cols-2 { grid-template-columns: minmax(0, 1fr); }
+  .grid.cols-4 { gap: 8px; }                  /* two by two (the rule above for narrow screens) */
+  .grid.cols-4 > .stat { padding: 14px 16px; }
+  .grid.cols-4 .stat-value { font-size: 24px; }
   .main { padding: 16px; }
   .topbar-inner { padding: 0 16px; }
   .brand small { display: none; }
@@ -289,11 +292,11 @@ textarea.code { font-size: 13px; min-height: 420px; white-space: pre; overflow: 
 .form-row:first-child { padding-top: 0; }
 .form-row .control { display: flex; justify-content: flex-end; min-width: 0; }
 .form-row .control > * { max-width: 100%; }
-.form-row .control > .row { flex: 1; justify-content: flex-end; }      /* a field with its buttons: as wide as a field alone */
+.form-row .control > .row { flex: 1; justify-content: flex-end; flex-wrap: nowrap; }      /* a field with its buttons: as wide as a field alone, on one line */
 @media (max-width: 720px) {
   .form-row { grid-template-columns: minmax(0, 1fr); }
   .form-row .control { justify-content: flex-start; }
-  .form-row .control > .row { justify-content: flex-start; }
+  .form-row .control > .row { justify-content: flex-start; flex-wrap: wrap; }
 }
 
 .switch {
@@ -438,6 +441,7 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .kv dt { color: hsl(var(--muted-foreground)); }
 .kv dd { margin: 0; text-align: right; min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 640px) {
+  .chart-axis span { font-size: 10px; }
   /* a command is not broken in two: it stands under what it is for */
   .kv.commands { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .kv.commands dd { text-align: left; margin-bottom: 10px; }
@@ -710,8 +714,6 @@ img.head { flex: none; }
   /* what is to be said about an account is said in full on a phone, on two lines if need be */
   .account-meta { white-space: normal; overflow: visible; overflow-wrap: anywhere; }
   .account-figure { text-align: left; min-width: 0; flex: 1; }
-  .liq-account .account-figure { width: auto; flex: 1 1 100%; display: flex; gap: 6px; align-items: baseline; text-align: left; }
-  .liq-account .account-figure:empty { display: none; }
 }
 
 /* the flipping card: three figures over the line of the worth */
@@ -732,6 +734,11 @@ img.head { flex: none; }
 .liq-inv .inv-cell { width: 30px; height: 30px; cursor: default; }
 .liq-inv.off { opacity: 0.45; }
 .liq-account .account-figure { flex: none; width: 72px; text-align: right; }
+@media (max-width: 640px) {
+  /* what is left to sell stands in one line under the account */
+  .liq-account .account-figure { width: auto; flex: 1 1 100%; display: flex; gap: 6px; align-items: baseline; text-align: left; }
+  .liq-account .account-figure:empty { display: none; }
+}
 .liq-progress { display: flex; align-items: center; gap: 12px; }
 .liq-progress .progress { flex: 1; }
 
@@ -882,6 +889,18 @@ details.said > div { margin-top: 8px; padding: 10px 12px; border: 1px solid hsl(
   .table td.truncate { width: 100%; }
   .table td, .table th { padding-right: 8px; }
   .table .num { padding-left: 8px; }
+  /* A table with more columns than a phone has room for: each row is two lines there. What it
+     is about first, with its state at the end of the line; its figures under it, each with
+     the name its column has on a wide screen. */
+  .table.stack-sm, .table.stack-sm tbody { display: block; }
+  .table.stack-sm thead { display: none; }
+  .table.stack-sm tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 10px 0; border-bottom: 1px solid hsl(var(--border)); }
+  .table.stack-sm tr:last-child { border-bottom: 0; padding-bottom: 0; }
+  .table.stack-sm td { display: block; width: auto; max-width: none; padding: 0; border: 0; text-align: left; }
+  .table.stack-sm td.truncate { flex: 1 1 calc(100% - 120px); min-width: 0; }
+  .table.stack-sm td[data-label]::before { content: attr(data-label) " "; color: hsl(var(--muted-foreground)); font-weight: 400; }
+  .table.stack-sm td:empty { display: none; }
+  .table.stack-sm td:last-child { margin-left: auto; }
   .dialog { padding: 18px; }
   .dialog .actions .btn { flex: 1; }
   /* below 16px, phones zoom into a field when it is tapped */

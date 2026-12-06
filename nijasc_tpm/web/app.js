@@ -1107,7 +1107,7 @@
     const figure = (label, span) => h('div', null, h('div', { class: 'stat-label', text: label }),
       h('div', { class: 'stat-value compact', text: span.sold ? signedCoins(span.profit) : '\u2013', title: span.sold ? fmt.int(span.profit) + ' coins' : null }),
       h('div', { class: 'stat-sub', text: span.sold ? 'from ' + fmt.plural(span.sold, 'sale') : 'no sale with a known cost' }));
-    const figures = h('div', { class: 'grid cols-3' }, figure('Today', profit.today), figure('Last 7 days', profit.week), figure('Last ' + profit.days + ' days', profit.month));
+    const figures = h('div', { class: 'grid cols-3 tight' }, figure('Today', profit.today), figure('Last 7 days', profit.week), figure('Last ' + profit.days + ' days', profit.month));
     const rows = profit.finders || [];
     const table = rows.length ? h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
       h('thead', null, h('tr', null, h('th', { text: 'Found by' }), h('th', { class: 'num', text: 'Sales' }), h('th', { class: 'num', text: 'Profit' }),
@@ -1295,7 +1295,8 @@
       h('h2', { class: 'section-title', text: account.name }),
       badge(account.live ? 'Online' : 'Not online', account.live ? 'ok' : '', true),
       h('span', { class: 'muted small' }, 'as of ', h('span', { dataset: { since: account.at, asof: '1' }, text: fmt.dur(now() - account.at) }), ' ago'),
-      account.purse === null ? null : h('span', { class: 'muted small', text: '\u00b7 purse ' + fmt.int(account.purse) + ' coins' }));
+      // with several accounts the tile above has the sum: here is this account's share of it
+      several() && account.purse !== null ? h('span', { class: 'muted small', text: '\u00b7 purse ' + fmt.coins(account.purse) }) : null);
     const note = account.note && now() - account.note.at < 1800
       ? alertBox(account.note.ok ? 'info' : 'warn', account.note.ok ? 'The bot answered' : 'The bot could not do it', h('span', null, account.note.text, ' (', fmt.time(account.note.at), ')'))
       : null;
@@ -1444,7 +1445,8 @@
       content = h('div', { class: 'empty', text: 'No auctions.' });
     } else {
       const rows = auctions.items.slice().sort((a, b) => (AUCTION_ORDER[a.status] - AUCTION_ORDER[b.status]) || ((a.ends || 0) - (b.ends || 0)));
-      content = h('div', { class: 'table-wrap' }, h('table', { class: 'table' },
+      // five columns do not fit a phone: there each auction is two lines (see .table.stack-sm)
+      content = h('div', { class: 'table-wrap' }, h('table', { class: 'table stack-sm' },
         h('thead', null, h('tr', null, h('th', { text: 'Item' }), h('th', { text: 'State' }), h('th', { class: 'num', text: 'Price' }),
           h('th', { class: 'num', text: 'Cost', title: 'What the bot paid for it, where it bought and listed the item itself' }),
           h('th', { class: 'num', text: 'Ends in' }), h('th', { 'aria-label': 'Cut the price' }))),
@@ -1456,10 +1458,12 @@
           return h('tr', null,
             h('td', { class: 'truncate' }, h('span', { class: 'item-line' }, itemIcon(entry.icon || entry.tag), itemName(entry.name + (entry.count > 1 ? ' \u00d7' + entry.count : ''), entry.tag, null))),
             h('td', null, badge(label, kind)),
-            h('td', { class: 'num nowrap', text: coinsOrDash(entry.price), title: entry.price === null ? null : fmt.int(entry.price) + ' coins' + (entry.bin ? '' : ' (bids)')
+            h('td', { class: 'num nowrap', dataset: { label: 'Price' }, text: coinsOrDash(entry.price), title: entry.price === null ? null : fmt.int(entry.price) + ' coins' + (entry.bin ? '' : ' (bids)')
               + (entry.cuts ? ', cut ' + fmt.plural(entry.cuts, 'time') : '') }),
-            h('td', { class: 'num muted nowrap', text: coinsOrDash(entry.paid), title: entry.paid === null ? 'Not known: the bot did not buy and list this item itself' : fmt.int(entry.paid) + ' coins' }),
-            h('td', { class: 'num muted nowrap' }, ends),
+            // a cost that is not known says nothing in two lines: only the wide table has its dash
+            h('td', { class: 'num muted nowrap' + (entry.paid === null ? ' hide-sm' : ''), dataset: { label: 'Cost' }, text: coinsOrDash(entry.paid),
+              title: entry.paid === null ? 'Not known: the bot did not buy and list this item itself' : fmt.int(entry.paid) + ' coins' }),
+            h('td', { class: 'num muted nowrap', dataset: entry.status === 'active' && entry.ends ? { label: 'Ends in' } : {} }, ends),
             h('td', { class: 'num' }, entry.key ? button('Cut', { variant: 'ghost sm', disabled: !can, title: 'Take it back and list it cheaper', onclick: () => cutPrice(account, entry) }) : null));
         }))));
     }
@@ -2835,7 +2839,7 @@
       if (state.value === '') {
         fill(box, badge('Will be removed when you save', 'warn'), button('Undo', { variant: 'ghost sm', onclick: () => { state.value = null; state.editing = false; draw(); } }));
       } else if (state.set && !state.editing) {
-        fill(box, h('code', { text: state.shown || 'saved' }),
+        fill(box, h('code', { class: 'truncate', text: state.shown || 'saved' }),
           button('Change', { variant: 'outline sm', onclick: () => { state.editing = true; draw(); } }),
           button('Remove', { variant: 'ghost sm', onclick: () => { state.value = ''; draw(); } }));
       } else {
