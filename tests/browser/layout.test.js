@@ -373,12 +373,11 @@ test('what a page looks like after something was pressed or went wrong', async (
             await opened.page.waitForTimeout(200);
             assert.ok(await opened.page.getByText('Stops when the purses hold 500,000,000 coins.').count(), 'the amount was not understood');
             await look(opened, 'one liquidate amount ' + screen);
-            const start = opened.page.getByRole('button', { name: 'Start selling out', exact: true });
-            if (await start.count() && await start.isEnabled()) {
-                await start.click();
-                await opened.page.waitForTimeout(200);
-                if (await opened.page.locator('.dialog').count()) await look(opened, 'one liquidate question ' + screen);
-            }
+            // the button is pressed with the cursor still in the field: the press has to find it
+            await opened.page.getByRole('button', { name: 'Start selling out', exact: true }).click();
+            await opened.page.waitForTimeout(200);
+            assert.ok(await opened.page.locator('.dialog').count(), 'the question before selling out did not open');
+            await look(opened, 'one liquidate question ' + screen);
         } finally {
             await opened.context.close();
         }

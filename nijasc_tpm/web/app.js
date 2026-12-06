@@ -249,7 +249,7 @@
 
   /* What was loaded belongs to the account that was shown before: it is forgotten, and whatever
      is still on its way is not taken any more (every loader looks at S.epoch). */
-  function forgetLoaded() {
+  function forgetAccount() {
     S.epoch += 1;
     S.items = { data: null, at: 0, loading: false, error: '', selected: {} };
     S.net.data = null; S.net.at = 0; S.net.loading = false;
@@ -273,7 +273,7 @@
     if (!data || asked !== S.choosing) return;          // refused, or another account was chosen meanwhile
     S.account = id;
     try { localStorage.setItem('nt-account', id); } catch (_) { /* private mode */ }
-    forgetLoaded();
+    forgetAccount();
     S.data = data;
     renderShell();
     connect();
@@ -373,8 +373,15 @@
       const inside = () => Array.from(overlay.querySelectorAll('button, input, textarea, select, a[href]')).filter((el) => !el.disabled);
       const onKey = (event) => {
         if (event.key === 'Escape') { event.preventDefault(); close(false); return; }
-        // Enter in a field of the dialog is "go on", as in any form
-        if (event.key === 'Enter' && event.target && event.target.tagName === 'INPUT' && overlay.contains(event.target)) { event.preventDefault(); close(true); return; }
+        // Enter in a field of the dialog is "go on", as in any form: to the next field that is
+        // still empty, and from the last one to the answer
+        if (event.key === 'Enter' && event.target && event.target.tagName === 'INPUT' && overlay.contains(event.target)) {
+          event.preventDefault();
+          const fields = Array.from(overlay.querySelectorAll('input'));
+          const next = fields.slice(fields.indexOf(event.target) + 1).find((el) => !el.value);
+          if (next) next.focus(); else close(true);
+          return;
+        }
         if (event.key !== 'Tab') return;
         // the keyboard stays in the dialog: behind it is a page that cannot be seen
         const all = inside();
@@ -493,6 +500,7 @@
       error.textContent = '';
       try {
         await api('/api/login', { password: input.value });
+        app.dataset.view = '';      // should the form be needed after all (a cookie that was not kept), it is drawn anew
         boot();
       } catch (failure) {
         error.textContent = failure.message;
@@ -507,6 +515,7 @@
         error.textContent = '';
         try {
           await passkeySignIn();
+          app.dataset.view = '';
           boot();
         } catch (failure) {
           error.textContent = passkeyTrouble(failure);
@@ -589,7 +598,7 @@
     if (S.account && !instances().some((entry) => entry.id === S.account)) {
       S.account = '';
       try { localStorage.removeItem('nt-account'); } catch (_) { /* private mode */ }
-      forgetLoaded();
+      forgetAccount();
     }
     if (first || wasSetup !== data.setup_needed || !sameAccounts) renderShell();
     else updateView();
@@ -1466,7 +1475,8 @@
         h('p', { class: 'muted', text: 'It needs a TPM newer than 2.3.0. If yours is older, press Update on the Overview.' }))));
       return;
     }
-    keyed(view, 'money', data.totals, () => moneyTiles(Object.assign({ per_account: data.accounts.map((account) => ({ name: account.name, purse: account.purse })) }, data.totals)));
+    keyed(view, 'money', data.totals, () => moneyTiles(Object.assign({ per_account: data.accounts.map((account) => ({ name: account.name, purse: account.purse, live: account.live,
+      at: account.live ? null : account.at, auctions_known: account.totals.auctions_known })) }, data.totals)));
     // every account at once: one switch for all of them (also for those that have nothing to show yet)
     keyed(view, 'regular', showingAll() ? instances().map((entry) => entry.regular_sell) : null, () => {
       if (!showingAll()) return h('div', { hidden: true });
@@ -2740,7 +2750,15 @@
         start.disabled = !now.accounts || (Boolean(text) && value === null) || (value !== null && now.known && value <= now.purse);
       };
       amount.addEventListener('input', () => { S.liq.amount = amount.value; check(); });
-      amount.addEventListener('change', () => renderLiquidation(view));      // the tiles follow once the amount is typed
+      // The tiles follow once the amount is typed. Only the tiles: "change" comes when the cursor
+      // leaves the field, which is the moment a button is pressed, and a page drawn anew between
+      // the press and the release never gets that click.
+      amount.addEventListener('change', () => {
+        const draft = h('div');
+        renderLiquidation(draft);
+        const fresh = draft.querySelector('.money'), old = view.querySelector('.money');
+        if (fresh && old) old.replaceWith(fresh);
+      });
       check();
       fill(view, tiles, accounts,
         card('Stop at', 'How many coins the purses should hold together, like 500m or 1.5b. Selling out stops there.',
@@ -2895,6 +2913,7 @@
 
   function mountScreens(view) {
     view.dataset.kind = 'screens';
+    S.menus = { data: null, loading: false };       // asked again whenever the page is opened: the bot may have recorded since
     fill(view, h('div', { class: 'empty', text: 'Loading\u2026' }));
     if (S.screens.data) renderScreens(view);
     loadScreens();

@@ -59,8 +59,10 @@ def check(text: str) -> None:
 
     def declare(index: int, name: str, kind: str) -> None:
         known = scopes[index].get(name)
-        # two functions of one name are allowed (the second wins); anything with const, let or class is not
-        if known and "lexical" in (kind, known[0]):
+        # With const, let or class the file does not load at all. Two functions of one name are
+        # allowed by the language, and are a mistake all the same: the later one silently takes
+        # the place of the earlier, and every call of the first one runs the second.
+        if known:
             raise JsError("line %d: %r is declared twice in the same scope (first on line %d)" % (line, name, known[1]))
         scopes[index][name] = (kind, line)
 

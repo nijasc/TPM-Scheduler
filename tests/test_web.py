@@ -857,7 +857,7 @@ class StaticFileTests(unittest.TestCase):
         # A second "const HOUR" at the top of a test file once went out: the file did not load,
         # none of its checks ran, and the build that a release waits for failed.
         for fine in ["const a = 1; function f() { const a = 2; } for (const x of y) { } for (const x of z) { }",
-                     "function a() {} function a() {}",
+                     "function a() {} function b() { function a() {} }",
                      "const { a, b: c, ...d } = e; const [f, [g, h]] = i; let j;",
                      "const { a = [b, c] } = d; const b = 1; const c = 2;",
                      "const x = function a() {}; const a = 1;",
@@ -869,7 +869,11 @@ class StaticFileTests(unittest.TestCase):
         for twice in ["const HOUR = 1;\nfunction f() {}\nconst HOUR = 2;", "let a; const a = 1;", "const { a, b } = c; const b = 1;",
                       "const { a: b } = c; let b;", "const [a, [b]] = c; class b {}", "function a() {}\nconst a = 1;", "class A {}\nclass A {}",
                       "function f() { const a = 1; if (x) { const a = 2; } const a = 3; }", "for (const [key, key] of x) {}",
-                      "switch (a) { case 1: const b = 1; break; case 2: const b = 2; }", "const { a, ...b } = c; const b = 2;"]:
+                      "switch (a) { case 1: const b = 1; break; case 2: const b = 2; }", "const { a, ...b } = c; const b = 2;",
+                      # two functions of one name: the language allows it, and the later one silently takes the place of
+                      # the earlier. That is how an account switch once ran a function of the danger zone.
+                      "function a() {} function a() {}", "function forget() { one(); }\nfunction other() {}\nfunction forget() { two(); }",
+                      "(() => { function a() {} async function a() {} })();"]:
             with self.assertRaises(jscheck.JsError, msg=twice) as caught:
                 jscheck.check(twice)
             self.assertIn("declared twice", str(caught.exception))

@@ -758,6 +758,9 @@ test('an account is only shown once the server has answered for it', async () =>
         // and it works when the server answers
         await choose('Steve');
         assert.strictEqual(dashboard.document.querySelector('.switcher').textContent.trim(), 'Steve');
+        // ... with what belongs to Steve: nothing that was loaded for Notch is kept and shown under the new name
+        assert.ok(dashboard.requests.some((request) => request.path === '/api/items' && request.instance === 'steve'),
+            'the new account is shown with what was loaded for the other one');
     });
 });
 
