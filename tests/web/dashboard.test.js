@@ -556,8 +556,10 @@ test('how an amount of coins may be written', async () => {
             assert.strictEqual(await said(text), 'Stops when the purses hold ' + coins + ' coins.', text);
         }
         for (const text of ['lots', '5x', '-5m', '1e9', 'm', '1.2.3b']) assert.strictEqual(await said(text), 'Write it like 500m, 1.5b or 250000000.', text);
-        // thousands in groups of three, with or without a letter behind them
-        for (const [text, coins] of [['1,250,000k', '1,250,000,000'], ['1.250.000k', '1,250,000,000'], ['2,25m', '2,250,000'], ['1.25b', '1,250,000,000'], ['999', '999']]) {
+        // thousands in groups of three, with or without a letter behind them (all above what the purse holds:
+        // below it the page says "The purses hold that already.")
+        for (const [text, coins] of [['1,250,000k', '1,250,000,000'], ['1.250.000k', '1,250,000,000'], ['2,25b', '2,250,000,000'], ['1.25b', '1,250,000,000'],
+            ['1,250,000,000', '1,250,000,000']]) {
             assert.strictEqual(await said(text), 'Stops when the purses hold ' + coins + ' coins.', text);
         }
         // "1,500k" can be a thousand and a half or one and a half: an amount of coins is asked for again, not guessed
