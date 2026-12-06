@@ -243,11 +243,32 @@ ensure_runtime_libraries() {
 # the program itself
 # ---------------------------------------------------------------------------
 
+# True when the folder $1 can be taken for a copy of the repository that the person running
+# this put there: it belongs to them (or to root, or to whoever called sudo), and not
+# everybody may write to it. A script that was saved to /tmp and run from there has /tmp as
+# its folder, and anybody on the machine can lay a "nijasc_tpm" next to it: that is not a
+# copy of the repository, and with sudo it would be installed and run as root.
+own_folder() {
+  local dir="$1" who
+  who="$(id -u)"
+  [ -n "$(find "$dir" -maxdepth 0 -type d ! -perm -0002 \( -user "$who" -o -user 0 \) 2>/dev/null)" ] && return 0
+  case "${SUDO_UID:-}" in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  [ "$who" = "0" ] && [ -n "$(find "$dir" -maxdepth 0 -type d ! -perm -0002 -user "$SUDO_UID" 2>/dev/null)" ]
+}
+
 install_program() {
   local source_dir="" staging="$PREFIX/app.new" script_dir=""
   if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
     script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    [ -f "$script_dir/nijasc_tpm/__init__.py" ] && [ -f "$script_dir/nijasc-tpm" ] && source_dir="$script_dir"
+    if [ -f "$script_dir/nijasc_tpm/__init__.py" ] && [ -f "$script_dir/nijasc-tpm" ]; then
+      if own_folder "$script_dir" && own_folder "$script_dir/nijasc_tpm"; then
+        source_dir="$script_dir"
+      elif [ -z "${NIJASC_TPM_FORCE_DOWNLOAD:-}" ]; then
+        warn "Not taking the program that lies next to this script: $script_dir is somebody else's folder, or one everybody may write to. Downloading it instead."
+      fi
+    fi
   fi
 
   umask 022

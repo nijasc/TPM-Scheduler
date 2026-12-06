@@ -608,6 +608,68 @@ class InstallerTests(InstallBase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertNotIn("HIJACKED", result.stdout)
 
+    def test_a_program_laid_next_to_the_installer_in_a_shared_folder_is_not_installed(self):
+        # The installer was saved to a folder everybody may write to (/tmp), and somebody else
+        # put a "nijasc_tpm" next to it. Run with sudo, that would be installed and run as root.
+        shared = self.root / "shared"
+        (shared / "nijasc_tpm").mkdir(parents=True)
+        marker = self.root / "planted-code-ran"
+        (shared / "nijasc_tpm" / "__init__.py").write_text("open(%r, 'w').write('ran')\n__version__ = '9.9.9'\n" % str(marker))
+        (shared / "nijasc-tpm").write_text("#!/bin/sh\necho planted > %s\n" % marker)
+        (shared / "nijasc-tpm").chmod(0o755)
+        script = shared / "install.sh"
+        script.write_text((REPO / "install.sh").read_text())
+        shared.chmod(0o1777)
+        url = self.serve(self.tarball())
+        result = self.install("--no-setup", env={"NIJASC_TPM_TARBALL_URL": url}, script=str(script))
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("Not taking the program that lies next to this script", result.stdout)
+        self.assertIn("Downloading nijasc-tpm", result.stdout)
+        self.assertNotIn("Copying the program from", result.stdout)
+        self.assertFalse(marker.exists(), "the planted program was run")
+        self.assertNotIn("9.9.9", (self.prefix / "app" / "nijasc_tpm" / "__init__.py").read_text())
+        self.assertTrue((self.prefix / "app" / "nijasc_tpm" / "supervisor.py").exists())
+        # the same folder, but only its owner may write to it: a copy of the repository like any other
+        shared.chmod(0o755)
+        (shared / "nijasc_tpm" / "__init__.py").write_text((REPO / "nijasc_tpm" / "__init__.py").read_text())
+        result = self.install("--no-setup", "--upgrade", script=str(script))
+        self.assertIn("Copying the program from %s" % shared, result.stdout)
+
+    def test_self_update_from_a_branch_runs_the_installer_from_a_folder_of_its_own(self):
+        from unittest import mock
+
+        from nijasc_tpm import cli
+        from nijasc_tpm.ui import UI
+
+        seen = {}
+
+        class Download:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self, limit):
+                return b"#!/usr/bin/env bash\necho the installer\n"
+
+        def call(command, env=None):
+            script = Path(command[1])
+            seen.update(command=command, env=env, mode=script.parent.stat().st_mode & 0o777, folder=script.parent,
+                        beside=sorted(path.name for path in script.parent.iterdir()))
+            return 0
+
+        with mock.patch.object(cli.urllib.request, "urlopen", return_value=Download()), mock.patch.object(cli.subprocess, "call", call):
+            self.assertEqual(cli._install_ref("main", UI(io.StringIO())), 0)
+        self.assertEqual(seen["command"][0::2], ["bash", "--upgrade"])
+        # nobody else can lay anything next to it, and it is told not to look there anyway
+        self.assertEqual((seen["mode"], seen["beside"]), (0o700, ["install.sh"]))
+        self.assertEqual((seen["env"]["NIJASC_TPM_FORCE_DOWNLOAD"], seen["env"]["NIJASC_TPM_REF"]), ("1", "main"))
+        self.assertFalse(seen["folder"].exists())                                       # and it is gone afterwards
+        for bad in ("../main", "main; rm -rf /", "", "a" * 90, "main\n"):
+            with self.assertRaises(cli.CliError, msg=bad):
+                cli._install_ref(bad, UI(io.StringIO()))
+
     def test_download_install_skips_everything_dangerous(self):
         url = self.serve(self.tarball(hostile=True))
         result = self.install("--no-setup", env={"NIJASC_TPM_FORCE_DOWNLOAD": "1", "NIJASC_TPM_TARBALL_URL": url})

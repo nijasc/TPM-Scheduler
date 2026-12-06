@@ -147,6 +147,18 @@ version_of() {
   "$LAUNCHER" --version 2>/dev/null | head -n 1 | sed 's/^nijasc-tpm //' || true
 }
 
+# True when the folder $1 belongs to the person running this (or to root, or to whoever called
+# sudo) and not everybody may write to it. See install.sh.
+own_folder() {
+  local dir="$1" who
+  who="$(id -u)"
+  [ -n "$(find "$dir" -maxdepth 0 -type d ! -perm -0002 \( -user "$who" -o -user 0 \) 2>/dev/null)" ] && return 0
+  case "${SUDO_UID:-}" in
+    ''|*[!0-9]*) return 1 ;;
+  esac
+  [ "$who" = "0" ] && [ -n "$(find "$dir" -maxdepth 0 -type d ! -perm -0002 -user "$SUDO_UID" 2>/dev/null)" ]
+}
+
 # Sets $installer: the one next to this script when it is run from a copy of the
 # repository (it then installs that copy, as install.sh does), otherwise the current
 # one from GitHub, which installs the newest release.
@@ -159,7 +171,9 @@ get_installer() {
   fi
   if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
     here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    if [ -f "$here/install.sh" ] && [ -f "$here/nijasc_tpm/__init__.py" ]; then
+    # only from a folder that is this person's own: next to a script that was saved to /tmp
+    # anybody can lay an "install.sh" (the same check as in install.sh)
+    if [ -f "$here/install.sh" ] && [ -f "$here/nijasc_tpm/__init__.py" ] && own_folder "$here"; then
       installer="$here/install.sh"
       return 0
     fi

@@ -1048,7 +1048,7 @@ def _install_ref(ref: str, ui: UI) -> int:
 
     from . import selfupdate
 
-    if not re.match(r"^[A-Za-z0-9._/-]{1,80}$", ref) or ".." in ref:
+    if not re.match(r"^[A-Za-z0-9._/-]{1,80}\Z", ref) or ".." in ref:
         raise CliError("Invalid branch or tag name.")
     url = "https://raw.githubusercontent.com/%s/%s/install.sh" % (REPO, ref)
     ui.info("Downloading the installer from %s" % url)
@@ -1060,16 +1060,19 @@ def _install_ref(ref: str, ui: UI) -> int:
         raise CliError("Could not download the installer: %s" % getattr(exc, "reason", exc)) from None
     if not script.startswith(b"#!"):
         raise CliError("The download does not look like the installer; nothing was changed.")
-    fd, name = tempfile.mkstemp(prefix="nijasc-tpm-install-", suffix=".sh")
+    # A folder of its own that nobody else can write to, and "download, whatever lies next to
+    # you": the installer takes a program next to itself for the copy it was started from. In
+    # /tmp itself anybody on the machine could lay one there, and this often runs as root.
+    folder = tempfile.mkdtemp(prefix="nijasc-tpm-install-")
+    name = os.path.join(folder, "install.sh")
     try:
-        with os.fdopen(fd, "wb") as handle:
+        with open(name, "wb") as handle:
             handle.write(script)
         env = dict(os.environ, NIJASC_TPM_REF=ref, NIJASC_TPM_PREFIX=str(selfupdate.app_dir().parent),
-                   NIJASC_TPM_PYTHON=sys.executable or "")
+                   NIJASC_TPM_PYTHON=sys.executable or "", NIJASC_TPM_FORCE_DOWNLOAD="1")
         code = subprocess.call(["bash", name, "--upgrade"], env=env)
     finally:
-        with contextlib.suppress(OSError):
-            os.unlink(name)
+        shutil.rmtree(folder, ignore_errors=True)
     return code
 
 
