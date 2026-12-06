@@ -49,24 +49,16 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/build-tpm
-      # package.json was changed and the lock file removed with it: hand on the versions
-      # this build resolved (and proved to start), so that later builds use the same.
-      - name: A lock file this build created
+      # package.json was changed and the lock file removed with it: say so, and the job
+      # below writes a new one. Only that it is missing is handed on, never the file this
+      # build left behind: anything that ran in this job could have written into it.
+      - name: Whether a lock file is missing
         id: lock
         run: |
           set -euo pipefail
-          # Only where the commit has none. A lock file that is there is never replaced by
-          # what a build left behind: that would let anything that ran in this job choose
-          # what every later build installs.
           if ! git ls-files --error-unmatch tpm/package-lock.json >/dev/null 2>&1 && [ -f tpm/package-lock.json ]; then
             echo "created=true" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/upload-artifact@v7
-        if: steps.lock.outputs.created == 'true'
-        with:
-          name: tpm-lock
-          path: tpm/package-lock.json
-          retention-days: 3
       # The program built from this very commit, to try a change before it is released.
       - uses: actions/upload-artifact@v7
         with:
@@ -74,12 +66,40 @@ jobs:
           path: TPM-rewrite-linux
           retention-days: 14
 
-  # The lock file the build above created is committed by a job of its own: this one may
-  # write to the repository and runs nothing but git.
-  lock:
-    name: Lock TPM's dependency versions
+  # After package.json was changed and the lock file removed with it, the versions are
+  # written down again, by two jobs. This one works them out: npm writes the lock file
+  # without installing a package or running a single install script, so nobody else's code
+  # runs here, and nothing is taken over from the build above, where it did. It cannot
+  # write to the repository and keeps no credentials.
+  versions:
+    name: Work out TPM's dependency versions
     needs: tpm
     if: needs.tpm.outputs.lock == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Write the lock file, installing and running nothing
+        working-directory: tpm
+        run: |
+          set -euo pipefail
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+      - uses: actions/upload-artifact@v7
+        with:
+          name: tpm-lock
+          path: tpm/package-lock.json
+          retention-days: 3
+
+  # ... and this one commits it. It may write to the repository and runs nothing but git
+  # and the check of the file (tools/check_lock.py).
+  lock:
+    name: Lock TPM's dependency versions
+    needs: versions
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -94,45 +114,28 @@ jobs:
             echo "The repository has a lock file: it stays as it is."
             echo "already=true" >> "$GITHUB_OUTPUT"
           fi
+      # Into a folder of its own, outside the checkout: whatever an archive holds, nothing
+      # of it lands on a file of the repository (package.json, a workflow, .git).
       - uses: actions/download-artifact@v8
         if: steps.there.outputs.already != 'true'
         with:
           name: tpm-lock
-          path: tpm
+          path: ${{ runner.temp }}/lock
       - name: Commit the lock file
         if: steps.there.outputs.already != 'true'
         run: |
           set -euo pipefail
-          # The one file, and only if it is a lock file that names nothing but what
-          # package.json asks for: every package from npm's registry or from an address
-          # package.json itself names, each with its checksum. The file was made by a job
-          # that ran other people's code; what it says decides what every later build installs.
-          python3 -I - <<'CHECK'
-          import json
-          import sys
-
-          lock = json.load(open("tpm/package-lock.json"))
-          asked = json.load(open("tpm/package.json"))
-          if not isinstance(lock.get("lockfileVersion"), int) or not isinstance(lock.get("packages"), dict):
-              sys.exit("that is not a lock file")
-
-          def addresses(value):
-              if isinstance(value, str):
-                  return {value} if value.startswith("https://") else set()
-              if isinstance(value, dict):
-                  return set().union(*[addresses(item) for item in value.values()]) if value else set()
-              return set()
-
-          named = addresses(asked)
-          for where, package in lock["packages"].items():
-              if not where:
-                  continue                # the program itself
-              source = package.get("resolved") if isinstance(package, dict) else None
-              known = isinstance(source, str) and (source.startswith("https://registry.npmjs.org/") or source in named)
-              if not known or not str(package.get("integrity") or "").startswith("sha512-"):
-                  sys.exit("the lock file names %s from %r: not committed" % (where, source))
-          print("%d packages, each from the registry or from package.json, each with its checksum" % (len(lock["packages"]) - 1))
-          CHECK
+          # The one file, an ordinary one, and only after it was read (tools/check_lock.py
+          # says what it must hold), against package.json as the commit has it: what this
+          # file says decides what every later build installs.
+          found="$RUNNER_TEMP/lock/package-lock.json"
+          if [ ! -f "$found" ] || [ -L "$found" ]; then
+            echo "::error title=No lock file::The job before this one handed over no package-lock.json."
+            exit 1
+          fi
+          git show HEAD:tpm/package.json > "$RUNNER_TEMP/package.json"
+          python3 -I tools/check_lock.py "$found" "$RUNNER_TEMP/package.json"
+          cp -- "$found" tpm/package-lock.json
           if [ -n "$(git status --porcelain tpm/package-lock.json)" ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
