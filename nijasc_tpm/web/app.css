@@ -182,6 +182,7 @@ svg.icon { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: no
 .card-header { padding: 20px 24px 0; display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
 .card-header .titles { flex: 1 1 auto; min-width: 0; }
 .card-header .titles.described { flex-basis: 260px; }
+.card-header .titles:not(.described) { align-self: center; }       /* level with the button next to it */
 .card-title { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.3; }
 .card-description { color: hsl(var(--muted-foreground)); font-size: 13px; margin-top: 2px; }
 .card-content { padding: 16px 24px 20px; }
@@ -264,6 +265,8 @@ svg.icon { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: no
 .label { font-size: 14px; font-weight: 500; line-height: 1.2; }
 .help { color: hsl(var(--muted-foreground)); font-size: 13px; }
 .error-text { color: hsl(var(--bad)); font-size: 13px; font-weight: 500; }
+.error-text:empty { display: none; }       /* nothing to say takes no room */
+.center-card .help { margin-top: 16px; }
 .input, .textarea, .select {
   width: 100%; height: 36px; padding: 0 12px; border-radius: calc(var(--radius) - 2px);
   border: 1px solid hsl(var(--input)); background: transparent; color: hsl(var(--foreground));
@@ -279,16 +282,18 @@ svg.icon { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: no
 textarea.code { font-size: 13px; min-height: 420px; white-space: pre; overflow: auto; tab-size: 4; }
 .input.narrow { max-width: 200px; }
 .form-row {
-  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 320px); gap: 8px 24px; align-items: center;
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 380px); gap: 8px 24px; align-items: center;
   padding: 14px 0; border-bottom: 1px solid hsl(var(--border));
 }
 .form-row:last-child { border-bottom: 0; padding-bottom: 0; }
 .form-row:first-child { padding-top: 0; }
 .form-row .control { display: flex; justify-content: flex-end; min-width: 0; }
 .form-row .control > * { max-width: 100%; }
+.form-row .control > .row { flex: 1; justify-content: flex-end; }      /* a field with its buttons: as wide as a field alone */
 @media (max-width: 720px) {
   .form-row { grid-template-columns: minmax(0, 1fr); }
   .form-row .control { justify-content: flex-start; }
+  .form-row .control > .row { justify-content: flex-start; }
 }
 
 .switch {
@@ -301,6 +306,8 @@ textarea.code { font-size: 13px; min-height: 420px; white-space: pre; overflow: 
 }
 .switch[aria-checked="true"] { background: hsl(var(--primary)); }
 .switch:disabled { opacity: 0.5; cursor: default; }
+/* in the dark the knob of a switch that is off is light, or it would be dark on dark */
+:root[data-theme="dark"] .switch:not([aria-checked="true"])::after { background: hsl(var(--foreground)); }
 .switch[aria-checked="true"]::after { transform: translateX(16px); }
 
 .separator { height: 1px; background: hsl(var(--border)); border: 0; margin: 4px 0; }
@@ -367,9 +374,18 @@ textarea.code { font-size: 13px; min-height: 420px; white-space: pre; overflow: 
   display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr);
   align-items: end; height: 180px; gap: 0;
   border-bottom: 1px solid hsl(var(--border));
+  /* a line at the top (the most on one day) and one half way: what the scale next to it names */
   background-image: linear-gradient(hsl(var(--border) / 0.6) 1px, transparent 1px);
-  background-size: 100% 45px; background-position: 0 -1px;
+  background-size: 100% 50%; background-position: 0 0;
 }
+.chart.bars { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; }
+.chart.bars .chart-axis { grid-column: 2; }
+.chart-scale {
+  height: 180px; display: flex; flex-direction: column; justify-content: space-between; text-align: right;
+  font-size: 11px; line-height: 1; color: hsl(var(--muted-foreground)); font-variant-numeric: tabular-nums;
+}
+.chart-scale span:first-child { margin-top: -4px; }
+.chart-scale span:last-child { margin-bottom: -4px; }
 .chart-slot {
   height: 100%; display: flex; align-items: flex-end; justify-content: center; gap: 2px;
   border: 0; background: transparent; padding: 0 2px; cursor: default; min-width: 0;
@@ -421,6 +437,12 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 16px; font-size: 13px; }
 .kv dt { color: hsl(var(--muted-foreground)); }
 .kv dd { margin: 0; text-align: right; min-width: 0; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  /* a command is not broken in two: it stands under what it is for */
+  .kv.commands { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .kv.commands dd { text-align: left; margin-bottom: 10px; }
+  .kv.commands dd:last-child { margin-bottom: 0; }
+}
 
 .linklist { display: grid; gap: 2px; }
 .linklist a {
@@ -607,7 +629,7 @@ img.head { width: 28px; height: 28px; border-radius: 6px; image-rendering: pixel
 @media (max-width: 960px) { .grid.items-grid { grid-template-columns: minmax(0, 1fr); } }
 
 /* the inventory, laid out like in the game: three rows, a gap, the hotbar */
-.inv { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 4px; max-width: 432px; }
+.inv { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 4px; max-width: 520px; }
 .inv-cell {
   position: relative; aspect-ratio: 1; min-width: 0; padding: 4px; display: grid; place-items: center;
   border: 1px solid hsl(var(--border)); border-radius: 6px; background: hsl(var(--muted)); color: inherit; font: inherit;
@@ -648,6 +670,8 @@ button.inv-cell:focus-visible { outline: 2px solid hsl(var(--ring)); outline-off
 .menu .separator { margin: 4px 0; }
 .grow { flex: 1 1 0; min-width: 0; }
 .row > .grow { flex-basis: 140px; }
+.row.tools { flex-wrap: nowrap; gap: 2px; }      /* a few small buttons that belong together */
+@media (max-width: 640px) { .row > .whole-sm { flex-basis: 100%; } }     /* the whole line on a phone, what follows under it */
 .select.narrow { width: auto; max-width: 220px; }
 
 /* an account's skin: the head as the game draws it */
@@ -684,6 +708,8 @@ img.head { flex: none; }
   .account-row { gap: 10px; }
   .account-open { flex-basis: 100%; }
   .account-figure { text-align: left; min-width: 0; flex: 1; }
+  .liq-account .account-figure { width: auto; flex: 1 1 100%; display: flex; gap: 6px; align-items: baseline; text-align: left; }
+  .liq-account .account-figure:empty { display: none; }
 }
 
 /* the flipping card: three figures over the line of the worth */
@@ -703,7 +729,7 @@ img.head { flex: none; }
 .liq-inv { display: flex; flex-wrap: wrap; gap: 3px; }
 .liq-inv .inv-cell { width: 30px; height: 30px; cursor: default; }
 .liq-inv.off { opacity: 0.45; }
-.liq-account .account-figure { flex: none; min-width: 48px; text-align: right; }
+.liq-account .account-figure { flex: none; width: 72px; text-align: right; }
 .liq-progress { display: flex; align-items: center; gap: 12px; }
 .liq-progress .progress { flex: 1; }
 
@@ -717,7 +743,7 @@ details.said > div { margin-top: 8px; padding: 10px 12px; border: 1px solid hsl(
 /* ---------------------------------------------------------- danger zone */
 
 .card.danger { border-color: hsl(var(--destructive) / 0.5); }
-.card.danger .card-header { align-items: center; }
+.card.danger .card-header { align-items: center; padding-bottom: 20px; }
 
 /* ---------------------------------------------------------- screenshots */
 
@@ -769,8 +795,10 @@ details.said > div { margin-top: 8px; padding: 10px 12px; border: 1px solid hsl(
 @media (max-width: 720px) {
   .mc-screen { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; grid-template-areas: "board" "main" "chat" "hud"; padding: 10px; min-height: 0; font-size: 11.5px; }
   .mc-board { max-width: none; justify-self: stretch; }
+  .mc-window { width: 100%; }
   .mc-grid { grid-template-columns: repeat(9, minmax(0, 1fr)); }
   .mc-hotbar { grid-template-columns: repeat(9, minmax(0, 1fr)); width: 100%; }
+  .mc-vitals { gap: 10px; flex-wrap: wrap; justify-content: center; }
 }
 
 /* ------------------------------------------------- navigation and phones */
@@ -817,12 +845,16 @@ details.said > div { margin-top: 8px; padding: 10px 12px; border: 1px solid hsl(
   .tab[aria-selected="true"] { background: transparent; box-shadow: none; color: hsl(var(--foreground)); }
   .tab[aria-selected="true"] svg.icon { stroke-width: 2.4; }
   .main { padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
-  .shell > .main.muted { display: none; }                     /* the version is in the top bar */
   #toasts { bottom: calc(72px + env(safe-area-inset-bottom)); }
-  .sticky-actions { bottom: calc(60px + env(safe-area-inset-bottom)); }
+  .sticky-actions { bottom: calc(57px + env(safe-area-inset-bottom)); }
 
   .topbar-inner { padding-left: max(16px, env(safe-area-inset-left)); padding-right: max(16px, env(safe-area-inset-right)); gap: 8px; }
-  .subtabs { margin-top: 0; }
+  /* a row of pages that is wider than the screen fades out at its right edge: it goes on */
+  .subtabs {
+    margin-top: 0; padding-right: 28px;
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+  }
 
   .tight { gap: 8px; }
   .tight .stat { padding: 12px; }

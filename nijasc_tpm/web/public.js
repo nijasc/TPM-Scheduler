@@ -85,7 +85,7 @@
     const path = points.map((point, index) => (index ? 'L' : 'M') + px(point.t) + ' ' + py(point.v)).join('');
     const area = path + 'L' + px(t1) + ' ' + py(low) + 'L' + px(t0) + ' ' + py(low) + 'Z';
     const long = t1 - t0 > 36 * 3600;
-    const clock = (stamp) => new Date(stamp * 1000).toLocaleString([], long ? { month: 'short', day: 'numeric' } : { hour: '2-digit', minute: '2-digit' });
+    const clock = (stamp) => new Date(stamp * 1000).toLocaleString([], long ? { month: 'short', day: 'numeric' } : { hour: 'numeric', minute: '2-digit' });
     const first = points[0], last = points[points.length - 1];
     return svg('svg', { class: 'linechart', viewBox: '0 0 ' + W + ' ' + H, role: 'img',
       'aria-label': 'The worth went from ' + coins(first.v) + ' to ' + coins(last.v) + ' coins' },
@@ -180,7 +180,7 @@
     const header = h('header', { class: 'report-head' },
       h('div', null, h('h1', { class: 'page-title', text: 'Flipping report' }),
         h('p', { class: 'muted', text: name + ' · ' + (several ? data.accounts.length + ' accounts' : '1 account') + ' · as of '
-          + made.toLocaleString([], { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) })),
+          + made.toLocaleString([], { year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) })),
       h('div', { class: 'row no-print' },
         data.spans.map(([id, label]) => h('button', { type: 'button', class: 'btn sm ' + (id === data.span ? 'secondary' : 'ghost'), 'aria-pressed': String(id === data.span),
           onclick: () => { if (id !== state.span) load(id); } }, label)),

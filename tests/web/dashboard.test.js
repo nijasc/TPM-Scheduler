@@ -292,7 +292,7 @@ test('a picture of the screen is drawn the way the game lays it out, and the lib
         shots[shots.length - 1].click();
         await pause(60);
         assert.ok(dashboard.requests.some((request) => request.path === '/api/screen'), 'the older picture was not asked for');
-        dashboard.says('Kept by itself');
+        dashboard.says('Automatic');
         // the button takes one now
         await dashboard.press('Take screenshot');
         await pause(60);
@@ -419,8 +419,8 @@ test('how an amount of coins may be written', async () => {
             assert.strictEqual(await said(text), 'Stops when the purses hold ' + coins + ' coins.', text);
         }
         for (const text of ['lots', '5x', '-5m', '1e9', 'm', '1.2.3b']) assert.strictEqual(await said(text), 'Write it like 500m, 1.5b or 250000000.', text);
-        assert.strictEqual(await said(''), 'Empty: until everything is sold.');
-        assert.strictEqual(await said('   '), 'Empty: until everything is sold.');
+        assert.strictEqual(await said(''), 'Until everything is sold.');
+        assert.strictEqual(await said('   '), 'Until everything is sold.');
     });
 });
 

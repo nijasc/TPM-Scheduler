@@ -145,7 +145,7 @@
       if (m) return m + 'm ' + String(s).padStart(2, '0') + 's';
       return s + 's';
     },
-    time: (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    time: (ts) => new Date(ts * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
     day: (iso) => new Date(iso + 'T12:00:00').toLocaleDateString([], { weekday: 'short' }),
     date: (iso) => new Date(iso + 'T12:00:00').toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' }),
     plural: (n, word) => fmt.int(n) + ' ' + word + (Number(n) === 1 ? '' : 's'),
@@ -391,7 +391,7 @@
         h('div', { class: 'brand' }, h('span', { class: 'brand-mark', text: 'nt' }), 'nijasc-tpm'),
         h('p', { class: 'card-description', text: 'Sign in to manage your TPM bot.' }))),
       h('div', { class: 'card-content' }, form,
-        h('p', { class: 'help', text: 'Forgot the password? On the server run: nijasc-tpm web password' })))));
+        h('p', { class: 'help' }, 'Forgot the password? On the server run: ', h('code', { class: 'nowrap', text: 'nijasc-tpm web password' }))))));
     input.focus();
   }
 
@@ -510,8 +510,7 @@
       button('', { variant: 'ghost icon-only', icon: dark ? 'sun' : 'moon', label: 'Switch theme', title: 'Switch theme', onclick: toggleTheme }),
       button('', { variant: 'ghost icon-only', icon: 'logout', label: 'Sign out', title: 'Sign out', onclick: async () => { await run(api('/api/logout', {})); showLogin(); } })));
     const main = h('main', { class: 'main', id: 'main' });
-    const footer = h('div', { class: 'main muted small' }, 'nijasc-tpm ' + S.version);
-    fill(app, h('div', { class: 'shell' }, top, main, footer));
+    fill(app, h('div', { class: 'shell' }, top, main));
     if (S.data.setup_needed || wizardActive()) { renderSetup(main); return; }
     const fromHash = location.hash.replace('#', '');
     if (TABS.some(([id]) => id === fromHash)) S.tab = fromHash;
@@ -528,6 +527,9 @@
     const view = h('div', { id: 'view', class: 'stack' });
     const banner = h('div', { id: 'update-banner' });
     main.append(h('div', { class: 'stack' }, banner, tabs, sub, view));
+    // where the row is wider than the screen, the chosen page is scrolled into it
+    const chosen = sub ? sub.querySelector('[aria-selected="true"]') : null;
+    if (chosen && sub.scrollWidth > sub.clientWidth) sub.scrollLeft = Math.max(0, chosen.offsetLeft + chosen.offsetWidth - sub.clientWidth + 28);
     renderUpdateBanner(banner);
     S.forms = {};
     ({ overview: mountOverview, items: mountItems, stats: mountStats, network: mountNetwork, console: mountConsole, screens: mountScreens, liquidate: mountLiquidate, accounts: mountAccounts, config: mountConfig, settings: mountSettings, coflnet: mountCoflnet, danger: mountDanger })[S.tab](view);
@@ -863,8 +865,10 @@
         tile('Bought today', 'cart', fmt.int(stats.today.bought), fmt.coins(stats.today.spent) + ' coins spent · ' + fmt.int(stats.total.bought) + ' all time'),
         tile('Sold today', 'coins', fmt.int(stats.today.sold), fmt.coins(stats.today.earned) + ' coins earned · ' + fmt.int(stats.total.sold) + ' all time'),
         tile('Buy speed', 'zap', stats.buy_speed === null ? '–' : stats.buy_speed + ' ms', stats.buy_speed === null ? 'No purchases seen yet' : 'Average of the latest purchases'),
-        tile('Reliability', 'activity', fmt.int(st.stats.crashes + st.stats.kicks),
-          h('span', null, fmt.plural(st.stats.crashes, 'crash').replace('crashs', 'crashes') + ', ' + fmt.plural(st.stats.kicks, 'kick') + ', ' + fmt.plural(st.stats.planned_restarts, 'planned restart') + ' in ',
+        // how often the bot was thrown out of its work, and in how long; which of the two it was where it happened
+        tile('Crashes and kicks', 'activity', fmt.int(st.stats.crashes + st.stats.kicks),
+          h('span', null, (st.stats.crashes + st.stats.kicks ? fmt.plural(st.stats.crashes, 'crash').replace('crashs', 'crashes') + ', ' + fmt.plural(st.stats.kicks, 'kick') + ' \u00b7 ' : '')
+            + fmt.plural(st.stats.planned_restarts, 'planned restart') + ' in ',
             h('span', { dataset: { since: st.started_at }, text: fmt.dur(now() - st.started_at) }))));
     });
 
@@ -1032,7 +1036,7 @@
             h('div', { class: 'tip-row' }, h('span', { class: 'key s2' }), h('b', { text: fmt.int(day.sold) }), 'sold · ' + fmt.coins(day.earned)),
             day.joined ? h('div', { class: 'tip-row' }, h('span', { class: 'key' }), h('b', { text: signedCoins(day.profit) }), 'profit') : null);
           tip.hidden = false;
-          const box = plot.getBoundingClientRect(), slotBox = slot.getBoundingClientRect();
+          const box = plot.parentElement.getBoundingClientRect(), slotBox = slot.getBoundingClientRect();
           const leftPx = Math.min(Math.max(0, slotBox.left - box.left + slotBox.width / 2 - 80), Math.max(0, box.width - 170));
           tip.style.left = leftPx + 'px';
           tip.style.top = '4px';
@@ -1044,7 +1048,9 @@
         plot.append(slot);
       });
       const axis = h('div', { class: 'chart-axis', 'aria-hidden': 'true' }, days.map((day, index) => h('span', { text: (days.length - index) % 2 ? fmt.day(day.day) : '' })));
-      body = h('div', { class: 'chart' }, plot, axis, tip);
+      // what the lines stand for: the most on one day at the top, half of it where that is a whole number
+      const scale = h('div', { class: 'chart-scale', 'aria-hidden': 'true' }, h('span', { text: fmt.int(max) }), h('span', { text: max % 2 ? '' : fmt.int(max / 2) }), h('span', { text: '0' }));
+      body = h('div', { class: 'chart bars' }, scale, plot, axis, tip);
     }
     return card('Flips per day', 'Items bought and sold over the last ' + days.length + ' days.', body, {
       action: h('div', { class: 'row' }, total && !S.chartAsTable ? h('div', { class: 'legend hide-sm' }, h('span', null, h('i', { class: 's1' }), 'Bought'), h('span', null, h('i', { class: 's2' }), 'Sold')) : null, toggle) });
@@ -1172,7 +1178,7 @@
     // several accounts: whose purse holds what; one: how much of the worth is not in a flip
     const share = money.purse !== null && money.total > 0 ? Math.round(money.purse / money.total * 100) : null;
     const purseSub = accounts.length > 1 ? accounts.map((entry) => entry.name + ' ' + coinsOrDash(entry.purse)).join(' \u00b7 ')
-      : (share === null ? 'not in a flip' : share + '% of the total, not in a flip');
+      : (share === null ? (money.purse === null ? '' : 'not in a flip') : share + '% of the total, not in a flip');
     const listed = [fmt.plural(money.listed_count, 'auction')];
     if (money.sold_count) listed.push(fmt.coins(money.sold) + ' to collect');
     if (money.expired_count) listed.push(money.expired_count + ' expired');
@@ -1756,11 +1762,11 @@
 
   function netValue(value, spec) {
     if (value === null || value === undefined) return '–';
-    return Number(value).toFixed(spec.digits) + ' ' + spec.unit;
+    return Number(value).toFixed(spec.digits) + (spec.unit === '%' ? '' : ' ') + spec.unit;
   }
 
   function netClock(stamp, long) {
-    const options = { hour: '2-digit', minute: '2-digit' };
+    const options = { hour: 'numeric', minute: '2-digit' };
     if (long) options.weekday = 'short';
     return new Date(stamp * 1000).toLocaleString([], options);
   }
@@ -2068,7 +2074,7 @@
       range: ' ' + (FLIP_SPANS.find((entry) => entry[0] === data.span) || FLIP_SPANS[0])[1].toLowerCase(),
       format: (value) => fmt.coins(value) + ' coins',
       tick: (value) => fmt.coins(value),
-      clock: (stamp) => new Date(stamp * 1000).toLocaleString([], long ? { month: 'short', day: 'numeric' } : { hour: '2-digit', minute: '2-digit' }),
+      clock: (stamp) => new Date(stamp * 1000).toLocaleString([], long ? { month: 'short', day: 'numeric' } : { hour: 'numeric', minute: '2-digit' }),
     }, data.points, long);
   }
 
@@ -2121,7 +2127,7 @@
       range: ' over the last ' + span[1],
       format: (value) => fmt.coins(value) + ' coins',
       tick: (value) => fmt.coins(value),
-      clock: (stamp) => new Date(stamp * 1000).toLocaleString([], long ? { month: 'short', day: 'numeric' } : { weekday: 'short', hour: '2-digit', minute: '2-digit' }),
+      clock: (stamp) => new Date(stamp * 1000).toLocaleString([], long ? { month: 'short', day: 'numeric' } : { weekday: 'short', hour: 'numeric', minute: '2-digit' }),
       // both parts are in the tooltip whether their line is drawn or not; a drawn one gets its colour
       detail: (sample) => WORTH_LINES.map(([key, label, cls]) => h('div', { class: 'tip-row' },
         h('span', { class: 'key' + (S.worth.lines[key] ? ' ' + cls : '') }), h('b', { text: fmt.coins(sample[key]) }), label.toLowerCase())),
@@ -2214,7 +2220,7 @@
   function mountConsole(view) {
     view.dataset.kind = 'console';
     const out = h('div', { class: 'console', id: 'console', tabindex: '0', 'aria-label': 'TPM output' });
-    const input = h('input', { class: 'input', placeholder: 'Type a command, e.g. /stats   ·   chat hello   ·   /cofl help', autocomplete: 'off', spellcheck: false, 'aria-label': 'Command' });
+    const input = h('input', { class: 'input', placeholder: 'Type a command, e.g. /stats', autocomplete: 'off', spellcheck: false, 'aria-label': 'Command' });
     input.addEventListener('keydown', (event) => {
       if (event.key === 'ArrowUp' && S.history.length) { S.historyIndex = Math.min(S.historyIndex + 1, S.history.length - 1); input.value = S.history[S.historyIndex]; event.preventDefault(); }
       if (event.key === 'ArrowDown') { S.historyIndex = Math.max(S.historyIndex - 1, -1); input.value = S.historyIndex < 0 ? '' : S.history[S.historyIndex]; event.preventDefault(); }
@@ -2234,7 +2240,7 @@
         footer: [h('span', { class: 'muted small', text: 'Quick commands:' }), quick('/stats', '/stats', 'Flip statistics'), quick('/ping', '/ping', 'Ping and delay'),
           quick('Test webhooks', '/test', 'Send TPM\'s test messages to Discord')] }));
     consoleReset();
-    input.focus();
+    if (!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches)) input.focus({ preventScroll: true });
   }
 
   // --------------------------------------------------------------- liquidate
@@ -2357,11 +2363,14 @@
     const part = switchControl(choice.part, (next) => again({ part: next }));
     part.setAttribute('aria-label', row.label + ' takes part');
     part.disabled = !row.known;
-    const inventory = switchControl(choice.inventory, (next) => again({ inventory: next }));
+    // an account that takes no part sells nothing: its switch is off, whatever was chosen before
+    const inventory = switchControl(Boolean(choice.part && choice.inventory), (next) => again({ inventory: next }));
     inventory.setAttribute('aria-label', 'Sell the inventory of ' + row.label);
     inventory.disabled = !choice.part;
+    const kept = row.items.filter((item) => item.slot >= 9 && item.slot <= 44 && item.keep).length;
     const worth = row.inventory_count || row.unpriced
       ? fmt.plural(row.inventory_count + row.unpriced, 'item') + (row.inventory_value ? ', about ' + fmt.coins(row.inventory_value) : '') + (row.unpriced ? ' (' + row.unpriced + ' still being priced)' : '')
+        + (kept ? ' \u00b7 ' + kept + ' kept (the pale ones)' : '')
       : 'nothing that can be sold';
     return h('div', { class: 'list-item liq-account' + (choice.part ? '' : ' out') },
       h('div', { class: 'liq-who' }, part, face(row, 'lg'),
@@ -2370,8 +2379,10 @@
       h('div', { class: 'liq-sell' },
         h('label', { class: 'liq-toggle' }, inventory, h('span', null, h('span', { class: 'strong', text: 'Sell inventory' }), h('span', { class: 'muted small', text: ' \u00b7 ' + worth }))),
         liqInventory(row, choice.part && choice.inventory)),
-      running && choice.part ? h('div', { class: 'account-figure', title: 'Things still to be sold or claimed' },
-        h('div', { class: 'strong tabular', text: row.left ? fmt.int(row.left) : '\u2713' }), h('div', { class: 'muted small', text: row.left ? 'left' : 'sold out' })) : null);
+      // while it runs every row has this place, so that the rows line up
+      running ? h('div', { class: 'account-figure', title: choice.part ? 'Things still to be sold or claimed' : null },
+        choice.part ? h('div', { class: 'strong tabular', text: row.left ? fmt.int(row.left) : '\u2713' }) : null,
+        choice.part ? h('div', { class: 'muted small', text: row.left ? 'left to sell' : 'sold out' }) : null) : null);
   }
 
   async function liqSend(body, done) {
@@ -2444,7 +2455,7 @@
         const text = S.liq.amount.trim();
         const value = text ? parseCoins(text) : null;
         const now = liqSums(data);
-        says.textContent = !text ? 'Empty: until everything is sold.' : (value === null ? 'Write it like 500m, 1.5b or 250000000.'
+        says.textContent = !text ? 'Until everything is sold.' : (value === null ? 'Write it like 500m, 1.5b or 250000000.'
           : (now.known && value <= now.purse ? 'The purses hold that already.' : 'Stops when the purses hold ' + fmt.int(value) + ' coins.'));
         start.disabled = !now.accounts || (Boolean(text) && value === null) || (value !== null && now.known && value <= now.purse);
       };
@@ -2452,7 +2463,7 @@
       amount.addEventListener('change', () => renderLiquidation(view));      // the tiles follow once the amount is typed
       check();
       fill(view, tiles, accounts,
-        card('Stop at', 'Leave it empty to sell everything. With an amount, selling out stops as soon as the purses hold that much together.',
+        card('Stop at', 'How many coins the purses should hold together, like 500m or 1.5b. Selling out stops there.',
           h('div', { class: 'row' }, amount, says)),
         h('div', { class: 'sticky-actions' }, start, h('span', { class: 'muted small', text: 'The bots stop buying, sell what they hold, and stay on hold until you press Flip again.' })));
       return;
@@ -2640,7 +2651,7 @@
   }
 
   function shotTime(stamp) {
-    return new Date(stamp * 1000).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+    return new Date(stamp * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
   }
 
   function renderScreens(view) {
@@ -2648,7 +2659,7 @@
     if (!data) { fill(view, h('div', { class: 'empty', text: 'Loading\u2026' })); return; }
     const shot = S.screens.shot;
     const take = button('Take screenshot', { icon: 'image', disabled: !data.online, title: data.online ? 'Keep a picture of what the bot sees right now' : 'The bot is not online right now', onclick: takeShot });
-    const rhythm = data.every ? 'One is kept by itself every ' + fmt.dur(data.every) + ' while the bot is online.' : 'None is kept by itself.';
+    const rhythm = data.every ? 'An automatic one every ' + fmt.dur(data.every) + ' while the bot is online.' : 'Automatic screenshots are off.';
     const head = h('div', { class: 'row' }, take, h('span', { class: 'muted small', text: rhythm }));
     if (!shot) {
       fill(view, head, card('Nothing here yet', null, h('div', { class: 'stack' },
@@ -2659,14 +2670,16 @@
     const index = data.shots.findIndex((entry) => entry.id === shot.id);
     const newer = index > 0 ? data.shots[index - 1] : null;
     const older = index !== -1 && index < data.shots.length - 1 ? data.shots[index + 1] : null;
+    const towards = (turn, label, title, other) => {
+      const made = button('', { variant: 'ghost icon-only sm', icon: 'chevron', label: label, title: title, disabled: !other, onclick: () => showShot(other.id) });
+      made.classList.add(turn);
+      return made;
+    };
     const caption = h('div', { class: 'row' },
-      h('span', { class: 'strong', text: shotTime(shot.at) }), badge(shot.auto ? 'Kept by itself' : 'Asked for', 'outline'),
+      h('span', { class: 'strong', text: shotTime(shot.at) }), badge(shot.auto ? 'Automatic' : 'Asked for', 'outline'),
       h('span', { class: 'spacer' }),
-      button('', { variant: 'ghost icon-only sm', icon: 'chevron', label: 'The newer picture', title: 'Newer', disabled: !newer, onclick: () => showShot(newer.id) }),
-      button('', { variant: 'ghost icon-only sm', icon: 'chevron', label: 'The older picture', title: 'Older', disabled: !older, onclick: () => showShot(older.id) }),
-      button('', { variant: 'ghost icon-only sm', icon: 'trash', label: 'Delete this picture', title: 'Delete', onclick: () => deleteShot(shot) }));
-    caption.children[3].classList.add('turn-left');
-    caption.children[4].classList.add('turn-right');
+      h('span', { class: 'row tools' }, towards('turn-left', 'The newer picture', 'Newer', newer), towards('turn-right', 'The older picture', 'Older', older),
+        button('', { variant: 'ghost icon-only sm', icon: 'trash', label: 'Delete this picture', title: 'Delete', onclick: () => deleteShot(shot) })));
     // the library: every picture by its time, newest first, day by day
     const shown = data.shots.slice(0, S.screens.shown);
     const days = [];
@@ -2677,8 +2690,8 @@
     }
     const library = h('div', { class: 'stack' }, days.map(([day, entries]) => h('div', null, h('div', { class: 'changelog-title', text: day }),
       h('div', { class: 'shots' }, entries.map((entry) => h('button', { type: 'button', class: 'shot' + (entry.id === shot.id ? ' here' : ''), 'aria-pressed': String(entry.id === shot.id),
-        title: entry.auto ? 'Kept by itself' : 'Asked for', onclick: () => showShot(entry.id) },
-        new Date(entry.at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), entry.auto ? null : h('span', { class: 'dot' })))))),
+        title: entry.auto ? 'Automatic' : 'Asked for', onclick: () => showShot(entry.id) },
+        new Date(entry.at * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }), entry.auto ? null : h('span', { class: 'dot' })))))),
       data.shots.length > shown.length ? button('Show older', { variant: 'outline sm', onclick: () => { S.screens.shown += 48; redrawScreens(); } }) : null);
     fill(view, head,
       h('section', { class: 'card' }, h('div', { class: 'card-content stack' }, caption, screenView(shot))),
@@ -3131,7 +3144,7 @@
     return card('Public report', 'A page that needs no login: what the bots earned, as numbers and charts. Account names, skins, items and single flips are not on it, and coins are rounded.',
       h('div', { class: 'stack' },
         formRow('Share the report', 'Anybody who can reach this dashboard\'s address can open it. It has a button that makes a PDF of it.', toggle),
-        on ? h('div', { class: 'row' }, h('code', { class: 'grow truncate', text: link }),
+        on ? h('div', { class: 'row' }, h('code', { class: 'grow truncate whole-sm', text: link }),
           button('Copy link', { variant: 'outline sm', onclick: async () => {
             try { await navigator.clipboard.writeText(link); toast('Copied.'); } catch (_) { toast('Could not copy. Select the address and copy it by hand.', 'bad'); }
           } }),
@@ -3156,15 +3169,16 @@
         control = switchControl(field.value, (next) => { changes[field.key] = next; });
       } else {
         control = h('input', { class: 'input' + (field.kind === 'duration' || field.kind === 'int' ? ' narrow' : ''), value: String(field.value), spellcheck: false,
-          placeholder: field.kind === 'webhook' ? 'Empty = same channel as TPM' : String(field.default || ''), 'aria-label': SETTING_LABELS[field.key] || field.key });
+          placeholder: field.kind === 'webhook' ? 'Empty = same channel as TPM' : (String(field.default || '') || (field.key === 'webhook_avatar_url' ? 'Empty = Discord\'s own picture' : '')),
+          'aria-label': SETTING_LABELS[field.key] || field.key });
         control.addEventListener('input', () => { changes[field.key] = field.kind === 'int' ? Number(control.value) : control.value; });
       }
-      const help = field.help + (field.kind === 'duration' ? ' Examples: 30s, 5m, 1h, off.' : '');
-      return formRow(SETTING_LABELS[field.key] || words(field.key), help, control);
+      return formRow(SETTING_LABELS[field.key] || words(field.key), field.help, control);
     });
     fill(view,
       data.problems.length ? h('div', { class: 'stack' }, data.problems.map((problem) => alertBox('warn', 'Check this', problem))) : null,
-      card('Scheduler settings', 'How nijasc-tpm looks after TPM. Changes apply the next time TPM starts.', h('div', null, rows)),
+      card('Scheduler settings', 'How nijasc-tpm looks after TPM. Changes apply the next time TPM starts. Times are written like 30s, 5m or 1h; "off" switches one off.',
+        h('div', null, rows)),
       h('div', { class: 'sticky-actions' },
         button('Save and restart TPM', { icon: 'check', onclick: async () => {
           if (!Object.keys(changes).length) { toast('Nothing was changed.'); return; }
@@ -3185,7 +3199,7 @@
         } }), button('Release notes', { variant: 'ghost sm', onclick: () => showChangelog((S.data.status.update || {}).available ? 'pending' : 'recent') }),
           installButton()] }),
       linksCard(S.data.links),
-      card('Only on the command line', 'For safety these cannot be changed from the browser.', h('dl', { class: 'kv' },
+      card('Only on the command line', 'For safety these cannot be changed from the browser.', h('dl', { class: 'kv commands' },
         h('dt', { text: 'Dashboard password' }), h('dd', null, h('code', { text: 'nijasc-tpm web password' })),
         h('dt', { text: 'Port and listen address' }), h('dd', null, h('code', { text: 'nijasc-tpm web enable --port 8717' })),
         h('dt', { text: 'Turn the dashboard off' }), h('dd', null, h('code', { text: 'nijasc-tpm web disable' })),
