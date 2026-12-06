@@ -1037,6 +1037,68 @@ test('the coins of sold auctions are collected; expired ones are left for relist
     assert.strictEqual(made.state.get(), null);
 });
 
+test('sold auctions that piled up are collected one after the other in a single request', async () => {
+    const view = () => menu('BIN Auction View', { 13: thing('diamond_sword', '§6Hyperion', SOLD, { id: 'HYPERION' }), 31: thing('gold_block', '§aCollect Auction') });
+    // three that sold and one that expired: "Claim All" would take the expired one back, so they are opened one by one
+    const list = (uuids) => () => {
+        const slots = { 20: thing('diamond_axe', '§5Treecapitator', EXPIRED, { id: 'TREECAPITATOR_AXE', uuid: 'eeee1111-2222' }), 21: thing('cauldron', '§aClaim All') };
+        uuids.forEach((uuid, index) => { slots[10 + index] = thing('diamond_sword', '§6Hyperion', SOLD, { id: 'HYPERION', uuid: uuid }); });
+        return menu('Manage Auctions', slots);
+    };
+    const round = ['Auction House:15', 'Manage Auctions:10', 'BIN Auction View:31'];
+    let left = ['aaaa1111-2222', 'bbbb1111-2222', 'cccc1111-2222'];
+    let bot = panelBot({
+        manageMenu: () => list(left)(),
+        onClick: (title, slot, open) => {
+            if (title === 'Manage Auctions' && slot === 10) open(view());
+            if (title === 'BIN Auction View' && slot === 31) left = left.slice(1);
+        }
+    });
+    let made = panel(bot);
+    assert.strictEqual(await made.panel.command('collect'), true);
+    assert.deepStrictEqual(left, []);
+    assert.deepStrictEqual(bot.clicks, [...round, ...round, ...round]);
+    assert.strictEqual(made.read().note.text, 'Collected 3 sold auctions.');
+    assert.strictEqual(made.state.get(), null);
+    // collecting changes nothing (the game did not take the click): it is said, and not tried eight times
+    bot = panelBot({
+        manageMenu: list(['aaaa1111-2222', 'bbbb1111-2222']),
+        onClick: (title, slot, open) => { if (title === 'Manage Auctions' && slot === 10) open(view()); }
+    });
+    made = panel(bot);
+    assert.strictEqual(await made.panel.command('collect'), false);
+    assert.deepStrictEqual(bot.clicks, [...round, 'Auction House:15']);
+    assert.strictEqual(made.read().note.text, 'Nothing was collected: an auction that was collected is still in the list');
+    // the first is collected and the second cannot be: both are said
+    left = ['aaaa1111-2222', 'bbbb1111-2222'];
+    bot = panelBot({
+        manageMenu: () => list(left)(),
+        onClick: (title, slot, open) => {
+            if (title === 'Manage Auctions' && slot === 10) open(left.length === 2 ? view() : menu('BIN Auction View', { 13: thing('diamond_sword', '§6Hyperion', SOLD, { id: 'HYPERION' }) }));
+            if (title === 'BIN Auction View' && slot === 31) left = left.slice(1);
+        }
+    });
+    made = panel(bot);
+    assert.strictEqual(await made.panel.command('collect'), false);
+    assert.deepStrictEqual(bot.clicks, [...round, 'Auction House:15', 'Manage Auctions:10']);
+    assert.ok(made.read().note.text.startsWith('Collected 1 sold auction, then it stopped: the auction shows nothing to claim.'), made.read().note.text);
+    assert.strictEqual(made.read().note.ok, false);
+    // a flip comes in between two visits: what was collected is said, the rest waits for the next time
+    left = ['aaaa1111-2222', 'bbbb1111-2222'];
+    bot = panelBot({
+        manageMenu: () => list(left)(),
+        onClick: (title, slot, open) => {
+            if (title === 'Manage Auctions' && slot === 10) open(view());
+            if (title === 'BIN Auction View' && slot === 31) { left = left.slice(1); made.state.set('buying'); }
+        }
+    });
+    made = panel(bot);
+    assert.strictEqual(await made.panel.command('collect'), true);
+    assert.deepStrictEqual(bot.clicks, round);
+    assert.strictEqual(made.read().note.text, 'Collected 1 sold auction.');
+    assert.strictEqual(made.state.get(), 'buying');                    // the flip keeps the bot
+});
+
 // ------------------------------------------ what the bot itself brought into the inventory
 
 const MENU = () => thing('nether_star', '§aSkyBlock Menu §7(Click)', [], { id: 'SKYBLOCK_MENU' });

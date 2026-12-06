@@ -934,7 +934,9 @@ class Panel {
 
     /* "/nt collect": the coins of the account's own auctions that sold. Expired ones are left
        to "/nt relist", which lists them again; "Claim All" would take them back as well, so
-       it is only pressed when nothing has expired. */
+       it is only pressed when nothing has expired. Without it one auction is collected per
+       visit, so it goes back for the next one, a handful of times: what piled up is cleared
+       in one go. */
     async collect() {
         if (this.busy) {
             this.note('Still busy with the last request.', false);
@@ -946,33 +948,59 @@ class Panel {
                 this.note('The bot is busy, so nothing was collected. Try again in a moment.', false);
                 return false;
             }
-            let claimed = 0;
+            // "angryCoopPrevention": what a co-op member sold is theirs to collect, as at the start
+            const careful = config.angryCoopPrevention === true;
+            let total = 0;
             let failed = null;
-            const items = await this.visitAuctions(async (window, seen) => {
-                // "angryCoopPrevention": what a co-op member sold is theirs to collect, as at the start
-                const careful = config.angryCoopPrevention === true;
-                const own = (view) => {
-                    const seller = (getSlotLore(window.slots[view.slot]) || []).map(plain).find((line) => line.startsWith('Seller:')) || '';
-                    return seller.includes(this.name);
-                };
-                const sold = seen.filter((view) => (view.status === 'sold' || view.status === 'ended') && (!careful || own(view)));
-                const expired = seen.some((view) => view.status === 'expired');
-                try {
-                    claimed = await this.claimIn(window, sold, !expired, careful ? -1 : 0);
-                } catch (e) {
-                    failed = e && e.message ? e.message : String(e);
-                }
-            });
-            if (items === null) {
+            let opened = false;
+            let waiting = Infinity;     // how many sold auctions the visit before found
+            let last = '';              // ... and which one it collected
+            let lastCount = 0;
+            for (let visit = 0; visit < MAX_CLAIM_VISITS; visit++) {
+                let claimed = 0;
+                let sold = [];
+                const items = await this.visitAuctions(async (window, seen) => {
+                    const own = (view) => {
+                        const seller = (getSlotLore(window.slots[view.slot]) || []).map(plain).find((line) => line.startsWith('Seller:')) || '';
+                        return seller.includes(this.name);
+                    };
+                    sold = seen.filter((view) => (view.status === 'sold' || view.status === 'ended') && (!careful || own(view)));
+                    if (last && sold.length >= waiting && sold.some((view) => itemKey(view) === last)) {
+                        // collecting changed nothing: not again and again
+                        total -= lastCount;
+                        failed = 'an auction that was collected is still in the list';
+                        return;
+                    }
+                    const expired = seen.some((view) => view.status === 'expired');
+                    try {
+                        claimed = await this.claimIn(window, sold, !expired, careful ? -1 : 0);
+                    } catch (e) {
+                        failed = e && e.message ? e.message : String(e);
+                    }
+                });
+                if (items === null) break;      // the menu did not open, or the bot is at something else by now
+                opened = true;
+                total += claimed;
+                if (failed || !claimed || sold.length <= claimed) break;       // done, or it did not work
+                waiting = sold.length;
+                last = itemKey(sold[0]);
+                lastCount = claimed;
+                await this.pause(700);
+            }
+            if (!opened) {
                 this.note('Could not open the auction house.', false);
                 return false;
             }
-            if (failed) {
+            if (failed && total <= 0) {
                 this.note(`Nothing was collected: ${failed}`, false);
                 return false;
             }
             this.lastScan = 0;      // the list changed: look again soon
-            this.note(claimed ? `Collected ${claimed} sold auction${claimed === 1 ? '' : 's'}.` : 'No sold auctions to collect.');
+            if (failed) {
+                this.note(`Collected ${total} sold auction${total === 1 ? '' : 's'}, then it stopped: ${failed}`, false);
+                return false;
+            }
+            this.note(total ? `Collected ${total} sold auction${total === 1 ? '' : 's'}.` : 'No sold auctions to collect.');
             return true;
         } finally {
             this.busy = false;
