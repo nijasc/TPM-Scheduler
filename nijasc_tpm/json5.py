@@ -54,6 +54,12 @@ def _is_id_part(ch: str) -> bool:
     return unicodedata.category(ch) in ("Mn", "Mc", "Nd", "Pc")
 
 
+def _shown(word: str) -> str:
+    """A word of the file, for an error message: its beginning only. In a file that was
+    broken by hand, what stands where a name belongs may be a secret that slipped a line."""
+    return word if len(word) <= 12 else word[:12] + "\u2026"
+
+
 class _Parser:
     def __init__(self, text: str):
         self.text = text
@@ -133,7 +139,7 @@ class _Parser:
                 return float("inf")
             if word == "NaN":
                 return float("nan")
-            raise self.error("unexpected word '%s'" % word, start)
+            raise self.error("unexpected word '%s'" % _shown(word), start)
         raise self.error("unexpected character %r" % ch)
 
     def object(self, depth: int) -> Dict[str, Any]:
@@ -155,7 +161,7 @@ class _Parser:
                 raise self.error("expected a property name, found %r" % ch)
             self.skip()
             if self.peek() != ":":
-                raise self.error("expected ':' after property name '%s'" % key)
+                raise self.error("expected ':' after property name '%s'" % _shown(key))
             self.pos += 1
             self.skip()
             result[key] = self.value(depth + 1)

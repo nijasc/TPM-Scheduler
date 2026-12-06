@@ -31,7 +31,14 @@ def strip_ansi(text: str) -> str:
 def clean_line(raw: str) -> str:
     """Plain text of one console line: no colours, no control characters, no prompt."""
     if "\r" in raw:
-        raw = raw.rstrip("\r").rsplit("\r", 1)[-1]
+        # What stands before a carriage return is written over on a terminal. For the prompt
+        # that is how TPM prints (its "> ", then the line over it), and only what follows
+        # counts. Words in front of one are something else: text from outside (a chat message)
+        # made to look like a line of its own, so that what follows it would be read as one of
+        # TPM's or Coflnet's. Such a line stays one line, with what came first in front.
+        parts = raw.rstrip("\r").split("\r")
+        before = [part for part in parts[:-1] if _PROMPT.sub("", _CONTROL.sub("", strip_ansi(part))).strip()]
+        raw = parts[-1] if not before else " \u23ce ".join(parts)
     text = _CONTROL.sub("", strip_ansi(raw)).replace("\t", " ")
     return _PROMPT.sub("", text).rstrip()
 
@@ -220,7 +227,9 @@ def detect(line: str) -> Optional[Event]:
     if match:
         return Event(COFL_BID, code=match.group(1))
 
-    if _COFL_NOT_LINKED_TEXT in line:
+    # Coflnet's own sentence, on a line of its own or after its "[Coflnet]:". Not anywhere in
+    # a line: somebody could say it in the chat.
+    if line.lstrip().startswith(_COFL_NOT_LINKED_TEXT) or (line.startswith("[Coflnet]:") and _COFL_NOT_LINKED_TEXT in line):
         return Event(COFL_NOT_LINKED)
 
     if line.startswith("Please verify that the account") or line.startswith(

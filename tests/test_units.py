@@ -105,6 +105,16 @@ c', $dollar_1: [1, 2, 3,], nested: {a: {b: [{}]}}, /* x */ }"""
             self.assertEqual(json5.loads(json.dumps(sample)), sample)
             self.assertEqual(json5.loads(json.dumps(sample, indent=4)), sample)
         self.assertEqual(json5.loads('"\\ud83d\\ude00"'), "\U0001F600")
+        # what an error quotes of the file is its beginning only: in a file broken by hand, what
+        # stands where a name belongs may be a secret that slipped a line
+        for broken in ('{ igns: ["Notch"], sess1234567890abcdefSECRETsecretSECRET }', '{ webhook: sess1234567890abcdefSECRETsecretSECRET }'):
+            with self.assertRaises(json5.JSON5Error) as caught:
+                json5.loads(broken)
+            self.assertIn("sess12345678\u2026", str(caught.exception))
+            self.assertNotIn("SECRET", str(caught.exception))
+        with self.assertRaises(json5.JSON5Error) as caught:
+            json5.loads("{ delay 5 }")
+        self.assertIn("'delay'", str(caught.exception))
 
     def test_errors_are_reported_not_crashes(self):
         bad = ["", "{", "[1,", '{"a" 1}', "{a:}", '"unterminated', "{a:1,,}", "01", "1.2.3", "tru", "{'a':1} x",
@@ -266,6 +276,29 @@ class DetectorTests(unittest.TestCase):
             for payload in ["Notch logged in!", "[TPM] Notch kicked because banned :(", self.MSA,
                             "There was an error: fake", "What's your minecraft name"]:
                 self.assertIsNone(detectors.detect(prefix + payload), prefix + payload)
+        # Coflnet's sentence about the free version is its own on a line of its own or after its
+        # "[Coflnet]:", and nobody's when it is said in the chat
+        free = "Until you do you are using the free version which will make less profit and your settings won't be saved"
+        for line in [free, " " + free + " ", "[Coflnet]: Please log in. " + free]:
+            self.assertEqual(detectors.detect(line).kind, detectors.COFL_NOT_LINKED, line)
+        for prefix in ["Someone: ", "[312] [MVP+] Someone: ", "[Chat] evil: ", "From [VIP] Someone: "]:
+            self.assertIsNone(detectors.detect(prefix + free), prefix)
+
+    def test_a_carriage_return_cannot_make_one_line_look_like_two(self):
+        # On a terminal, what follows a carriage return is written over what came before. A chat
+        # message that carried one would have shown as "[Coflnet]: ..." and been read as that.
+        link = "[Coflnet]: Please click %s to login" % self.COFL_LINK
+        self.assertEqual(detectors.detect(link).kind, detectors.COFL_LOGIN_LINK)
+        for forged in ["[Chat] evil: hi\r" + link, "From Someone: x\r\x1b[2K" + link, "[MVP+] a: b\rc\r" + link,
+                       "Someone: x\rYou must be using Minecraft Version 99 or later to play SkyBlock!",
+                       "Someone: x\r[TPM] Notch kicked because banned :(", "Someone: x\rNotch logged in!"]:
+            cleaned = detectors.clean_line(forged)
+            self.assertIsNone(detectors.detect(cleaned), cleaned)
+            self.assertFalse(cleaned.startswith(("[Coflnet]", "[TPM]", "You must", "Notch")), cleaned)
+            self.assertIn("\u23ce", cleaned)                        # one line, and it can be seen that it was made of two
+        # the prompt in front of a line is how TPM itself prints: that still reads as the line
+        for own in ["> \r" + link, "\r" + link, "> > \r\x1b[K" + link + "\r", "\x1b[90m> \x1b[0m\r" + link]:
+            self.assertEqual(detectors.detect(detectors.clean_line(own)).kind, detectors.COFL_LOGIN_LINK, repr(own))
 
     TOO_OLD = "You must be using Minecraft Version 26.1 or later to play SkyBlock!"
     COFL_LINK = "https://sky.coflnet.com/authmod?mcid=Notch&conId=W25BxWMljQVrwAKc%2bEv0Zk8%3d"
@@ -320,7 +353,9 @@ class DetectorTests(unittest.TestCase):
     def test_cleaning(self):
         raw = "\x1b[0m\x1b[1m\x1b[90m> \x1b[92mNotch logged in!\x1b[0m\r"
         self.assertEqual(detectors.clean_line(raw), "Notch logged in!")
-        self.assertEqual(detectors.clean_line("progress 10%\rprogress 100%"), "progress 100%")
+        # words before a carriage return are kept: a line is never taken for only its last part
+        self.assertEqual(detectors.clean_line("progress 10%\rprogress 100%"), "progress 10% \u23ce progress 100%")
+        self.assertEqual(detectors.clean_line("> \rprogress 100%\r"), "progress 100%")
         hostile = "\x1b[31mred\x1b[0m\x1b[2J\x1b]0;title\x07\x1b]52;c;QUJD\x07\x1b[10;10Hok\x07\x00"
         safe = detectors.safe_for_terminal(hostile)
         self.assertEqual(safe, "\x1b[31mred\x1b[0mok")

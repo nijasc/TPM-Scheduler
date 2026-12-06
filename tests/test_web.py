@@ -456,6 +456,17 @@ class ApiTests(WebBase):
         await self.call("POST", "/api/settings", {"changes": {"webhook_url": shown, "restart_every": "2h"}})
         self.assertEqual(settings_mod.load(self.paths.settings)[0]["webhook_url"], HOOK)
 
+    async def test_the_console_never_shows_a_secret_it_knows(self):
+        # TPM does not print them. If anything does, the Coflnet session and a webhook's token
+        # are taken out before the line reaches the console, the log file or a browser.
+        await wait_for(lambda: "ready for input" in self.paths.console_log.read_text(), 5, "the echo loop")
+        self.sup.write_input("my session is sess-1234-5678-secret and I post to " + HOOK)
+        await wait_for(lambda: any("got: my session" in line for line in self.sup.recent_lines()), 5, "the echo")
+        shown = "\n".join(self.sup.recent_lines()) + self.paths.console_log.read_text()
+        self.assertNotIn("sess-1234-5678-secret", shown)
+        self.assertNotIn("SECRETtoken", shown)
+        self.assertIn("my session is [hidden]", shown)
+
     async def test_a_live_stream_ends_with_its_session(self):
         def read_until_closed(cookie, seconds):
             sock = socket.create_connection(("127.0.0.1", self.port), timeout=seconds)

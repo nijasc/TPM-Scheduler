@@ -1530,6 +1530,10 @@ class Instance:
         if not clean:
             return
         safe = detectors.safe_for_terminal(raw)
+        # Whatever prints it (TPM does not, a start command of one's own might): the Coflnet
+        # session, a saved login and webhook tokens do not go to the console, the log or a browser.
+        secrets = self._secrets()
+        clean, safe = redact(clean, secrets), redact(safe, secrets)
         self._last_output = time.monotonic()
         if self.net.feed(clean) == "telemetry":
             return  # TPM's statistics line is machine data: kept out of the console
