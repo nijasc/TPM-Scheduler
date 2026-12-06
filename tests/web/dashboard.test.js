@@ -1187,7 +1187,7 @@ test('the leaderboard ranks flips, items and accounts, for the period that is ch
         // (next to the accounts the card is half as wide: how long an item took to sell is in the hint of its profit)
         assert.deepStrictEqual(cells('Items', 0), ['1', 'Juju Shortbow', '12', '+40.0M', '+3.33M']);
         assert.strictEqual(card('Items').querySelector('tbody tr td.strong').title, '40,000,000 coins from 12 sales (+3.33M each), the best one +5.28M, sold after 10m 00s on average');
-        card('Items').querySelector('.card-description') && assert.strictEqual(card('Items').querySelector('.card-description').textContent, '9 different items sold in this period.');
+        assert.strictEqual(card('Items').querySelector('.card-description').textContent, '9 different items sold in this period.');
         await dashboard.press('Most profit');
         assert.deepStrictEqual(names('Items'), ['Hyperion', 'Juju Shortbow']);
         assert.strictEqual(dashboard.button('Most profit').getAttribute('aria-pressed'), 'true');
@@ -1195,9 +1195,12 @@ test('the leaderboard ranks flips, items and accounts, for the period that is ch
         // the accounts next to each other, the one that earned most first
         assert.deepStrictEqual(names('Accounts'), ['Notch', 'Steve']);
         assert.deepStrictEqual(cells('Accounts', 1), ['2', 'Steve', '10', '+50.0M', '+5.00M', '60%']);
+        assert.strictEqual(card('Accounts').querySelectorAll('tbody tr')[1].querySelector('td.strong').title, '50,000,000 coins from 10 sales (+5.00M each), the best flip +48.8M');
         // another period is asked for, and shown once it arrived
+        dashboard.answers['/api/leaderboard?instance=all'].kinds_more = true;         // a period in which more items were sold than a ranking keeps
         await dashboard.press('7 days');
         assert.deepStrictEqual(asked(), [['all', 'all'], ['all', '7d']]);
+        assert.strictEqual(card('Items').querySelector('.card-description').textContent, 'More than 9 different items sold in this period.');
         assert.strictEqual(dashboard.button('7 days').getAttribute('aria-pressed'), 'true');
         assert.deepStrictEqual(names('Most profitable flips'), ['Hyperion', 'Terminator', 'Juju Shortbow']);
         // today has no best day: what the coins that were put in came to, in percent

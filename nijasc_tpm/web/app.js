@@ -1480,7 +1480,8 @@
           + (item.held === null ? '' : ', sold after ' + fmt.dur(item.held) + ' on average') }),
       h('td', { class: 'num nowrap muted hide-sm', text: signedCoins(item.profit / item.sold) }),
       wide ? h('td', { class: 'num nowrap muted hide-sm', text: item.held === null ? '–' : fmt.dur(item.held) }) : null));
-    return card('Items', fmt.plural(data.kinds, 'different item') + ' sold in this period.',
+    // where more items were sold than a ranking keeps, their number is only known as "more than"
+    return card('Items', (data.kinds_more ? 'More than ' : '') + fmt.plural(data.kinds, 'different item') + ' sold in this period.',
       list.length ? boardTable([h('th', { text: 'Item' }), h('th', { class: 'num', text: 'Sales' }), h('th', { class: 'num', text: 'Profit' }),
         h('th', { class: 'num hide-sm', text: 'Per sale' }), wide ? h('th', { class: 'num hide-sm', text: 'Time to sell' }) : null], rows)
         : h('div', { class: 'empty', text: 'No item earned more than it cost in this period.' }),
@@ -1494,13 +1495,14 @@
       h('td', { class: 'truncate' }, h('span', { class: 'item-line' }, face(row, 'xs'), h('span', { class: 'truncate', text: row.label, title: row.label }))),
       h('td', { class: 'num', text: fmt.int(row.sold) }),
       h('td', { class: 'num nowrap strong', text: row.sold ? signedCoins(row.profit) : '–',
-        title: row.sold ? fmt.int(row.profit) + ' coins' + (row.best === null ? '' : ', the best flip ' + signedCoins(row.best)) : null }),
-      h('td', { class: 'num nowrap muted', text: row.sold ? signedCoins(row.profit / row.sold) : '–' }),
+        title: row.sold ? fmt.int(row.profit) + ' coins from ' + fmt.plural(row.sold, 'sale') + ' (' + signedCoins(row.profit / row.sold) + ' each)'
+          + (row.best === null ? '' : ', the best flip ' + signedCoins(row.best)) : null }),
+      h('td', { class: 'num nowrap muted hide-sm', text: row.sold ? signedCoins(row.profit / row.sold) : '–' }),
       h('td', { class: 'num nowrap muted hide-sm', text: row.sold ? Math.round(row.won / row.sold * 100) + '%' : '–',
         title: row.sold ? fmt.int(row.won) + ' of ' + fmt.plural(row.sold, 'sale') + ' earned more than the item cost' : null })));
     return card('Accounts', 'Every account over the same period, the one that earned most first.',
       boardTable([h('th', { text: 'Account' }), h('th', { class: 'num', text: 'Sales' }), h('th', { class: 'num', text: 'Profit' }),
-        h('th', { class: 'num', text: 'Per sale' }), h('th', { class: 'num hide-sm', text: 'With a profit' })], rows));
+        h('th', { class: 'num hide-sm', text: 'Per sale' }), h('th', { class: 'num hide-sm', text: 'With a profit' })], rows));
   }
 
   function renderBoard(view) {
@@ -1520,7 +1522,7 @@
         ? 'No item the bot bought was sold in this period.'
         : 'The leaderboard fills with every item the bot buys and then sells. The first such sale starts it.' }))));
     keyed(view, 'flips', data.sold ? data.flips : null, () => (data.sold ? boardFlips(data) : h('div', { hidden: true })));
-    keyed(view, 'lists', data.sold ? [S.board.sort, data.most, data.earning, data.kinds, several() && data.accounts] : null, () => {
+    keyed(view, 'lists', data.sold ? [S.board.sort, data.most, data.earning, data.kinds, data.kinds_more, several() && data.accounts] : null, () => {
       if (!data.sold) return h('div', { hidden: true });
       return several() ? h('div', { class: 'grid cols-2 board-lists' }, boardItems(data), boardAccounts(data)) : boardItems(data);
     });

@@ -42,7 +42,7 @@ class CountingTests(unittest.TestCase):
         board = leaderboard.Board()
         self.assertEqual(one(board), {
             "sold": 0, "won": 0, "profit": 0, "paid": 0, "earned": 0, "held": None, "span": "all", "since": None, "flips": [], "quick": None,
-            "best_day": None, "most": [], "earning": [], "kinds": 0})
+            "best_day": None, "most": [], "earning": [], "kinds": 0, "kinds_more": False})
         board.sale(sale(real=264, price=1200, paid=900, held=5400, auction="a" * 32, finder="SNIPER"))
         board.sale(sale("Terminator", real=-1050, price=5000, paid=6000, held=600, tag="TERMINATOR"))
         board.sale(sale("Withered Hyperion", real=500, price=2000, paid=1400, held=60))
@@ -114,7 +114,7 @@ class CountingTests(unittest.TestCase):
         view = one(board)
         self.assertEqual([flip["real"] for flip in view["flips"]], list(range(40, 30, -1)))
         self.assertEqual(len(board.ever["top"]), leaderboard.TOP)
-        self.assertEqual((view["sold"], view["kinds"], len(view["most"])), (40, 40, leaderboard.SHOWN))
+        self.assertEqual((view["sold"], view["kinds"], view["kinds_more"], len(view["most"])), (40, 40, False, leaderboard.SHOWN))
         # more different items than a day keeps: the ones sold least go, the sums stay whole
         board = leaderboard.Board()
         for index in range(leaderboard.ITEMS_A_DAY * 2):
@@ -126,6 +126,15 @@ class CountingTests(unittest.TestCase):
         self.assertEqual(one(board, "today")["most"][0], {"key": "OFTEN", "tag": "OFTEN", "name": "Often", "sold": 5, "profit": 15, "held": 5400, "best": 3})
         self.assertEqual((one(board, "today")["sold"], one(board, "today")["profit"]), (leaderboard.ITEMS_A_DAY * 2 + 5, leaderboard.ITEMS_A_DAY * 2 + 15))
         self.assertLessEqual(len(board.names), 2 * leaderboard.ITEMS + 1)
+        # How many different items there were is then only known as "at least": the day says so,
+        # and so does every period that takes that day. All time kept every one of them so far.
+        today_view = one(board, "today")
+        self.assertEqual((today_view["kinds_more"], one(board, "7d")["kinds_more"], one(board, "all")["kinds_more"]), (True, True, False))
+        self.assertLess(today_view["kinds"], leaderboard.ITEMS_A_DAY * 2 + 1)
+        self.assertEqual(one(board, "all")["kinds"], leaderboard.ITEMS_A_DAY * 2 + 1)
+        with mock.patch.object(leaderboard, "ITEMS", 50):
+            board.sale(sale("One more", real=1, tag="ONE_MORE"))
+        self.assertEqual((one(board, "all")["kinds_more"], one(board, "all")["kinds"]), (True, 50))
 
     def test_old_days_go_and_what_was_ever_counted_stays(self):
         board = leaderboard.Board()
@@ -202,6 +211,14 @@ class FileTests(unittest.TestCase):
         for span in leaderboard.SPANS:
             self.assertEqual(one(again, span), one(board, span), span)
         self.assertEqual((again.since, again.latest, again.names), (noon(40), noon(), board.names))
+        # ... also that a ranking let items go
+        self.assertFalse(again.ever["cut"])
+        board.ever["cut"] = True
+        board.sale(sale(real=1))
+        board.save(force=True)
+        self.assertTrue(leaderboard.Board(self.path).ever["cut"])
+        self.assertTrue(one(leaderboard.Board(self.path))["kinds_more"])
+        board.ever["cut"] = False
         # a moment is kept to the fraction it was noted with: the statistics compare with it
         board.sale(dict(sale(), t=noon() + 0.123456))
         board.save(force=True)
@@ -369,8 +386,8 @@ class ApiTests(WebBase):
         await wait_for(lambda: first.flips.board.total[0] == 1 and second.flips.board.total[0] == 2, 15, "the sales")
         status, data, headers = await self.call("GET", "/api/leaderboard?span=all")
         self.assertEqual((status, headers["Cache-Control"]), (200, "no-store"))
-        self.assertEqual(sorted(data), ["accounts", "best_day", "earned", "earning", "flips", "held", "kinds", "most", "paid", "profit", "quick", "since",
-                                        "sold", "span", "won"])
+        self.assertEqual(sorted(data), ["accounts", "best_day", "earned", "earning", "flips", "held", "kinds", "kinds_more", "most", "paid", "profit",
+                                        "quick", "since", "sold", "span", "won"])
         # the first account alone ...
         self.assertEqual((data["span"], data["sold"], data["profit"], [flip["item"] for flip in data["flips"]]), ("all", 1, 264000, ["Terminator"]))
         self.assertNotIn("account", data["flips"][0])

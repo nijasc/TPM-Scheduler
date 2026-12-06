@@ -950,6 +950,8 @@ details.said > div { margin-top: 8px; padding: 10px 12px; border: 1px solid hsl(
 .table .rank-cell { width: 1%; padding-right: 10px; white-space: nowrap; }
 /* two rankings side by side: each as tall as it is, not stretched to the longer one */
 .board-lists { align-items: start; }
+/* ... and one under the other where half the width leaves no room for a name */
+@media (max-width: 960px) { .grid.board-lists { grid-template-columns: minmax(0, 1fr); } }
 /* the name takes what the numbers leave, and is shortened before a number is */
 .table.board td.truncate { width: 100%; }
 @media (max-width: 640px) {

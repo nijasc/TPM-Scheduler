@@ -490,8 +490,10 @@ Counting starts with the first sale after the version that brought the leaderboa
 installed (it begins with the sales that were still in the list of recent flips); where that is
 later than the period reaches back, the page says since when. For all time the ten best flips
 and up to 400 items are kept; for each of the last 30 days the ten best flips and up to 120
-items, so a week or a month is put together from its days. What a day came to is kept for two
-years, which is where the best day is found. Resetting the statistics starts the leaderboard
+items, so a week or a month is put together from its days. Where more different items were
+sold than that, the ones sold least are let go and the card says "more than" in front of their
+number; the sums and the top of every list are not touched by it. What a day came to is kept
+for two years, which is where the best day is found. Resetting the statistics starts the leaderboard
 over as well.
 
 ### What the Network tab measures

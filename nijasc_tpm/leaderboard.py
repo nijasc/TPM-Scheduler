@@ -110,7 +110,9 @@ def _key(flip: Dict[str, Any]) -> str:
 
 
 def _empty() -> Dict[str, Any]:
-    return {"top": [], "quick": None, "items": {}}
+    # "cut": items were let go because there were too many (how many different ones there
+    # were is then only known as "more than")
+    return {"top": [], "quick": None, "items": {}, "cut": False}
 
 
 def _rank(top: List[Dict[str, Any]], flip: Dict[str, Any]) -> None:
@@ -139,15 +141,17 @@ def _count(items: Dict[str, List[int]], key: str, flip: Dict[str, Any]) -> None:
     row[4] += 1 if "held" in flip else 0
 
 
-def _trim(items: Dict[str, List[int]], limit: int) -> None:
+def _trim(items: Dict[str, List[int]], limit: int) -> bool:
     """No more than ``limit`` items, once there are a tenth more than that: the ones sold
     least go (of those, the ones that moved the fewest coins). The top of a ranking never
-    loses anything by it; an item that is sold once in a long while starts again at one."""
+    loses anything by it; an item that is sold once in a long while starts again at one.
+    True if some were let go."""
     if len(items) <= limit + limit // 10:
-        return
+        return False
     kept = sorted(items.items(), key=lambda pair: (pair[1][0], abs(pair[1][1])), reverse=True)[:limit]
     items.clear()
     items.update(kept)
+    return True
 
 
 class Board:
@@ -192,7 +196,8 @@ class Board:
             _rank(ranking["top"], flip)
             ranking["quick"] = _quicker(ranking["quick"], flip)
             _count(ranking["items"], key, flip)
-            _trim(ranking["items"], limit)
+            if _trim(ranking["items"], limit):
+                ranking["cut"] = True
         self._forget_old()
         self._dirty = True
         self.save()
@@ -294,7 +299,7 @@ def _ranking(data: Any, limit: int) -> Dict[str, Any]:
         loaded = [_number(value, low, high) for value, (low, high) in zip(row, _ITEM_LIMITS)]
         if None not in loaded:
             ranking["items"][key] = [int(value or 0) for value in loaded]
-    _trim(ranking["items"], limit)
+    ranking["cut"] = _trim(ranking["items"], limit) or data.get("cut") is True
     return ranking
 
 
@@ -317,6 +322,7 @@ def view(parts: Sequence[Tuple[str, Board]], span: str, now: Optional[float] = N
     items: Dict[str, List[int]] = {}
     names: Dict[str, str] = {}
     since = 0.0
+    cut = False
     for label, board in parts:
         if board.since and (not since or board.since < since):
             since = board.since
@@ -331,6 +337,7 @@ def view(parts: Sequence[Tuple[str, Board]], span: str, now: Optional[float] = N
             for index, value in enumerate(values):
                 sums[index] += value
         for ranking in rankings:
+            cut = cut or bool(ranking.get("cut"))
             for flip in ranking["top"]:
                 top.append(dict(flip, account=label) if several else dict(flip))
             fastest = ranking["quick"]
@@ -364,6 +371,9 @@ def view(parts: Sequence[Tuple[str, Board]], span: str, now: Optional[float] = N
         if best_day is not None and best_day[1][2] > 0 else None,
         "most": [row(key, values) for key, values in listed[:SHOWN]],
         "earning": [row(key, values) for key, values in earning[:SHOWN]],
+        # how many different items were sold; "kinds_more": at least that many (a day or the
+        # whole ranking held more items than it keeps, and let the ones sold least go)
         "kinds": len(items),
+        "kinds_more": cut,
     })
     return result
