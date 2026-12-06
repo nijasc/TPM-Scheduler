@@ -1,5 +1,22 @@
 # Changelog
 
+## [2.26.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.25.0...v2.26.0) (2026-12-06)
+
+
+### Features
+
+* **settings:** TPM is restarted every six hours instead of every hour ([2d5c810](https://github.com/nijasc/TPM-Scheduler/commit/2d5c810cfefa0580e44bc8741cf50d37fa7619b9))
+* **watchdog:** a bot that is online and cannot flip is restarted ([20417eb](https://github.com/nijasc/TPM-Scheduler/commit/20417ebe79c4acfdaba999b7c4efef21e79cf718))
+* **watchdog:** TPM is restarted when its memory grows past a limit ([d839680](https://github.com/nijasc/TPM-Scheduler/commit/d8396806c47d8c3a84948dd6c94438a77d7a74f1))
+
+
+### Bug Fixes
+
+* **accounts:** removing the first account takes its leaderboard with it ([8742617](https://github.com/nijasc/TPM-Scheduler/commit/87426176b4a1a0a2f3b3396da86e117f9106d69b))
+* **dashboard:** the hint of an item's profit says what one sale earned ([8c876f2](https://github.com/nijasc/TPM-Scheduler/commit/8c876f2e020adb7de05cff2f4c2a2b3d620677ea))
+* **dashboard:** the leaderboard on a phone keeps its periods together and item names whole ([6436446](https://github.com/nijasc/TPM-Scheduler/commit/643644666be3004bfde1425380b9349a7118f80b))
+* **dashboard:** the leaderboard says "more than" where it let items go, and fits a narrow window ([02f433a](https://github.com/nijasc/TPM-Scheduler/commit/02f433a41f77bf4d8a402b3e616cc7e0d268551f))
+
 ## [2.25.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.24.0...v2.25.0) (2026-12-06)
 
 
