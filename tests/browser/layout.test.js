@@ -107,6 +107,8 @@ function measure() {
     const shown = (el) => {
         const box = el.getBoundingClientRect();
         if (box.width < 1 || box.height < 1) return false;
+        // what a closed <details> holds has a box and is not drawn
+        if (typeof el.checkVisibility === 'function' && !el.checkVisibility()) return false;
         const style = getComputedStyle(el);
         return style.visibility !== 'hidden' && style.display !== 'none' && Number(style.opacity) > 0;
     };
