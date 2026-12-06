@@ -922,6 +922,14 @@ class SelfUpdateTests(InstallBase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("does not match the checksum", result.stdout)
         self.assertEqual(self.version(), "nijasc-tpm 99.1.0")
+        # GitHub cannot be asked right now (it takes only so many questions an hour): nothing is
+        # installed, least of all the unreleased "main" without a word
+        self.releases.status = 403
+        result = self.install("--upgrade", env=environment)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("GitHub did not say which release is the newest", result.stdout)
+        self.assertNotIn("development version", result.stdout)
+        self.assertEqual(self.version(), "nijasc-tpm 99.1.0")
 
 
 class UpdateScriptTests(InstallBase):

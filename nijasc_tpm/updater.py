@@ -303,6 +303,10 @@ def download_to(release: Release, dest: Path, progress: Optional[Progress] = Non
                 timeout: float = 60.0, source: Source = TPM, expect: str = PROGRAM) -> Path:
     """Download a release to ``dest``: size, checksum and file type are verified first."""
     _check_release(release, source)
+    if not release.sha256:
+        # Nothing to check the file against: it is not downloaded at all. GitHub publishes a
+        # checksum for every file uploaded to a release since 2025.
+        raise UpdateError("GitHub published no checksum for this file, so it cannot be checked; not using it")
     dest = Path(dest)
     home = dest.parent
     part = home / (".%s.part" % dest.name)
@@ -353,7 +357,7 @@ def download_to(release: Release, dest: Path, progress: Optional[Progress] = Non
         if received != release.size:
             raise UpdateError(
                 "the download was cut short (%s of %s)" % (format_bytes(received), format_bytes(release.size)))
-        if release.sha256 and digest.hexdigest() != release.sha256:
+        if digest.hexdigest() != release.sha256:
             raise UpdateError("the downloaded file does not match GitHub's checksum; not using it")
         if not _looks_like(expect, head):
             raise UpdateError("the downloaded file is not %s; not using it"

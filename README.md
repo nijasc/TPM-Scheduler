@@ -847,9 +847,10 @@ the old service. What changed:
   adds `NoNewPrivileges`, a read-only system (`ProtectSystem=strict`, writable only in the bot
   folder), no access to `/home` and `/root`, and no capabilities. Root commands that touch the
   bot folder drop to that user first.
-- **Downloads are verified**: HTTPS only, the release's SHA-256 from GitHub is checked, version
-  names and addresses are validated before anything is written, and a failed update never
-  replaces a working copy. This holds for TPM, `cloudflared` and nijasc-tpm's own updates. It
+- **Downloads are verified**: HTTPS only, the release's SHA-256 from GitHub is checked (a file
+  GitHub publishes no checksum for is not downloaded at all), version names and addresses are
+  validated before anything is written, and a failed update never replaces a working copy.
+  This holds for TPM, `cloudflared` and nijasc-tpm's own updates. It
   protects against damaged or tampered transfers. What TPM does is in [`tpm/`](tpm/) for you to
   read; it was written by a third party and is run as an unprivileged user for that reason.
 - **TPM talks to nobody you did not choose.** The original TPM connected, unencrypted, to its
@@ -906,8 +907,11 @@ the old service. What changed:
 - **Discord messages** cannot be abused to ping people or plant links: game text is only shown
   inside code blocks and mentions are restricted to your own ID.
 - **The installer** downloads from this repository over HTTPS, checks a release against its
-  SHA-256 and unpacks only regular files of the program. As with any `curl | bash`, you are
-  trusting this repository; clone and read it first if you prefer.
+  SHA-256 and unpacks only regular files of the program. When GitHub cannot be asked which
+  release is the newest, it stops instead of installing something else. It installs a program
+  lying next to itself only from a folder that is yours and that not everybody may write to: a
+  script saved to `/tmp` does not pick up what somebody else put there. As with any
+  `curl | bash`, you are trusting this repository; clone and read it first if you prefer.
 
 ## Troubleshooting
 

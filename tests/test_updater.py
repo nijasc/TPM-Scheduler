@@ -97,10 +97,19 @@ class UpdaterTests(unittest.TestCase):
 
     def test_a_web_page_instead_of_a_program_is_refused(self):
         self.github.content = b"<html><body>Rate limited</body></html>"
-        self.github.digest = ""                                 # like older releases without checksums
         with self.assertRaises(updater.UpdateError) as caught:
             self.ensure()
         self.assertIn("not a program", str(caught.exception))
+
+    def test_a_file_without_a_checksum_is_not_even_downloaded(self):
+        self.github.digest = ""                                 # GitHub says none: there is nothing to check it against
+        before = self.github.downloads if hasattr(self.github, "downloads") else None
+        with self.assertRaises(updater.UpdateError) as caught:
+            self.ensure()
+        self.assertIn("no checksum", str(caught.exception))
+        self.assertEqual(list(self.home.glob("*TPM-*")), [])
+        if before is not None:
+            self.assertEqual(self.github.downloads, before)
 
     def test_hostile_release_data_never_reaches_the_disk(self):
         for version in ["../../../tmp/evil", "1.2.3/../../x", "", "1.2.3; rm -rf /", "v1", "1." * 20]:

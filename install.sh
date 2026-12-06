@@ -297,7 +297,7 @@ install_program() {
       info "Downloading nijasc-tpm ($REF)"
     fi
     "$PYTHON" -I - "$staging" "$REPO" "$REF" "$url" "$file" <<'PYTHON_EOF' || { rm -rf "$staging"; die "Could not download nijasc-tpm. Check the internet connection and try again."; }
-import hashlib, io, json, os, sys, tarfile, urllib.request
+import hashlib, io, json, os, sys, tarfile, urllib.error, urllib.request
 
 dest, repo, ref, url, local = sys.argv[1:6]
 KEEP = ("nijasc_tpm", "nijasc-tpm", "LICENSE", "README.md", "install.sh")
@@ -318,16 +318,29 @@ def get(address, limit=LIMIT, accept="*/*"):
 
 
 def newest_release():
-    """(address, sha256, tag) of the newest published release, or None if there is none."""
+    """(address, sha256, tag) of the newest published release, or None if there is none.
+
+    None only where GitHub says that there is no release. A question that could not be asked
+    (no connection, GitHub's limit of questions an hour) stops the install: installing the
+    unreleased "main" instead is not what anybody asked for, and nothing would say so."""
     api = TEST_API or "https://api.github.com/repos/%s/releases/latest" % repo
     try:
-        release = json.loads(get(api, 2000000, "application/vnd.github+json").decode("utf-8", "replace"))
-        tag = str(release["tag_name"])
-        assets = release.get("assets") or []
+        answer = get(api, 2000000, "application/vnd.github+json")
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return None
+        sys.exit("GitHub did not say which release is the newest (it answered %d; it takes only so many questions an hour). "
+                 "Try again in a few minutes." % exc.code)
     except SystemExit:
         raise
+    except Exception as exc:
+        sys.exit("could not ask GitHub which release is the newest: %s" % exc)
+    try:
+        release = json.loads(answer.decode("utf-8", "replace"))
+        tag = str(release["tag_name"])
+        assets = release.get("assets") or []
     except Exception:
-        return None
+        sys.exit("GitHub's answer about the newest release could not be read. Try again in a few minutes.")
     if not tag or tag.strip("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-"):
         return None
     prefix = "https://github.com/%s/releases/download/" % repo
