@@ -549,6 +549,89 @@ test('what TPM lists, sells and collects itself shows up between two looks at th
     assert.strictEqual(read().auctions.items.length, 1);
 });
 
+test('a menu that is open with nothing going on is closed, so that flips are bought again', () => {
+    const bot = panelBot();
+    const state = fakeState();
+    const { panel: made } = panel(bot, { state: state });
+    const start = Date.now();
+    assert.strictEqual(made.unstick(start), false);                         // nothing is open: nothing to do
+    // the auction house arrived after whoever asked for it had stopped waiting: nobody closes it,
+    // and with a menu open every flip is "added to pipeline" instead of bought
+    bot.currentWindow = menu('Auction House', {});
+    assert.strictEqual(made.unstick(start + 1000), false);                  // seen for the first time
+    assert.strictEqual(made.unstick(start + 10 * 1000), false);             // not there for long enough
+    assert.ok(bot.currentWindow);
+    assert.strictEqual(made.unstick(start + 17 * 1000), true);
+    assert.strictEqual(bot.currentWindow, null);
+    assert.strictEqual(made.unstick(start + 40 * 1000), false);
+    // a menu somebody is using is not a stray one, however long it is open
+    bot.currentWindow = menu('BIN Auction View', {});
+    state.set('buying');
+    assert.strictEqual(made.unstick(start + 20 * 1000), false);
+    assert.strictEqual(made.unstick(start + 60 * 1000), false);
+    assert.ok(bot.currentWindow);
+    // ... and where its user is done and leaves it open, the quarter of a minute starts then
+    state.set(null);
+    assert.strictEqual(made.unstick(start + 61 * 1000), false);
+    assert.strictEqual(made.unstick(start + 70 * 1000), false);
+    assert.ok(bot.currentWindow);
+    // another menu in its place starts the count over
+    bot.currentWindow = menu('Auction House', {});
+    assert.strictEqual(made.unstick(start + 77 * 1000), false);
+    assert.strictEqual(made.unstick(start + 93 * 1000), true);
+    assert.strictEqual(bot.currentWindow, null);
+});
+
+test('without a booster cookie the auction house is not asked for, and the bot is not held waiting for it', async () => {
+    const bot = panelBot({ ahMenu: houseWithBids(["§7You don't have any outstanding bids."]) });
+    const relist = fakeRelist();
+    relist.hasCookie = false;                   // the game said so: "You need the Cookie Buff"
+    const made = panel(bot, { relist: relist });
+    assert.strictEqual(made.panel.reachable(), false);
+    made.panel.lastScan = 0;
+    made.panel.tick();                          // the regular look is due, and is not taken
+    assert.strictEqual(await made.panel.command('bids'), false);
+    assert.strictEqual(await made.panel.command('collect'), false);
+    assert.deepStrictEqual(bot.said, []);       // "/ah" was never typed
+    assert.strictEqual(made.state.get(), null);
+    assert.ok(made.read().note.text.includes('auction house') || made.read().note.text.includes('booster cookie'), made.read().note.text);
+    // with a cookie it is asked for as ever
+    relist.hasCookie = true;
+    assert.strictEqual(made.panel.reachable(), true);
+    assert.strictEqual(await made.panel.command('bids'), true);
+    assert.strictEqual(bot.said.filter((line) => line === '/ah').length, 1);
+});
+
+test('an item is in one place: listed again or taken back, it is in the list once and counts once', async () => {
+    const bot = panelBot({ inventory: { 9: thing('diamond_sword', '§6Hyperion', [], { id: 'HYPERION', uuid: 'aaaa1111-2222' }), 44: thing('nether_star', '§aSkyBlock Menu §7(Click)', [], { id: 'SKYBLOCK_MENU' }) } });
+    const made = panel(bot);
+    made.panel.look();
+    assert.deepStrictEqual(made.panel.data.inventory.items.map((view) => view.tag), ['HYPERION', 'SKYBLOCK_MENU']);
+    // it is listed: from that moment it is an auction, and no longer something in the inventory
+    made.panel.listed({ name: 'Hyperion', tag: 'HYPERION', uuid: 'aaaa1111-2222', price: 600000000, hours: 48, count: 1 });
+    let data = made.read();
+    assert.deepStrictEqual(data.inventory.items.map((view) => view.tag), ['SKYBLOCK_MENU']);
+    assert.deepStrictEqual(data.auctions.items.map((entry) => [entry.uuid, entry.status, entry.price]), [['aaaa1111-2222', 'active', 600000000]]);
+    assert.ok(Math.abs(data.auctions.items[0].since - Date.now() / 1000) < 5);          // when: so that it can be told from an older look
+    // it expired and was listed again for less before anybody opened the list: one entry, the new one
+    made.panel.data.auctions.items[0].status = 'expired';
+    made.panel.listed({ name: 'Hyperion', tag: 'HYPERION', uuid: 'aaaa1111-2222', price: 582000000, hours: 48, count: 1 });
+    data = made.read();
+    assert.deepStrictEqual(data.auctions.items.map((entry) => [entry.uuid, entry.status, entry.price]), [['aaaa1111-2222', 'active', 582000000]]);
+    // taken back (expired, or to be listed for less): it is off the list
+    made.panel.listed({ name: 'Stick', tag: 'STICK', uuid: 'bbbb1111-2222', price: 500, hours: 48, count: 1 });
+    made.panel.unlisted('aaaa1111-2222');
+    assert.deepStrictEqual(made.panel.data.auctions.items.map((entry) => entry.uuid), ['bbbb1111-2222']);
+    made.panel.unlisted('not-there');
+    made.panel.unlisted(null);
+    made.panel.unlisted('');
+    assert.strictEqual(made.panel.data.auctions.items.length, 1);
+    // things without an id of their own are left alone: two of them cannot be told apart
+    made.panel.listed({ name: 'Arrow', tag: 'ARROW', price: 600, hours: 48, count: 64 });
+    made.panel.listed({ name: 'Arrow', tag: 'ARROW', price: 600, hours: 48, count: 64 });
+    assert.strictEqual(made.panel.data.auctions.items.filter((entry) => entry.tag === 'ARROW').length, 2);
+});
+
 test('a state that nobody cleared is cleared after two minutes', () => {
     const bot = panelBot();
     bot.currentWindow = menu('Auction House', {});
@@ -865,9 +948,14 @@ test('bids that piled up are claimed one after the other in a single request', a
         }
     });
     const second = panel(stuck);
-    assert.strictEqual(await second.panel.command('bids'), true);
-    assert.strictEqual(stuck.clicks.filter((click) => click === 'Auction House:13').length, 8);        // and then it gives the bot back
-    assert.strictEqual(second.state.get(), null);
+    assert.strictEqual(await second.panel.command('bids'), false);
+    // the second visit finds what the first one claimed still there: it stops, and says so
+    assert.strictEqual(stuck.clicks.filter((click) => click === 'Auction House:13').length, 2);
+    assert.strictEqual(stuck.clicks.filter((click) => click === 'Auction View:31').length, 1);
+    assert.strictEqual(second.read().note.text, '2 bids; what has ended could not be claimed: a bid that was claimed is still in the list');
+    assert.strictEqual(second.read().note.ok, false);
+    assert.strictEqual(second.state.get(), null);                                                        // and it gives the bot back
+    assert.strictEqual(stuck.currentWindow, null);
 });
 
 test('"Claim All" is one click where the list offers it', async () => {

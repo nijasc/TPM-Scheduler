@@ -64,6 +64,7 @@ const PRICE_KEEP = 30 * 60 * 1000;
 const PRICE_RETRY = 10 * 60 * 1000;
 const STUCK_AFTER = 120000;
 const STUCK_GETTING_READY = 240000;
+const STRAY_AFTER = 15000;          // a menu that is open this long while nothing is going on is closed
 const NEVER_STUCK = ['moving', 'DEAAAATHHH'];
 const NEVER_SOLD = ['SKYBLOCK_MENU', 'BOOSTER_COOKIE'];
 const MIN_PRICE = 500;
@@ -332,6 +333,8 @@ class Panel {
         this.cookieLeft = null;
         this.cookieAt = 0;
         this.cookieTried = 0;
+        this.stray = null;              // a menu that was open with nothing going on at the last look, and since when
+        this.straySince = 0;
         // The rank shows on the way through the lobby only. What an earlier run saw still holds.
         try {
             const before = JSON.parse(fs.readFileSync(this.file, 'utf8'));
@@ -402,7 +405,9 @@ class Panel {
     unstick(now = Date.now()) {
         try {
             const current = this.state.get();
-            if (current === null || current === undefined || NEVER_STUCK.includes(current)) return false;
+            if (current === null || current === undefined) return this.closeStray(now);
+            this.stray = null;
+            if (NEVER_STUCK.includes(current)) return false;
             const limit = current === 'getting ready' ? STUCK_GETTING_READY : STUCK_AFTER;
             if (now - this.stateSince < limit) return false;
             logmc(`§6[§bTPM§6] §c${this.name} was stuck in "${current}" for ${Math.round((now - this.stateSince) / 1000)}s. Closing the menu and carrying on.`);
@@ -415,6 +420,50 @@ class Panel {
             debug(`Could not check for a stuck state: ${e}`);
             return false;
         }
+    }
+
+    /* A menu that is open while nothing is going on. It arrived after whoever asked for it had
+       stopped waiting (the game was slow), so nobody closes it: and with a menu open no flip is
+       opened ("added to pipeline because Auction House is open") until the next restart. One
+       that has been there for a quarter of a minute is closed. Returns true when it closed one. */
+    closeStray(now = Date.now()) {
+        const open = this.bot.currentWindow || null;
+        if (!open) {
+            this.stray = null;
+            return false;
+        }
+        if (this.stray !== open) {
+            this.stray = open;
+            this.straySince = now;
+            return false;
+        }
+        if (now - this.straySince < STRAY_AFTER) return false;
+        this.stray = null;
+        logmc(`§6[§bTPM§6] §cA menu ("${getWindowName(open) || '?'}") was left open with nothing going on. Closing it, so that flips are bought again.`);
+        try { this.bot.betterWindowClose(); } catch (e) { /* nothing open */ }
+        this.state.setAction();
+        return true;
+    }
+
+    /* The auction house is reached with "/ah", and that needs the booster cookie. Without one
+       the game answers with a line of chat and no menu, and every look would hold the bot for
+       the five seconds it waits for a menu that does not come. */
+    reachable() {
+        return config.useCookie !== false && !(this.relist && this.relist.hasCookie === false);
+    }
+
+    /* Look again in a moment and write it down: after something happened that the scoreboard
+       and the inventory take a moment to show (coins that were collected, an item that came back). */
+    lookSoon(ms = 1500) {
+        const timer = setTimeout(() => {
+            try {
+                this.look();
+                this.write();
+            } catch (e) {
+                debug(`Could not look again: ${e}`);
+            }
+        }, ms);
+        if (typeof timer.unref === 'function') timer.unref();
     }
 
     // -- what is written down --------------------------------------------------------
@@ -525,7 +574,7 @@ class Panel {
             this.data.cuts = this.cutSettings();
             this.reprice().catch((e) => debug(`Could not cut a price: ${e}`));
             const every = Number(config.panelRefreshMinutes === undefined ? 30 : config.panelRefreshMinutes);
-            if (every > 0 && this.relist && this.relist.ready && Date.now() - this.lastScan > every * 60000 && this.idle()) {
+            if (every > 0 && this.relist && this.relist.ready && Date.now() - this.lastScan > every * 60000 && this.idle() && this.reachable()) {
                 this.scanAuctions().catch((e) => debug(`Could not look at the auctions: ${e}`));
             }
             this.write();
@@ -834,6 +883,10 @@ class Panel {
        (the reason is printed). The bot is given back in every case. */
     async visitAuctions(work = null) {
         if (!this.idle()) return null;
+        if (!this.reachable()) {
+            logmc(`§6[§bTPM§6] §cThe auction house cannot be opened without a booster cookie.`);
+            return null;
+        }
         const { bot, state } = this;
         state.set('checking');
         state.setAction();
@@ -1035,7 +1088,7 @@ class Panel {
        null where the auction house says that there are no bids; otherwise what was seen, how
        many were claimed, and why not where claiming failed. A menu that is not what was
        expected throws. The caller holds the bot and closes what is open. */
-    async visitBids() {
+    async visitBids(before = null) {
         const { bot } = this;
         bot.chat('/ah');
         await betterOnce(bot, 'windowOpen');
@@ -1057,6 +1110,11 @@ class Panel {
         if (!/bids/i.test(title)) throw new Error(`"${title}" opened instead of the list of bids. Menu: ${describeWindow(bot.currentWindow)}`);
         const items = this.sawBids(bot.currentWindow);
         const ended = items.filter((view) => view.status !== 'active');
+        // What the visit before claimed is still there, and no fewer have ended than then:
+        // claiming does not work here. Not again and again: every visit holds the bot.
+        if (before && ended.length >= before.count && ended.some((view) => itemKey(view) === before.key)) {
+            return { items: items, ended: ended, claimed: 0, why: 'a bid that was claimed is still in the list', stuck: true };
+        }
         let claimed = 0;
         let why = '';
         try {
@@ -1099,16 +1157,23 @@ class Panel {
             state.set('checking');
             state.setAction();
             taken = true;
+            if (!this.reachable()) {
+                this.note('The bids cannot be looked at without a booster cookie.', false);
+                return false;
+            }
             let first = null;       // what the first visit saw
             let last = null;
             let claimed = 0;
+            let before = null;      // what the visit before found, and what it claimed
             for (let visit = 0; visit < MAX_CLAIM_VISITS; visit++) {
-                const seen = await this.visitBids();
+                const seen = await this.visitBids(before);
                 if (seen === null) break;
                 if (first === null) first = seen;
                 last = seen;
+                if (seen.stuck) claimed -= before.claimed;      // it did not go through after all
                 claimed += seen.claimed;
                 if (seen.why || !seen.claimed || seen.ended.length <= seen.claimed) break;      // done, or it did not work
+                before = { count: seen.ended.length, key: itemKey(seen.ended[0]), claimed: seen.claimed };
                 try { bot.betterWindowClose(); } catch (e) { /* nothing open */ }
                 state.setAction();
                 await this.pause(700);
@@ -1119,7 +1184,7 @@ class Panel {
             }
             const count = first.items.length;
             const running = first.items.length - first.ended.length;
-            claimed = Math.min(claimed, first.ended.length);        // never more than there were to claim
+            claimed = Math.max(0, Math.min(claimed, first.ended.length));        // never more than there were to claim
             if (last.why) this.note(`${count} bid${count === 1 ? '' : 's'}${claimed ? `, ${claimed} claimed` : ''}; what has ended could not be claimed: ${last.why}`, false);
             else this.note(`${count} bid${count === 1 ? '' : 's'}: ${claimed} claimed, ${running} still running.`);
             return !last.why;
@@ -1146,16 +1211,43 @@ class Panel {
             else this.settle(entry.name);
             if (!this.data.auctions) this.data.auctions = { at: Math.round(Date.now() / 1000), items: [] };
             const hours = Number(entry.hours);
+            const uuid = typeof entry.uuid === 'string' ? entry.uuid.slice(0, 40) : '';
+            if (uuid) {
+                // One item is in one place. What the list still has of it (it expired, or was taken
+                // back to be listed for less) is this listing now; and it no longer lies in the
+                // inventory, whatever was read there a moment ago. Counted twice, the same coins
+                // would be in the total twice until the next look.
+                this.data.auctions.items = this.data.auctions.items.filter((known) => known.uuid !== uuid);
+                if (this.data.inventory && Array.isArray(this.data.inventory.items)) {
+                    this.data.inventory.items = this.data.inventory.items.filter((item) => item.uuid !== uuid);
+                }
+            }
             this.data.auctions.items.push({
                 slot: -1, kind: '', name: plain(entry.name).slice(0, 80), color: '', count: Number(entry.count) > 0 ? Number(entry.count) : 1,
                 tag: typeof entry.tag === 'string' ? entry.tag.slice(0, 60) : '', icon: typeof entry.tag === 'string' ? entry.tag.slice(0, 60) : '',
-                uuid: typeof entry.uuid === 'string' ? entry.uuid.slice(0, 40) : '',
+                uuid: uuid,
                 status: 'active', price: Number.isFinite(Number(entry.price)) ? Math.round(Number(entry.price)) : null, bin: true,
-                ends: Number.isFinite(hours) && hours > 0 ? Math.round(Date.now() / 1000 + hours * 3600) : null, buyer: ''
+                ends: Number.isFinite(hours) && hours > 0 ? Math.round(Date.now() / 1000 + hours * 3600) : null, buyer: '',
+                since: Math.round(Date.now() / 1000)
             });
             this.write();
         } catch (e) {
             debug(`Could not note a new auction: ${e}`);
+        }
+    }
+
+    /* An auction of ours was taken back (it had expired, or to list it for less): it is not on
+       the auction house any more, whatever the list says that was last read there. Written down
+       in a moment, with the inventory as it is then: the item is on its way into it. */
+    unlisted(uuid) {
+        try {
+            if (!this.data.auctions || typeof uuid !== 'string' || !uuid) return;
+            const kept = this.data.auctions.items.filter((entry) => entry.uuid !== uuid);
+            if (kept.length === this.data.auctions.items.length) return;
+            this.data.auctions.items = kept;
+            this.lookSoon();
+        } catch (e) {
+            debug(`Could not note an auction that was taken back: ${e}`);
         }
     }
 
@@ -1184,6 +1276,7 @@ class Panel {
             if (index !== -1) {
                 this.data.auctions.items.splice(index, 1);
                 this.write();
+                this.lookSoon();        // the coins show in the purse a moment later: until then the total is short of them
             }
         } catch (e) {
             debug(`Could not note a collected auction: ${e}`);
@@ -1253,6 +1346,7 @@ class Panel {
                 return false;
             }
             this.ledger.cut(entry.uuid);
+            this.unlisted(entry.uuid);      // it is in the inventory again until it is listed anew
             this.state.queueAdd({ price: price, auctionID: entry.uuid, inv: entry.uuid, time: null, name: label, tag: entry.tag }, 'listingNoName', 4);
             const most = settings && Number.isFinite(settings.maxCuts) ? ` (cut ${entry.cuts} of ${settings.maxCuts})` : '';
             this.note(`Price of ${label} cut from ${before.toLocaleString('en-US')} to ${price.toLocaleString('en-US')} coins${most}. It is listed again in a moment.`);

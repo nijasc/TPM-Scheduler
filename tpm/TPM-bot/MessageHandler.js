@@ -280,6 +280,9 @@ class MessageHandler {
             }
 
             const claimedMatch = text.match(claimedRegex);
+            //nijasc-tpm: also while TPM is still getting ready after a start: the coins are in the
+            //purse then, and the auction must not stay "to collect" until somebody looks again
+            if (claimedMatch && this.panel && !this.relist.getGottenReady()) this.panel.collected(claimedMatch[2]);
             if (claimedMatch && this.relist.getGottenReady()) {
                 const price = claimedMatch[1];
                 const item = claimedMatch[2];

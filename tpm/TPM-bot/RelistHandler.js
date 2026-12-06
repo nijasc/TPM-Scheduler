@@ -431,9 +431,16 @@ class RelistHandler {
             this.currentAuctions++;
             if (this.ledger) {//nijasc-tpm: remember what it cost, for the real profit when it sells
                 const bought = this.purchaseInfo ? this.purchaseInfo(auctionID) : null;
+                // Listed through "/nt sell" (the upkeep, the dashboard) the purchase is not known by
+                // its auction: what the item cost is with the panel, which saw it arrive. Only for an
+                // item that is listed for the first time: of one that was on the auction house before,
+                // the panel only knows what was asked for it.
+                const first = typeof this.ledger.find === 'function' && typeof itemUuid === 'string' && !this.ledger.find(itemUuid);
+                const stocked = !bought && first && this.panel && this.panel.stock ? this.panel.stock.get(itemUuid) : null;
+                const paid = bought ? bought.pricePaid : (stocked && Number.isFinite(stocked.paid) ? stocked.paid : null);
                 this.ledger.listed({
                     uuid: itemUuid, name: weirdItemName, tag: tag || (bought && bought.tag), price: listPrice,
-                    paid: bought ? bought.pricePaid : null, finder: bought ? bought.finder : null, bought: bought ? bought.at : null
+                    paid: paid, finder: bought ? bought.finder : null, bought: bought ? bought.at : null
                 });
             }
             if (this.panel) this.panel.listed({ name: weirdItemName, tag: tag, uuid: itemUuid, price: listPrice, hours: listingTime, count: itemCount });//nijasc-tpm
@@ -950,6 +957,7 @@ class RelistHandler {
                     debug(`Got item to remove! ${slot.slot}`);
                     bot.betterClick(slot.slot);
                     if (this.ledger) this.ledger.unlisted(itemUuid);//nijasc-tpm: back with us, and it still cost what it cost
+                    if (this.panel) this.panel.unlisted(itemUuid);//nijasc-tpm: and no longer on the list of auctions
                     //sendDiscord(, bot.head, false)
                     if (relistExpired || this.forceRelist.delete(itemUuid)) {//nijasc-tpm: or asked for from the dashboard
                         try {
