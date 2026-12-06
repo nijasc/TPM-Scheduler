@@ -15,15 +15,16 @@ Risk: how much can go wrong for the account or the coins if the feature has a bu
 | # | Idea | Effort | Risk |
 | --- | --- | --- | --- |
 | 10 | [Tell flips from coins you moved yourself](#10-tell-flips-from-coins-you-moved-yourself) | M | none |
-| 34 | [Restart less often](#34-restart-less-often) | S | low |
+| 33 | [Look at the bids only when there are some](#33-look-at-the-bids-only-when-there-are-some) | S | low |
 | 31 | [The packager and three unused packages](#31-the-packager-and-three-unused-packages) | S | low |
 | 13 | [A second factor for the login](#13-a-second-factor-for-the-login) | M | none |
 
 The first makes the two numbers you look at most, profit and profit per hour, mean flips and
-nothing else. The second is the cheapest two percent of flipping time there is to be had. The
-third closes the one part of a release that no lock file names. The last matters because the
-dashboard can sell items and move Coflnet plans, and is reachable from the internet: a passkey
-signs in now, but the password alone still does too.
+nothing else. The second takes the bot away from flipping two times an hour instead of five or
+six, now that the restart every hour is gone. The third closes the one part of a release that
+no lock file names. The last matters because the dashboard can sell items and move Coflnet
+plans, and is reachable from the internet: a passkey signs in now, but the password alone still
+does too.
 
 ## Trust in what is there
 
@@ -339,16 +340,7 @@ would cut the looks that take the bot from five or six an hour to about two.
 Effort S. Risk: low; the check of that button's words is one more thing written from memory
 until the menus are recorded.
 
-### 34. Restart less often
-
-A planned restart costs about a minute of flipping each time (the way back to the island and
-the start-up checks), which at one an hour is about 2% of the time: more than everything the
-dashboard's own looks take together. The default could be every six hours, with the restart
-kept for when something is wrong (a bot that says nothing, a memory that grows).
-
-Effort S. Risk: whatever the hourly restart was hiding shows up.
-
-### 35. What the bot was told not to list
+### 34. What the bot was told not to list
 
 TPM has a list of items and finders it never lists by itself (`doNotRelist`). The upkeep's
 "sell what the bot bought" does not know that list and lists such an item at Coflnet's price.
@@ -356,7 +348,7 @@ It should leave them where TPM leaves them, and the Items tab should say why the
 
 Effort S. Risk: none; it lists less than before.
 
-### 36. The same word for the same thing
+### 35. The same word for the same thing
 
 The reviews found the same thing under several names: the total is "Total", "worth" and "End
 value"; an account that is away is "Not online" or "Offline"; a hold is lifted by "Flip again"
@@ -371,7 +363,7 @@ Effort S. No risk.
 The Leaderboard tab ranks the best flips, the items and the accounts. What it could show next,
 from what is already counted or nearly so.
 
-### 37. The worst flips, next to the best
+### 36. The worst flips, next to the best
 
 The ten sales that lost most in the period, with item, finder and how long they lay. The best
 flips are pleasant to look at; the worst ones say what to block on Coflnet. A second list under
@@ -379,7 +371,7 @@ the first, or one switch on its card ("Most profitable" / "Biggest losses").
 
 Effort S: the server keeps a second list of ten per day. No risk.
 
-### 38. Finders for the period that is chosen
+### 37. Finders for the period that is chosen
 
 The Statistics page ranks the finders over 30 days and nothing else. With the period switch of
 the leaderboard (today, 7 days, 30 days, all time) the same table answers "which finder earned
@@ -387,7 +379,7 @@ this week" and "which one lost since I changed the settings".
 
 Effort S. No risk.
 
-### 39. The hours that earn
+### 38. The hours that earn
 
 Profit by hour of the day, as one strip of 24 fields over the period chosen: when the bot earns
 and when it only pays fees. It is the number a planned restart, a pause at night or a second
@@ -395,14 +387,14 @@ account in another time zone would be decided by.
 
 Effort M: sales are counted per day so far, not per hour. No risk.
 
-### 40. A new record, told on Discord
+### 39. A new record, told on Discord
 
 A message when a flip beats the best one there ever was, or a day ends as the best day: item,
 profit, how long it took. Off by default; one line, no ping.
 
 Effort S. No risk.
 
-### 41. The best flips on the public report
+### 40. The best flips on the public report
 
 The public report shows sums and charts and no names. The five best flips of the period (item,
 profit, time to sell) fit that: an item's name gives away nothing about the account.
@@ -415,6 +407,9 @@ Effort S. Risk: low; it is one more thing strangers can read, and has a switch o
 
 For the record, what was on this list before and exists now:
 
+- **Restart less often**: a planned restart every six hours instead of every hour, and what the
+  hourly one did blindly is looked for: a bot that is online and cannot flip is restarted, and
+  so is a TPM whose memory grows past a limit. The Network tab draws that memory.
 - **The leaderboard**: a tab of its own with the most profitable flips, the items flipped most
   and the ones that earned most, the best day and the quickest flip, for today, a week, a month
   or all time; with several accounts each one next to the others.

@@ -305,6 +305,30 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(settings.adopt_new_defaults(self.path), [])
         self.assertEqual(json.loads(self.path.read_text()), {"restart_every": "1h"})
 
+    def test_the_readme_lists_every_setting_with_the_default_it_has(self):
+        import re
+
+        readme = (support.REPO / "README.md").read_text(encoding="utf-8")
+        table = readme[readme.index("\n## Settings\n"):readme.index("\n## Updating nijasc-tpm\n")]
+        rows = {}
+        for line in table.splitlines():
+            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+            if len(cells) >= 3 and cells[0].startswith("`"):
+                keys = re.findall(r"`([a-z_]+)`", cells[0])
+                defaults = [part.strip().strip("`") for part in cells[1].split(",")]
+                self.assertEqual(len(keys), len(defaults), line)
+                rows.update(zip(keys, defaults))
+        self.assertEqual(sorted(rows), sorted(settings.SPECS))
+        for key, spec in settings.SPECS.items():
+            default = {True: "true", False: "false", "": "empty"}.get(spec.default, str(spec.default))
+            self.assertEqual(rows[key], default, key)
+        # and the dashboard's form has a name for each one it shows
+        script = (support.REPO / "nijasc_tpm" / "web" / "app.js").read_text(encoding="utf-8")
+        labels = script[script.index("const SETTING_LABELS = {"):script.index("// ------------------------------------------------------------------- tunnel")]
+        for key, spec in settings.SPECS.items():
+            if spec.web and key != "public_report":         # (the public report has a card of its own)
+                self.assertRegex(labels, r"\b%s: '" % key, key)
+
     def test_the_limit_for_tpms_memory_is_a_number_of_megabytes(self):
         self.assertEqual(settings.Settings()["memory_limit"], 1500)
         for good, kept in ((0, 0), ("0", 0), (300, 300), ("2048", 2048), (1000000, 1000000)):
