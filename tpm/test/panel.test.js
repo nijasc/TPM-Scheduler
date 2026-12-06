@@ -1177,8 +1177,6 @@ test('a list of the bot\'s own that was tampered with does no harm', () => {
 
 // ---------------------------------------------------------------------- the booster cookie
 
-const HOUR = 3600000;
-
 test('the cookie: whether one is active and when it runs out', () => {
     const { config } = require('../config.js');
     const made = panel(panelBot());

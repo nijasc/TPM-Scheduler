@@ -607,6 +607,30 @@ class StaticFileTests(unittest.TestCase):
             with self.assertRaises(jscheck.JsError, msg=broken):
                 jscheck.check(broken)
 
+    def test_a_name_declared_twice_is_caught(self):
+        # A second "const HOUR" at the top of a test file once went out: the file did not load,
+        # none of its checks ran, and the build that a release waits for failed.
+        for fine in ["const a = 1; function f() { const a = 2; } for (const x of y) { } for (const x of z) { }",
+                     "function a() {} function a() {}",
+                     "const { a, b: c, ...d } = e; const [f, [g, h]] = i; let j;",
+                     "const { a = [b, c] } = d; const b = 1; const c = 2;",
+                     "const x = function a() {}; const a = 1;",
+                     "const o = { const: 1, let: 2 }; const t = `${(() => { const o = 1; return o; })()}`;",
+                     "switch (a) { case 1: { const b = 1; break; } case 2: { const b = 2; break; } }",
+                     "class A { b() { const c = 1; } d() { const c = 2; } }",
+                     "const a = (b) => { const { c } = b; return c; }; const d = (b) => { const { c } = b; return c; };"]:
+            jscheck.check(fine)
+        for twice in ["const HOUR = 1;\nfunction f() {}\nconst HOUR = 2;", "let a; const a = 1;", "const { a, b } = c; const b = 1;",
+                      "const { a: b } = c; let b;", "const [a, [b]] = c; class b {}", "function a() {}\nconst a = 1;", "class A {}\nclass A {}",
+                      "function f() { const a = 1; if (x) { const a = 2; } const a = 3; }", "for (const [key, key] of x) {}",
+                      "switch (a) { case 1: const b = 1; break; case 2: const b = 2; }", "const { a, ...b } = c; const b = 2;"]:
+            with self.assertRaises(jscheck.JsError, msg=twice) as caught:
+                jscheck.check(twice)
+            self.assertIn("declared twice", str(caught.exception))
+        with self.assertRaises(jscheck.JsError) as caught:
+            jscheck.check("const HOUR = 1;\n\nconst HOUR = 2;")
+        self.assertEqual(str(caught.exception), "line 3: 'HOUR' is declared twice in the same scope (first on line 1)")
+
     def test_every_tab_has_its_page(self):
         import re
 
