@@ -313,6 +313,36 @@ matter of what you want to see; the exact figure stays in the tooltip either way
 
 Effort S. No risk.
 
+### 31. Pin the build's actions to a commit, and let a bot move the pins
+
+The workflows name actions by major version (`actions/checkout@v7`). Whoever controls such
+a tag controls what runs, and the release job runs with the right to publish. Naming each
+action by commit closes that; Dependabot (one small file) then proposes the updates, so the
+pins do not go stale. Left out of the security review's fixes because it changes how the
+workflows are kept up to date, which is yours to decide.
+
+Effort S. No risk to accounts; a pin that is never updated is a maintenance cost.
+
+### 32. Pictures through the server
+
+Skins come from mc-heads.net and item pictures from Coflnet, fetched by the browser: both see
+the address of whoever looks at the dashboard, together with account names and item tags.
+The scheduler could fetch and keep them instead (a few kilobytes each) and serve them itself.
+The public report already draws its own faces for that reason.
+
+Effort M. No risk.
+
+### 33. Only answer to names the dashboard is known by
+
+The dashboard answers whatever `Host` a request names. A page on another site can abuse
+that to reach the sign-in of a dashboard that only listens on the machine itself (DNS
+rebinding). It gets no further than the sign-in and its lock, so this was left as it is:
+refusing unknown names would lock out everybody who reaches the dashboard through a proxy
+of their own. A list of allowed names in the settings, empty by default, would close it for
+those who want it.
+
+Effort S. Risk: a wrong entry locks the owner out until it is fixed on the server.
+
 ---
 
 ## Built from the last list
@@ -344,4 +374,11 @@ For the record, what was on this list before and exists now:
 - Every page is opened in a real browser before a release, at the size of a desktop and of a
   phone, and its layout measured; the pictures are kept on the branch `dashboard-pages`, and
   were looked at page by page once, which found and fixed some forty faults of placement.
+- **A security review** of the dashboard, by reading all of its server and by a second,
+  independent pass: no way past the sign-in was found. Fixed: live connections that outlived
+  their session, requests that crashed a handler, connections that could be used up, the
+  sign-in lock (IPv6, and a way out for the owner), plain http through the tunnel, exact flip
+  counts in the public report, lines from outside that could pose as the bot's own, and
+  build code that ran with the right to publish.
+- The upkeep tells on the Overview when one of its steps keeps failing in the game.
 - The dashboard's script is run before every release (in jsdom, against recorded answers).
