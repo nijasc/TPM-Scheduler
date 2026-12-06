@@ -111,7 +111,7 @@
   function card(title, description, content, opts = {}) {
     return h('section', { class: 'card' },
       title ? h('div', { class: 'card-header' },
-        h('div', { class: 'titles' }, h('h3', { class: 'card-title', text: title }),
+        h('div', { class: 'titles' + (description ? ' described' : '') }, h('h3', { class: 'card-title', text: title }),
           description ? h('p', { class: 'card-description' }, description) : null),
         opts.action || null) : null,
       h('div', { class: 'card-content' }, content),
@@ -424,8 +424,10 @@
   }
 
   function connectionBadge() {
-    return h('span', { id: 'conn', class: 'badge ' + (S.connected ? 'outline' : 'warn') + ' hide-sm', title: S.connected ? 'Live updates are on' : 'Trying to reconnect' },
-      h('span', { class: 'dot' }), S.connected ? 'Live' : 'Reconnecting');
+    // On a phone there is no room for it: "Live" is not shown at all, a lost connection as its dot.
+    return h('span', { id: 'conn', class: 'badge ' + (S.connected ? 'outline hide-sm' : 'warn'), title: S.connected ? 'Live updates are on' : 'Trying to reconnect',
+      'aria-label': S.connected ? 'Live' : 'Reconnecting' },
+      h('span', { class: 'dot' }), h('span', { class: 'hide-sm', text: S.connected ? 'Live' : 'Reconnecting' }));
   }
 
   function applyState(data) {
@@ -1167,7 +1169,10 @@
   /* Purse, auctions and their sum. The inventory has its own card and is not part of the sum. */
   function moneyTiles(money) {
     const accounts = money.per_account || [];
-    const purseSub = accounts.length > 1 ? accounts.map((entry) => entry.name + ' ' + coinsOrDash(entry.purse)).join(' \u00b7 ') : 'in the purse';
+    // several accounts: whose purse holds what; one: how much of the worth is not in a flip
+    const share = money.purse !== null && money.total > 0 ? Math.round(money.purse / money.total * 100) : null;
+    const purseSub = accounts.length > 1 ? accounts.map((entry) => entry.name + ' ' + coinsOrDash(entry.purse)).join(' \u00b7 ')
+      : (share === null ? 'not in a flip' : share + '% of the total, not in a flip');
     const listed = [fmt.plural(money.listed_count, 'auction')];
     if (money.sold_count) listed.push(fmt.coins(money.sold) + ' to collect');
     if (money.expired_count) listed.push(money.expired_count + ' expired');
@@ -1179,7 +1184,7 @@
     if (stock) listed.push(fmt.coins(stock) + ' bought, not listed yet');
     const there = money.listed + money.sold + money.expired + bid + stock;
     const plain = !bid && !stock;
-    return h('div', { class: 'grid cols-3 tight' },
+    return h('div', { class: 'grid cols-3 tight money' },
       statTile('Purse', 'wallet', coinsOrDash(money.purse), purseSub, money.purse === null ? null : fmt.int(money.purse) + ' coins'),
       statTile(plain ? 'On auction' : 'In flips', 'tag', fmt.coins(there), listed.join(' \u00b7 '),
         fmt.int(there) + ' coins' + (plain ? ' asked' : ': asked for the auctions, bid on others, and paid for what is not listed yet')),
@@ -1883,7 +1888,7 @@
       return card(spec.title, spec.help, h('div', { class: 'stack' }, spec.above || null,
         h('div', { class: 'empty', text: spec.empty || 'Nothing measured for this yet.' })), { action: action });
     }
-    const W = 600, H = 190, right = 12, top = 12, bottom = 26;
+    const H = 190, right = 12, top = 12, bottom = 26;
     const t0 = samples[0].t, t1 = Math.max(samples[samples.length - 1].t, t0 + 1);
     const values = known.map((sample) => Number(sample[spec.key]));
     // Further lines (spec.extra: [{ key, cls }]) share the axis, so it has to hold their values too.
@@ -1905,10 +1910,14 @@
     const ticks = [low, low + span / 2, high];
     const tickTexts = ticks.map((tick) => (spec.tick ? spec.tick(tick) : Number(tick).toFixed(span < 10 ? 1 : 0)));
     const left = Math.max(46, 14 + 7 * Math.max(...tickTexts.map((text) => String(text).length)));
-    const px = (t) => round(left + (t - t0) / (t1 - t0) * (W - left - right));
     const py = (v) => round(top + (1 - (Math.min(Math.max(v, low), high) - low) / span) * (H - top - bottom));
     const base = py(low);
+    const tip = h('div', { class: 'tooltip', hidden: true });
 
+    /* The picture, W wide. It is drawn at the width it is shown at (see below), so that its
+       labels and lines are as large on a phone as on a wide screen. */
+    const draw = (W) => {
+    const px = (t) => round(left + (t - t0) / (t1 - t0) * (W - left - right));
     let line = '', area = '', open = false, firstX = 0, lastX = 0;
     const closeArea = () => { if (open) { area += 'L' + lastX + ' ' + base + 'L' + firstX + ' ' + base + 'Z'; open = false; } };
     for (const sample of samples) {
@@ -1954,8 +1963,6 @@
       'aria-label': spec.title + (spec.range || (day ? ' over the last 24 hours' : ' over the last 2 hours')) + ', latest ' + show(latest) },
       grid, labels, startLabel, endLabel, spec.area === false ? null : svgEl('path', { class: 'series-area', d: area }), extraLines, svgEl('path', { class: 'series-line', d: line }), dots, hair, marker, hit);
 
-    const tip = h('div', { class: 'tooltip', hidden: true });
-    const wrap = h('div', { class: 'stack' }, spec.above || null, h('div', { class: 'chart' }, svg, tip), spec.below || null);
     const hide = () => { tip.hidden = true; hair.setAttribute('visibility', 'hidden'); marker.setAttribute('visibility', 'hidden'); };
     hit.addEventListener('pointerleave', hide);
     hit.addEventListener('pointermove', (event) => {
@@ -1976,6 +1983,28 @@
       tip.style.left = Math.min(Math.max(0, x / W * box.width - 60), Math.max(0, box.width - 130)) + 'px';
       tip.style.top = '4px';
     });
+    return svg;
+    };
+
+    // Until the page has laid the card out its width is not known: 600 wide and scaled, as it
+    // stays where a browser cannot tell. Then it is drawn again at the width it really has.
+    let picture = draw(600);
+    const holder = h('div', { class: 'chart' }, picture, tip);
+    if (typeof ResizeObserver === 'function') {
+      let drawn = 600;
+      const watch = new ResizeObserver(() => {
+        if (!holder.isConnected) { watch.disconnect(); return; }
+        const width = Math.round(holder.clientWidth);
+        if (width < 120 || Math.abs(width - drawn) < 2) return;
+        drawn = width;
+        tip.hidden = true;
+        const next = draw(width);
+        picture.replaceWith(next);
+        picture = next;
+      });
+      watch.observe(holder);
+    }
+    const wrap = h('div', { class: 'stack' }, spec.above || null, holder, spec.below || null);
     return card(spec.title, spec.help, wrap, { action: action });
   }
 
@@ -2025,8 +2054,12 @@
       figure('Profit', known ? signedCoins(data.profit) : '\u2013',
         known ? fmt.coins(data.start.total) + ' \u2192 ' + fmt.coins(data.end.total) : 'worth at the end minus at the start',
         known ? fmt.int(data.profit) + ' coins: worth ' + fmt.int(data.end.total) + ' now, ' + fmt.int(data.start.total) + ' at the start' : null),
+      // The rate is profit by the flipping time between the first and the last worth that was
+      // written down. Where that is clearly less than the whole flipping time next to it, say so:
+      // the three numbers then add up for whoever checks them.
       figure('Per hour', rated ? signedCoins(data.per_hour) : '\u2013',
-        rated ? 'of flipping' : (known ? 'after ten minutes of flipping' : 'needs the worth at two moments'),
+        rated ? (data.measured > 0 && data.seconds - data.measured > Math.max(60, data.seconds * 0.05) ? 'over ' + fmt.dur(data.measured) + ' of flipping' : 'of flipping')
+          : (known ? 'after ten minutes of flipping' : 'needs the worth at two moments'),
         rated ? fmt.int(data.per_hour) + ' coins per hour of flipping' : null));
     const long = data.span !== 'today';
     return lineChartCard({

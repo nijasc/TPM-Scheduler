@@ -132,7 +132,7 @@ svg.icon { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: no
   max-width: 1200px; margin: 0 auto; padding: 0 24px;
   height: 56px; display: flex; align-items: center; gap: 16px;
 }
-.brand { display: flex; align-items: center; gap: 10px; font-weight: 600; letter-spacing: -0.01em; }
+.brand { display: flex; align-items: center; gap: 10px; font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; }
 .brand-mark {
   width: 28px; height: 28px; border-radius: 7px;
   background: hsl(var(--primary)); color: hsl(var(--primary-foreground));
@@ -157,7 +157,8 @@ svg.icon { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: no
   .grid.cols-4, .grid.cols-2 { grid-template-columns: minmax(0, 1fr); }
   .main { padding: 16px; }
   .topbar-inner { padding: 0 16px; }
-  .brand small, .hide-sm { display: none; }
+  .brand small { display: none; }
+  .hide-sm { display: none !important; }      /* also where a later rule gives the element a display of its own */
 }
 
 .page-title { font-size: 24px; font-weight: 600; letter-spacing: -0.025em; line-height: 1.2; }
@@ -176,8 +177,11 @@ svg.icon { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: no
   box-shadow: var(--shadow);
   min-width: 0;
 }
-.card-header { padding: 20px 24px 0; display: flex; align-items: flex-start; gap: 12px; }
-.card-header .titles { flex: 1; min-width: 0; }
+/* A card's title, with what can be done there next to it. Where both do not fit, the buttons
+   go below: a title is never broken up for them, and a description keeps a readable width. */
+.card-header { padding: 20px 24px 0; display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.card-header .titles { flex: 1 1 auto; min-width: 0; }
+.card-header .titles.described { flex-basis: 260px; }
 .card-title { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.3; }
 .card-description { color: hsl(var(--muted-foreground)); font-size: 13px; margin-top: 2px; }
 .card-content { padding: 16px 24px 20px; }
@@ -308,21 +312,23 @@ textarea.code { font-size: 13px; min-height: 420px; white-space: pre; overflow: 
   border: 1px solid hsl(var(--border)); border-radius: var(--radius); padding: 14px 16px;
   background: hsl(var(--card));
 }
-.alert svg.icon { margin-top: 2px; }
+.alert > svg.icon { margin-top: 2px; }
 .alert-title { font-weight: 600; line-height: 1.4; }
 .alert-body { grid-column: 2; color: hsl(var(--muted-foreground)); font-size: 13px; }
 .alert-actions { grid-column: 3; grid-row: 1 / span 2; align-self: center; display: flex; gap: 8px; }
 .alert.warn { border-color: hsl(var(--warn) / 0.5); background: hsl(var(--warn-soft) / 0.6); }
-.alert.warn svg.icon, .alert.warn .alert-title { color: hsl(var(--warn)); }
+.alert.warn > svg.icon, .alert.warn .alert-title { color: hsl(var(--warn)); }
 .alert.bad { border-color: hsl(var(--bad) / 0.5); background: hsl(var(--bad-soft) / 0.6); }
-.alert.bad svg.icon, .alert.bad .alert-title { color: hsl(var(--bad)); }
+.alert.bad > svg.icon, .alert.bad .alert-title { color: hsl(var(--bad)); }
 .alert.info { border-color: hsl(var(--info) / 0.4); background: hsl(var(--info-soft) / 0.6); }
-.alert.info svg.icon, .alert.info .alert-title { color: hsl(var(--info)); }
+.alert.info > svg.icon, .alert.info .alert-title { color: hsl(var(--info)); }
 .alert.ok { border-color: hsl(var(--ok) / 0.4); background: hsl(var(--ok-soft) / 0.6); }
-.alert.ok svg.icon, .alert.ok .alert-title { color: hsl(var(--ok)); }
+.alert.ok > svg.icon, .alert.ok .alert-title { color: hsl(var(--ok)); }
 @media (max-width: 640px) {
   .alert { grid-template-columns: 20px minmax(0, 1fr); }
-  .alert-actions { grid-column: 2; grid-row: auto; margin-top: 8px; }
+  /* what it is about first, then the button */
+  .alert-body { grid-row: 2; }
+  .alert-actions { grid-column: 2; grid-row: 3; margin-top: 8px; }
 }
 
 .signin-code {
@@ -400,7 +406,7 @@ table.table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .table th { text-align: left; font-weight: 500; color: hsl(var(--muted-foreground)); padding: 8px 12px 8px 0; border-bottom: 1px solid hsl(var(--border)); white-space: nowrap; }
 .table td { padding: 9px 12px 9px 0; border-bottom: 1px solid hsl(var(--border)); vertical-align: middle; }
 .table tr:last-child td { border-bottom: 0; }
-.table .num { text-align: right; font-variant-numeric: tabular-nums; padding-right: 0; }
+.table .num { text-align: right; font-variant-numeric: tabular-nums; padding-right: 0; padding-left: 12px; }
 .table th.num { text-align: right; }
 
 .list { display: grid; }
@@ -823,17 +829,25 @@ details.said > div { margin-top: 8px; padding: 10px 12px; border: 1px solid hsl(
   .tight .stat-label svg { display: none; }
   .tight .stat-label { font-size: 12px; }
   .tight .stat-value { font-size: 20px; }
-  .tight .stat-sub { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tight .stat-sub { font-size: 11px; }
+  /* purse, auctions and total: one under the other with the number at the right, so that the
+     line that says what is in it ("900K to collect") is never cut off */
+  .grid.cols-3.tight.money { grid-template-columns: minmax(0, 1fr); }
+  .money .stat { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: center; padding: 12px 16px; }
+  .money .stat-label { grid-column: 1; grid-row: 1; }
+  .money .stat-value { grid-column: 2; grid-row: 1 / span 2; margin-top: 0; font-size: 22px; }
+  .money .stat-sub { grid-column: 1; grid-row: 2; font-size: 12px; }
 
   .hero { gap: 12px; }
   .hero-text { min-width: 0; }
-  .hero-actions { width: 100%; }
-  .hero-actions .btn { flex: 1; padding: 0 8px; }
+  .hero-actions { width: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .hero-actions .btn { padding: 0 8px; }
 
   .inv { max-width: none; gap: 3px; }
   .inv-cell { padding: 2px; border-radius: 5px; }
-  .table td.truncate { width: auto; }
+  .table td.truncate { width: 100%; }
   .table td, .table th { padding-right: 8px; }
+  .table .num { padding-left: 8px; }
   .dialog { padding: 18px; }
   .dialog .actions .btn { flex: 1; }
   /* below 16px, phones zoom into a field when it is tapped */

@@ -39,6 +39,10 @@ body.public { background: hsl(var(--background)); }
 @media (max-width: 640px) {
   .report { padding: 20px 12px 32px; }
   .report-head .row { width: 100%; }
+  /* the four numbers of the period: two by two, so that they are seen together */
+  .report .grid.cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .report .stat { padding: 14px 16px; }
+  .report .stat-value { font-size: 24px; }
   /* an account on a phone: who it is in the first line, its four figures in two rows of two below */
   .account .figure { text-align: left; min-width: 0; flex: 1 1 40%; }
 }
