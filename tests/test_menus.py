@@ -82,6 +82,40 @@ class RecordingTests(unittest.TestCase):
         for not_one in (None, [], "text", {}, {"slots": "x"}, {"slots": [5, {"says": 5}, {"says": {"lore": [5, None]}}]}):
             self.assertEqual(menus.scrubbed(not_one), not_one)
 
+    def test_a_players_head_does_not_say_whose_it_is(self):
+        import base64
+
+        skin = base64.b64encode(json.dumps({"timestamp": 1, "profileId": "0123456789abcdef0123456789abcdef", "profileName": "Herobrine",
+                                            "textures": {"SKIN": {"url": "http://textures.minecraft.net/texture/abc"}}}).encode()).decode()
+        data = recording(lore=["Click to view"])
+        data["slots"][0]["components"].append({"type": "profile", "data": {"properties": [{"name": "textures", "value": skin, "signature": "c2lnbmVk" * 20}]}})
+        clean = menus.scrubbed(data)
+        self.assertEqual(clean["slots"][0]["components"][-1]["data"]["properties"][0]["value"], "")
+        self.assertNotIn("SGVyb2JyaW5l", json.dumps(clean))                      # "Herobrine" in base64
+        # text that only looks like it is left alone: a long word, an address, base64 of something else
+        for other in ("A" * 80, "http://textures.minecraft.net/texture/" + "a" * 60, base64.b64encode(b"just some bytes of nothing at all, long enough to count").decode(),
+                      "c2lnbmVk" * 20):
+            self.assertFalse(menus._skin(other), other[:20])
+        self.assertTrue(menus._skin(skin))
+        self.assertTrue(menus._skin(skin.rstrip("=")))
+
+    def test_what_is_no_menu_the_game_ever_sent_is_left_out_of_the_archive(self):
+        self.put("manage-auctions-20261206-153050-001.json")
+        deep = recording()
+        inner = deep["slots"][0]["components"]
+        for _ in range(60):
+            inner.append([[]])
+            inner = inner[-1][0]
+        self.put("deep-menu-20261206-153050-002.json", deep)
+        crowd = recording(lore=["Seller: Player%d" % index for index in range(menus.MAX_PEOPLE + 5)])
+        self.put("crowd-20261206-153050-003.json", crowd)
+        archive = zipfile.ZipFile(io.BytesIO(menus.bundle(self.folder)))
+        self.assertEqual(sorted(archive.namelist()), ["menus/READ-ME-FIRST.txt", "menus/manage-auctions-20261206-153050-001.json"])
+        self.assertTrue(menus.shallow(recording()))
+        self.assertFalse(menus.shallow(deep))
+        self.assertTrue(menus.shallow([[[]]], 2))
+        self.assertFalse(menus.shallow([[[[]]]], 2))
+
     def test_the_archive_has_every_recording_and_nothing_else(self):
         self.assertIsNone(menus.bundle(self.folder))
         self.put("manage-auctions-20261206-153050-001.json")

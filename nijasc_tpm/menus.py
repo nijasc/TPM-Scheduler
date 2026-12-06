@@ -16,6 +16,8 @@ file that is no recording is left out.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import io
 import json
 import os
@@ -29,6 +31,8 @@ from .fsutil import read_regular
 RECORD_FOR = 30 * 60.0          # recording switches itself off after this long
 MAX_FILES = 150                 # what TPM keeps at most
 MAX_BYTES = 1024 * 1024         # a recording is far smaller
+MAX_DEPTH = 40                  # how deep a recording's data is nested at most (a menu's is about ten deep)
+MAX_PEOPLE = 200                # how many players one menu names at most (a page of auctions names a few dozen)
 _FILE = re.compile(r"^([a-z0-9]+(?:-[a-z0-9]+)*)-(\d{8})-(\d{6})-\d{3}\.json\Z")
 # The menus TPM clicks through: the start of the file's name, and what the menu is called.
 WANTED = (
@@ -37,6 +41,7 @@ WANTED = (
     ("your-bids", "Your Bids"), ("skyblock-menu", "SkyBlock Menu"),
 )
 # Who an auction's lore names: "Seller: [MVP+] Someone", "Buyer: Someone", "Bidder: ..."
+_BASE64 = re.compile(r"^[A-Za-z0-9+/]+={0,2}\Z")
 _PERSON = re.compile(r"^(?:Seller|Buyer|Bidder|Top bid by|Owner|Winner|Co-op|Sold to|By|From): (?:\[[A-Za-z+]{1,9}\] )?([A-Za-z0-9_]{3,16})\b")
 README = """Menus of the game as TPM recorded them.
 
@@ -44,7 +49,10 @@ Copy the .json files into tpm/test/menus/ of the repository and commit them: the
 run before every release (tpm/test/menus.test.js) then read every one of them.
 
 The bot's own name was replaced by "Player" when they were written, and the names of other
-players that the menus showed (sellers, buyers) by "Someone" when this archive was made.
+players that the menus showed (sellers, buyers) by "Someone" when this archive was made. The
+skin data of players' heads, which names the player too, was taken out. What stays is the
+number a head carries for its player (its profile id): look for "profile" in a file before
+you publish it, if a menu showed heads.
 """
 
 
@@ -92,20 +100,51 @@ def _people(recording: Any) -> Set[str]:
     return found
 
 
+def _skin(value: str) -> bool:
+    """True for the data of a player's head: text in base64 that names the skin, and with it
+    the player ("profileName", "profileId") whose head an item shows."""
+    if len(value) < 60 or len(value) > 20000 or not _BASE64.match(value):
+        return False
+    try:
+        inside = base64.b64decode(value + "=" * (-len(value) % 4), validate=False)
+    except (ValueError, binascii.Error):
+        return False
+    return b"textures" in inside or b"profileId" in inside or b"profileName" in inside
+
+
+def shallow(value: Any, limit: int = MAX_DEPTH) -> bool:
+    """True if ``value`` is nested no deeper than ``limit``. A recording never is; a file made
+    to be deep costs memory by the square of its depth when it is written out again."""
+    level = [value]
+    for _ in range(limit + 1):
+        below = []
+        for item in level:
+            if isinstance(item, dict):
+                below.extend(item.values())
+            elif isinstance(item, list):
+                below.extend(item)
+        if not below:
+            return True
+        level = below
+    return False
+
+
 def scrubbed(recording: Any, keep: Sequence[str] = ()) -> Any:
     """``recording`` with every player it names replaced by "Someone", wherever the name
-    stands (the readable lore and the item data as the server sent it)."""
+    stands (the readable lore and the item data as the server sent it), and without the skin
+    data of players' heads, which says whose head it is."""
     people = sorted((name for name in _people(recording) if name not in keep), key=len, reverse=True)
-    if not people:
-        return recording
     # The name as a word of its own. In the item's data a colour code stands right in front of
     # it ("§aSteve"): the letter of the code is not part of a longer name.
-    pattern = re.compile(r"(?:(?<=§[0-9A-Za-z])|(?<![A-Za-z0-9_]))(?:%s)(?![A-Za-z0-9_])" % "|".join(re.escape(name) for name in people))
+    pattern = re.compile(r"(?:(?<=§[0-9A-Za-z])|(?<![A-Za-z0-9_]))(?:%s)(?![A-Za-z0-9_])" % "|".join(re.escape(name) for name in people)) \
+        if people else None
 
     def walk(value: Any, depth: int = 0) -> Any:
         if isinstance(value, str):
-            return pattern.sub("Someone", value)
-        if depth > 40:
+            if _skin(value):
+                return ""
+            return pattern.sub("Someone", value) if pattern is not None else value
+        if depth > MAX_DEPTH:
             return value
         if isinstance(value, list):
             return [walk(item, depth + 1) for item in value]
@@ -131,6 +170,10 @@ def bundle(folder: Path) -> Optional[bytes]:
             except (ValueError, RecursionError):
                 continue
             if not isinstance(recording, dict) or recording.get("v") != 1 or not isinstance(recording.get("slots"), list):
+                continue
+            # What is no menu the game ever sent is left out: nested without end, or naming more
+            # players than a menu has room for. Either would cost minutes or all of the memory.
+            if not shallow(recording) or len(_people(recording)) > MAX_PEOPLE:
                 continue
             archive.writestr("menus/" + name, json.dumps(scrubbed(recording), indent=1, ensure_ascii=False) + "\n")
             count += 1
