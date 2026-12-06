@@ -174,17 +174,35 @@ async function look(opened, where) {
     return problems;
 }
 
+/* Every address in turn, at every size. An address may come with words the page has to say
+   there: a page that is opened in some state is only measured if it really is in that state. */
 async function each(set, addresses, options) {
     for (const screen of Object.keys(SCREENS)) {
-        for (const [label, address] of addresses) {
+        for (const [label, address, says] of addresses) {
             const opened = await open(set, screen, address, options);
             try {
-                await look(opened, set + ' ' + label + ' ' + screen);
+                const where = set + ' ' + label + ' ' + screen;
+                const shown = says ? await opened.page.evaluate(() => document.body.textContent) : '';
+                for (const words of says || []) assert.ok(shown.includes(words), where + ': the page does not say "' + words + '"');
+                await look(opened, where);
             } finally {
                 await opened.context.close();
             }
         }
     }
+}
+
+/* The recorded state of a set with something changed, under every address the page gets it
+   from: the state itself, and the one of each account, which is what the live connection of a
+   page with several accounts sends (and what the page then shows). */
+function states(set, change) {
+    const out = {};
+    for (const key of Object.keys(ANSWERS[set])) {
+        if (key !== '/api/state' && !key.startsWith('/api/state?')) continue;
+        out[key] = JSON.parse(JSON.stringify(ANSWERS[set][key]));
+        change(out[key]);
+    }
+    return out;
 }
 
 const TABS = ['overview', 'items', 'liquidate', 'stats', 'network', 'console', 'screens', 'settings', 'accounts', 'config', 'coflnet', 'danger'];
@@ -215,10 +233,12 @@ test('selling out while it runs, and Coflnet\'s plans once they were read', asyn
         events: [{ t: 1800000300, account: 'Notch', text: 'listing its inventory' }, { t: 1800000200, account: 'Notch', text: 'collecting sold auctions' },
             { t: 1800000100, account: 'Notch', text: 'stopped buying' }, { t: 1800000000, account: '', text: 'Started: until the purses hold 500,000,000 coins' }] });
     Object.assign(running.accounts[0], { part: true, hold: true });
-    const state = JSON.parse(JSON.stringify(ANSWERS.two['/api/state']));
-    state.liquidation = { state: 'running', reason: '' };
-    state.instances[0].hold = true;
-    await each('two', [['liquidate running', '/#liquidate'], ['overview selling out', '/#overview']], { answers: { '/api/liquidation': running, '/api/state': state } });
+    const selling = states('two', (state) => {
+        state.liquidation = { state: 'running', reason: '' };
+        state.instances[0].hold = true;
+    });
+    await each('two', [['liquidate running', '/#liquidate', ['listing its inventory']], ['overview selling out', '/#overview', ['Selling out']]],
+        { answers: Object.assign({ '/api/liquidation': running }, selling) });
 
     const plans = { ok: true, default: 'Steve', uncovered: null,
         licenses: [{ id: 1, name: 'Alex', tier: 'Premium', left: '3 days', expired: false }, { id: null, name: 'Herobrine', tier: 'Premium', left: '', expired: true }],
@@ -264,28 +284,13 @@ test('a question before something happens, and the list of accounts', async () =
 
 test('an account without a booster cookie, and one whose cookie ends soon', async () => {
     const soon = Math.round(Date.now() / 1000) + 30 * 3600;
-    const withCookies = (set, cookies) => {
-        const state = JSON.parse(JSON.stringify(ANSWERS[set]['/api/state']));
+    const withCookies = (set, cookies) => states(set, (state) => {
         state.instances.forEach((entry, index) => { entry.cookies = [Object.assign({ name: entry.label }, cookies[index])]; });
-        return state;
-    };
-    const cases = [
-        ['one', 'no cookie', withCookies('one', [{ active: false, ends: null }]), ['Action required', 'no booster cookie']],
-        ['one', 'cookie ends', withCookies('one', [{ active: true, ends: soon }]), ['cookie ends in']],
-        ['two', 'no cookie', withCookies('two', [{ active: false, ends: null }, { active: true, ends: soon }]), ['Action required', 'cookie ends in']],
-    ];
-    for (const [set, label, state, says] of cases) {
-        for (const screen of Object.keys(SCREENS)) {
-            const opened = await open(set, screen, '/#overview', { answers: { '/api/state': state } });
-            try {
-                const shown = await opened.page.evaluate(() => document.body.textContent);
-                for (const words of says) assert.ok(shown.includes(words), set + ' ' + label + ' ' + screen + ': the page does not say "' + words + '"');
-                await look(opened, set + ' ' + label + ' ' + screen);
-            } finally {
-                await opened.context.close();
-            }
-        }
-    }
+    });
+    await each('one', [['no cookie', '/#overview', ['Action required', 'no booster cookie']]], { answers: withCookies('one', [{ active: false, ends: null }]) });
+    await each('one', [['cookie ends', '/#overview', ['cookie ends in']]], { answers: withCookies('one', [{ active: true, ends: soon }]) });
+    await each('two', [['no cookie', '/#overview', ['Action required', 'no booster cookie', 'cookie ends in']]],
+        { answers: withCookies('two', [{ active: false, ends: null }, { active: true, ends: soon }]) });
 });
 
 test('the public report, on the screen and as the PDF "Export PDF" makes', async () => {
