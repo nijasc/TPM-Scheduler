@@ -88,10 +88,10 @@ def _flipped(instance: Any, span: str, now: float) -> Dict[str, Any]:
     return flipclock.view([instance.clock], instance.worth.samples, live, span, now)
 
 
-def _counted(book: Any, days: int) -> List[Dict[str, Any]]:
+def _counted(exact: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """Per day: flips bought and sold, and what the sales with a known cost really earned."""
     return [{"day": day["day"], "bought": blurred(day["bought"]), "sold": blurred(day["sold"]), "earned": rounded(day["profit"]) or 0}
-            for day in book.snapshot(days)["days"]]
+            for day in exact]
 
 
 def build(instances: Sequence[Any], span: str, now: Optional[float] = None) -> Dict[str, Any]:
@@ -103,8 +103,7 @@ def build(instances: Sequence[Any], span: str, now: Optional[float] = None) -> D
 
     # all of them together
     views = [instance._panel_overview() for instance in instances]
-    merged = panel.merged(views)
-    live = merged["totals"]["total"] if panel.loaded(merged) else None
+    live = worth_mod.live_total([(instance.worth, view) for instance, view in zip(instances, views)])
     if len(instances) == 1:
         samples = instances[0].worth.samples
     else:
@@ -112,8 +111,11 @@ def build(instances: Sequence[Any], span: str, now: Optional[float] = None) -> D
     whole = flipclock.view([instance.clock for instance in instances], samples, live, span, now)
     days = _DAYS[span]
     book = stats_mod.combined([(instance.id, instance.flips) for instance in instances])
-    counted = _counted(book, days)
-    inside = counted[-1:] if span == "today" else counted          # the days that lie in the period
+    exact = book.snapshot(days)["days"]
+    counted = _counted(exact)
+    # The days that lie in the period, as they were counted. Their sums are made of these and
+    # rounded once: a sum of numbers that were each rounded already can be a sixth off.
+    inside = exact[-1:] if span == "today" else exact
 
     # each of them alone
     rows = []
@@ -147,9 +149,9 @@ def build(instances: Sequence[Any], span: str, now: Optional[float] = None) -> D
             "measured": _minutes(whole["measured"]),
             "worth": rounded(whole["end"]["total"]) if whole["end"] else None,
             "start": rounded(whole["start"]["total"]) if whole["start"] else None,
-            "bought": sum(day["bought"] for day in inside),
-            "sold": sum(day["sold"] for day in inside),
-            "earned": rounded(sum(day["earned"] for day in inside)),
+            "bought": blurred(sum(day["bought"] for day in inside)),
+            "sold": blurred(sum(day["sold"] for day in inside)),
+            "earned": rounded(sum(day["profit"] for day in inside)),
         },
         "line": _thinned(whole["points"]),
         "days": counted,

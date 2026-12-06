@@ -874,10 +874,9 @@ class WebApp:
             samples = instances[0].worth.samples
         else:
             samples = worth_mod.combined([instance.worth for instance in instances])
-        now = panel.merged([instance._panel_overview() for instance in instances])
         # What it is worth right now ends the line, where a bot is there to say so and has
-        # read all of it (purse and auction house, of every account).
-        live = now["totals"]["total"] if panel.loaded(now) else None
+        # read all of it (purse and auction house).
+        live = worth_mod.live_total([(instance.worth, instance._panel_overview()) for instance in instances])
         return flipclock.view([instance.clock for instance in instances], samples, live, span)
 
     def _flipping_view(self, wanted: Any, span: str) -> Dict[str, Any]:

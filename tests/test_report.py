@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import support  # noqa: E402
 from support import wait_for  # noqa: E402
 
-from nijasc_tpm import report, supervisor as sup_mod, webapp  # noqa: E402
+from nijasc_tpm import report, stats as stats_mod, supervisor as sup_mod, webapp  # noqa: E402
 from test_web import WebBase  # noqa: E402
 
 FIRST, SECOND = "Zq_FirstOne", "Xy_Second2"
@@ -152,6 +152,18 @@ class PublicReportTests(WebBase):
         self.assertEqual((await self.call("GET", "/api/public?span=forever", cookie=""))[1]["span"], "today")
         first.flips.feed("You purchased Hyperion for 1,000,000 coins!", [FIRST])
         self.assertEqual((await self.call("GET", "/api/public?span=7d", cookie=""))[1]["totals"]["bought"], 3)
+
+    async def test_a_sum_is_rounded_once_and_not_made_of_rounded_numbers(self):
+        await self.login()
+        first, _second = await self.collect()
+        self.assertEqual((await self.call("POST", "/api/settings", {"changes": {"public_report": True}}))[0], 200)
+        # twelve flips on each of thirty days are 360 flips, not thirty times "about ten"
+        for day in stats_mod.days_back(time.time(), 30):
+            first.flips.days[day] = {"bought": 12, "spent": 0, "sold": 12, "earned": 0}
+        status, data, _ = await self.call("GET", "/api/public?span=30d", cookie="")
+        self.assertEqual(status, 200)
+        self.assertEqual((data["totals"]["bought"], data["totals"]["sold"]), (360, 360))
+        self.assertEqual((data["days"][0]["bought"], data["days"][0]["sold"]), (10, 10))        # a day still says "about ten"
 
     async def test_a_bot_that_knows_nothing_yet(self):
         await self.login()

@@ -19,8 +19,9 @@ import contextlib
 import json
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from . import panel
 from .fsutil import atomic_write
 
 EVERY = 600.0             # seconds between two samples
@@ -189,3 +190,29 @@ def combined(histories: Sequence[History]) -> List[Dict[str, int]]:
         else:
             points.append(point)
     return points[-MAX_SAMPLES:]
+
+
+def live_total(pairs: Sequence[Tuple[History, Dict[str, Any]]]) -> Optional[int]:
+    """What the accounts are worth right now, to end the line of what they were worth with.
+    ``pairs`` has each account's history and what TPM wrote down about it (panel.overview).
+    None where no bot is there to say, or has not read all of it yet.
+
+    With several accounts the line is the one combined() draws, and what ends it has to be made
+    of the same accounts: one that has nothing written down yet is not in that line (a minute
+    after it was added, or with its history reset), and counting it here would show all it has
+    as profit. And one whose bot is away right now counts with what was written down last,
+    not with nothing: that would show all it has as a loss.
+    """
+    if len(pairs) == 1:
+        view = pairs[0][1]
+        return view["totals"]["total"] if panel.loaded(view) else None
+    total, anybody = 0, False
+    for history, view in pairs:
+        if not history.samples:
+            continue
+        if panel.loaded(view):
+            total += view["totals"]["total"]
+            anybody = True
+        else:
+            total += history.samples[-1]["total"]
+    return total if anybody else None

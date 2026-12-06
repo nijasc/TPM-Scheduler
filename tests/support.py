@@ -732,6 +732,15 @@ def panel_data(name: str = "Notch", at: Optional[float] = None, **changes: Any) 
         "note": {"at": stamp, "text": "Looked at the auction house: 3 auctions.", "ok": True},
         "cuts": {"afterHours": 24, "percent": 3, "maxCuts": 3, "allowLoss": False},
     }
+    if name != "Notch":
+        # Another account has other items: no two items in the game share an id. (The first
+        # eight characters, which the dashboard's keys are made of, stay as they are.)
+        import zlib
+
+        tail = "%04x" % (zlib.crc32(name.encode("utf-8")) & 0xffff)
+        for item in data["inventory"]["items"] + data["auctions"]["items"]:
+            if item["uuid"]:
+                item["uuid"] = item["uuid"][:-4] + tail
     data.update(changes)
     return data
 

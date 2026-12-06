@@ -1528,6 +1528,32 @@ class WorthTests(unittest.TestCase):
     def tearDown(self):
         support.cleanup(self.home)
 
+    def test_what_ends_the_line_is_made_of_the_accounts_the_line_is_made_of(self):
+        now = time.time()
+
+        def account(total, live=True, auctions=True):
+            return {"accounts": [{"live": live, "purse": total, "totals": {"total": total, "auctions_known": auctions}}], "totals": {"total": total}}
+
+        first, second, new = worth.History(), worth.History(), worth.History()
+        first.add(dict(self.TOTALS, purse=500_000_000), now - 3600)
+        second.add(dict(self.TOTALS, purse=300_000_000), now - 3600)
+        # one account: what its bot says, or nothing while it has not read all of it
+        self.assertEqual(worth.live_total([(first, account(501_000_000))]), 501_000_000)
+        self.assertIsNone(worth.live_total([(first, account(501_000_000, auctions=False))]))
+        self.assertIsNone(worth.live_total([(first, account(501_000_000, live=False))]))
+        self.assertEqual(worth.live_total([(new, account(7))]), 7)
+        # two: their sum
+        self.assertEqual(worth.live_total([(first, account(501_000_000)), (second, account(302_000_000))]), 803_000_000)
+        # an account that was just added has nothing written down: it is not in the line, and what it has is not profit
+        self.assertEqual(worth.live_total([(first, account(501_000_000)), (new, account(300_000_000))]), 501_000_000)
+        # an account whose bot is away counts with what was written down last, not with nothing
+        was = second.samples[-1]["total"]
+        self.assertEqual(worth.live_total([(first, account(501_000_000)), (second, account(0, live=False))]), 501_000_000 + was)
+        self.assertEqual(worth.live_total([(first, account(501_000_000)), (second, account(300_000_000, auctions=False))]), 501_000_000 + was)
+        # nobody is there to say anything
+        self.assertIsNone(worth.live_total([(first, account(1, live=False)), (second, account(1, live=False))]))
+        self.assertIsNone(worth.live_total([(new, account(1)), (worth.History(), account(1))]))
+
     def test_one_sample_every_ten_minutes(self):
         book = worth.History(self.path)
         start = 1_800_000_000.0
