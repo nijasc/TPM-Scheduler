@@ -246,12 +246,10 @@
     return h('span', { class: 'head none ' + (size || '') }, icon('user'));
   }
 
-  async function chooseAccount(id) {
-    if (S.menu) { S.menu.remove(); S.menu = null; }
-    S.account = id;
+  /* What was loaded belongs to the account that was shown before: it is forgotten, and whatever
+     is still on its way is not taken any more (every loader looks at S.epoch). */
+  function forgetLoaded() {
     S.epoch += 1;
-    try { localStorage.setItem('nt-account', id); } catch (_) { /* private mode */ }
-    // What was loaded belongs to the account that was shown before.
     S.items = { data: null, at: 0, loading: false, error: '', selected: {} };
     S.net.data = null; S.net.at = 0; S.net.loading = false;
     S.worth.data = null; S.worth.at = 0; S.worth.loading = false;
@@ -259,10 +257,21 @@
     S.screens = { data: null, at: 0, loading: false, shot: null, shown: 24 };
     S.plans = { data: null, loading: false };
     S.lines = [];
+  }
+
+  async function chooseAccount(id) {
+    if (S.menu) { S.menu.remove(); S.menu = null; }
+    // The server is asked first, and only when it has answered is the page about that account.
+    // Chosen before the answer, a request that failed left the page showing one account while
+    // its buttons (Save, Restart, Send) were already for the other.
     // Asked for by its id, not through scoped(): an account that was just added is not in
     // the list this page has yet.
+    const asked = S.choosing = (S.choosing || 0) + 1;
     const data = await run(api('/api/state' + (id ? '?instance=' + encodeURIComponent(id) : '')));
-    if (!data) return;
+    if (!data || asked !== S.choosing) return;          // refused, or another account was chosen meanwhile
+    S.account = id;
+    try { localStorage.setItem('nt-account', id); } catch (_) { /* private mode */ }
+    forgetLoaded();
     S.data = data;
     renderShell();
     connect();
@@ -342,18 +351,52 @@
     }
   }
 
+  /* A page whose first load failed: it says so and offers to try again. (Why it failed was shown
+     as it happened; left at "Loading…", the page said for good that something was still coming.) */
+  function failedLoad(view, again) {
+    fill(view, h('div', { class: 'empty' }, h('p', { text: 'This page could not be loaded.' }),
+      button('Try again', { variant: 'outline sm', icon: 'refresh', onclick: again })));
+  }
+
   function confirmDialog({ title, text, confirm, destructive, body, single }) {
     return new Promise((resolve) => {
-      const close = (value) => { overlay.remove(); document.removeEventListener('keydown', onKey); resolve(value); };
-      const onKey = (event) => { if (event.key === 'Escape') close(false); };
+      const opener = document.activeElement;
+      const close = (value) => {
+        overlay.remove();
+        document.removeEventListener('keydown', onKey, true);
+        // back to where the keyboard was, if that is still on the page
+        if (opener && opener.isConnected && typeof opener.focus === 'function') opener.focus();
+        resolve(value);
+      };
+      const inside = () => Array.from(overlay.querySelectorAll('button, input, textarea, select, a[href]')).filter((el) => !el.disabled);
+      const onKey = (event) => {
+        if (event.key === 'Escape') { event.preventDefault(); close(false); return; }
+        // Enter in a field of the dialog is "go on", as in any form
+        if (event.key === 'Enter' && event.target && event.target.tagName === 'INPUT' && overlay.contains(event.target)) { event.preventDefault(); close(true); return; }
+        if (event.key !== 'Tab') return;
+        // the keyboard stays in the dialog: behind it is a page that cannot be seen
+        const all = inside();
+        if (!all.length) return;
+        const first = all[0], last = all[all.length - 1];
+        if (!overlay.contains(document.activeElement)) { event.preventDefault(); first.focus(); }
+        else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+        else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+      };
       const ok = button(confirm || 'Continue', { variant: destructive ? 'destructive' : '', onclick: () => close(true) });
+      const cancel = single ? null : button('Cancel', { variant: 'outline', onclick: () => close(false) });
+      const heading = h('h2', { id: 'dialog-title', text: title });
       const overlay = h('div', { class: 'overlay', onclick: (event) => { if (event.target === overlay) close(false); } },
-        h('div', { class: 'dialog', role: 'dialog', 'aria-modal': 'true' },
-          h('h2', { text: title }), text ? h('p', { text }) : null, body || null,
-          h('div', { class: 'actions' }, single ? null : button('Cancel', { variant: 'outline', onclick: () => close(false) }), ok)));
+        h('div', { class: 'dialog', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'dialog-title' },
+          heading, text ? h('p', { text }) : null, body || null,
+          h('div', { class: 'actions' }, cancel, ok)));
       document.body.appendChild(overlay);
-      document.addEventListener('keydown', onKey);
-      ok.focus();
+      document.addEventListener('keydown', onKey, true);
+      // The cursor goes to the first field if there is one to fill in, else to "Cancel": a
+      // question is asked because the answer restarts, sells or deletes something, and a second
+      // Enter on the button that opened the dialog must not be the yes. Where there is nothing
+      // to decide (one button), it goes to that button.
+      const field = overlay.querySelector('input, textarea, select');
+      (field || cancel || ok).focus();
     });
   }
 
@@ -368,7 +411,9 @@
     const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
     try { localStorage.setItem('nt-theme', next); } catch (_) { /* private mode */ }
     applyTheme(next);
-    renderShell();
+    // only the button's own picture: drawing the page anew would empty every form on it
+    const own = document.getElementById('theme');
+    if (own) fill(own, icon(next === 'dark' ? 'sun' : 'moon'));
   }
   applyTheme(storedTheme());
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applyTheme(storedTheme()));
@@ -433,6 +478,10 @@
   function showLogin(message) {
     if (S.es) { S.es.close(); S.es = null; }
     S.data = null;
+    // It is there already: requests that were on their way when the session ended come back
+    // one after the other, and each would put an empty form in the place of a half-typed password.
+    if (app.dataset.view === 'login' && !message) return;
+    app.dataset.view = 'login';
     const error = h('p', { class: 'error-text', role: 'alert', text: message || '' });
     const input = h('input', { class: 'input', type: 'password', autocomplete: 'current-password', required: true, placeholder: 'Dashboard password', 'aria-label': 'Password' });
     const submit = button('Sign in', { type: 'submit', icon: 'lock' });
@@ -486,7 +535,7 @@
       if (S.lines.length > 3000) S.lines.splice(0, S.lines.length - 2500);
       consoleAppend(lines);
     });
-    es.addEventListener('state', (event) => applyState(JSON.parse(event.data)));
+    es.addEventListener('state', (event) => { if (S.es === es) applyState(JSON.parse(event.data)); });
     es.onopen = () => setConnected(true);
     es.onerror = () => {
       setConnected(false);
@@ -525,18 +574,31 @@
     }
     const first = !S.data;
     const wasSetup = S.data && S.data.setup_needed;
-    const listed = (list) => (list || []).map((entry) => entry.id + '=' + entry.label).join(',');
+    // Which accounts there are, not what they are called at the moment: a name changes with
+    // every sign-in of a bot that logs in with a token, and drawing the whole page anew
+    // throws away whatever is being typed into a form.
+    const listed = (list) => (list || []).map((entry) => entry.id).join(',');
     const sameAccounts = S.data && listed(S.data.instances) === listed(data.instances);
     S.data = data;
     S.version = data.version || '';
     S.offset = data.time - Date.now() / 1000;
-    // The chosen account was removed (here or in another window): back to all of them.
+    // The chosen account was removed (here or in another window): back to all of them, and
+    // what was loaded about it does not stay on the page under another name.
     if (S.account && !instances().some((entry) => entry.id === S.account)) {
       S.account = '';
       try { localStorage.removeItem('nt-account'); } catch (_) { /* private mode */ }
+      forgetLoaded();
     }
     if (first || wasSetup !== data.setup_needed || !sameAccounts) renderShell();
     else updateView();
+  }
+
+  /* Nothing can be shown yet, and the server does not answer: say so (it is asked again). */
+  function notAnswering() {
+    app.dataset.view = 'wait';
+    fill(app, h('div', { class: 'center-page' }, h('div', { class: 'card center-card' }, h('div', { class: 'card-content' },
+      h('p', { class: 'strong', text: 'The dashboard is not answering.' }),
+      h('p', { class: 'muted', text: 'Retrying in a few seconds…' })))));
   }
 
   async function boot() {
@@ -544,9 +606,7 @@
     try {
       session = await api('/api/session');
     } catch (_) {
-      fill(app, h('div', { class: 'center-page' }, h('div', { class: 'card center-card' }, h('div', { class: 'card-content' },
-        h('p', { class: 'strong', text: 'The dashboard is not answering.' }),
-        h('p', { class: 'muted', text: 'Retrying in a few seconds…' })))));
+      if (!S.data) notAnswering();
       setTimeout(boot, 4000);
       return;
     }
@@ -555,9 +615,17 @@
       showLogin(session.password_set ? '' : 'No password is set yet. On the server run: nijasc-tpm web password');
       return;
     }
-    S.data = null;
-    const data = await run(api(scoped('/api/state')));
-    if (!data) return;
+    let data;
+    try {
+      data = await api(scoped('/api/state'));
+    } catch (failure) {
+      // Signed out meanwhile: the sign-in form is there already. Anything else is tried again:
+      // left as it was, the page stood there without news for good.
+      if (failure instanceof ApiError && failure.status === 401) return;
+      if (!S.data) notAnswering();
+      setTimeout(boot, 4000);
+      return;
+    }
     applyState(data);
     connect();
   }
@@ -578,6 +646,7 @@
 
   function renderShell() {
     if (!S.data) return;
+    app.dataset.view = 'shell';
     const dark = document.documentElement.dataset.theme === 'dark';
     const top = h('header', { class: 'topbar' }, h('div', { class: 'topbar-inner' + (several() ? ' has-switch' : '') },
       h('div', { class: 'brand' }, h('span', { class: 'brand-mark', text: 'nt' }), h('span', { class: 'brand-name', text: 'nijasc-tpm' }),
@@ -586,8 +655,9 @@
       h('div', { class: 'spacer' }),
       h('div', { class: 'switch-wrap', id: 'switch-wrap' }),
       connectionBadge(),
-      button('', { variant: 'ghost icon-only', icon: dark ? 'sun' : 'moon', label: 'Switch theme', title: 'Switch theme', onclick: toggleTheme }),
-      button('', { variant: 'ghost icon-only', icon: 'logout', label: 'Sign out', title: 'Sign out', onclick: async () => { await run(api('/api/logout', {})); showLogin(); } })));
+      Object.assign(button('', { variant: 'ghost icon-only', icon: dark ? 'sun' : 'moon', label: 'Switch theme', title: 'Switch theme', onclick: toggleTheme }), { id: 'theme' }),
+      // signed out only when the server says so: otherwise the session is still good, and the form would lie
+      button('', { variant: 'ghost icon-only', icon: 'logout', label: 'Sign out', title: 'Sign out', onclick: async () => { if (await run(api('/api/logout', {}))) showLogin(); } })));
     const main = h('main', { class: 'main', id: 'main' });
     fill(app, h('div', { class: 'shell' }, top, main));
     if (S.data.setup_needed || wizardActive()) { renderSetup(main); return; }
@@ -655,7 +725,7 @@
     for (const el of document.querySelectorAll('[data-since]')) el.textContent = fmt.dur(now() - Number(el.dataset.since));
     for (const el of document.querySelectorAll('[data-until]')) {
       const left = Number(el.dataset.until) - now();
-      el.textContent = left > 0 ? fmt.dur(left) : 'any moment';
+      el.textContent = left > 0 ? fmt.dur(left) : (el.dataset.over || 'a moment');
     }
     // a flipping clock that is running: what it showed when it was read, plus the time since
     for (const el of document.querySelectorAll('[data-flipped]')) el.textContent = fmt.dur(Number(el.dataset.flipped) + Math.max(0, now() - Number(el.dataset.read)));
@@ -778,7 +848,9 @@
     if (entry.cofl.linked === false || links.length) {
       alerts.push(alertBox('warn', 'Coflnet is not linked for ' + who,
         'It uses Coflnet\'s free flip finder until you sign in on Coflnet\'s page with the account that has your plan.',
-        links.length ? links.map((link) => h('a', { class: 'btn sm', href: link.url, target: '_blank', rel: 'noopener noreferrer' }, icon('external'), 'Sign in to Coflnet'))
+        links.length ? links.map((link) => h('a', { class: 'btn sm', href: link.url, target: '_blank', rel: 'noopener noreferrer',
+          // opening it tells the bot that somebody is signing in: it then asks Coflnet every few seconds whether it is done
+          onclick: () => { api('/api/cofl', { action: 'opened', instance: entry.id }).catch(() => {}); } }, icon('external'), 'Sign in to Coflnet'))
           : button('Open ' + who, { variant: 'outline sm', onclick: () => chooseAccount(entry.id) })));
     }
     for (const problem of entry.problems || []) alerts.push(alertBox('warn', 'Configuration problem of ' + who, problem));
@@ -1514,6 +1586,7 @@
     // the page knows at once, without waiting for the next news from the server
     if (changed) for (const entry of instances()) if (instance === 'all' || entry.id === instance) entry.regular_sell = on;
     loadItems();
+    return Boolean(changed);
   }
 
   async function sellItems(account, items) {
@@ -2366,7 +2439,13 @@
     peekRender();
     const out = document.getElementById('console');
     if (!out) return;
-    fill(out, ...S.lines.map(ansiLine));
+    // drawn anew (the connection came back): the filter that is typed in still holds
+    const needle = (S.forms.consoleFilter || '').toLowerCase();
+    fill(out, ...S.lines.map((line) => {
+      const node = ansiLine(line);
+      if (needle && !node.textContent.toLowerCase().includes(needle)) node.hidden = true;
+      return node;
+    }));
     if (!S.lines.length) out.append(h('div', { class: 'sys', text: 'Waiting for TPM to print something…' }));
     out.scrollTop = out.scrollHeight;
   }
@@ -2402,8 +2481,14 @@
       if (event.key === 'ArrowUp' && S.history.length) { S.historyIndex = Math.min(S.historyIndex + 1, S.history.length - 1); input.value = S.history[S.historyIndex]; event.preventDefault(); }
       if (event.key === 'ArrowDown') { S.historyIndex = Math.max(S.historyIndex - 1, -1); input.value = S.historyIndex < 0 ? '' : S.history[S.historyIndex]; event.preventDefault(); }
     });
-    const form = h('form', { class: 'console-input', onsubmit: async (event) => { event.preventDefault(); if (await sendLine(input.value)) input.value = ''; } },
-      input, button('Send', { type: 'submit', icon: 'send' }));
+    // Taken out of the field at once: what is typed while the answer is on its way stays, and a
+    // second Enter does not send the same line again. A line that was refused is put back.
+    const form = h('form', { class: 'console-input', onsubmit: async (event) => {
+      event.preventDefault();
+      const line = input.value;
+      input.value = '';
+      if (!(await sendLine(line)) && !input.value) input.value = line;
+    } }, input, button('Send', { type: 'submit', icon: 'send' }));
     const quick = (label, text, title) => button(label, { variant: 'outline sm', title, onclick: () => sendLine(text) });
     const filter = h('input', { class: 'input narrow', placeholder: 'Filter…', 'aria-label': 'Filter output', oninput: () => {
       S.forms.consoleFilter = filter.value;
@@ -2429,13 +2514,18 @@
 
   /* "500m", "1.5b", "250k" or plain digits as coins; null for anything else. Empty: no amount. */
   function parseCoins(text) {
-    const match = /^([0-9]+(?:[.,][0-9]+)?)\s*([kmb]?)$/i.exec(String(text).trim().replace(/[\s_']/g, ''));
-    if (!match) {
-      const digits = String(text).replace(/[,.\s_']/g, '');
-      return /^[0-9]{1,14}$/.test(digits) && String(text).trim() ? Number(digits) : null;
-    }
+    const match = /^([0-9]+(?:[.,][0-9]+)*)([kmb]?)$/i.exec(String(text).trim().replace(/[\s_']/g, ''));
+    if (!match) return null;
+    const groups = match[1].split(/[.,]/);
     const factor = { '': 1, k: 1e3, m: 1e6, b: 1e9 }[match[2].toLowerCase()];
-    const value = factor === 1 ? Number(match[1].replace(/[.,]/g, '')) : Number(match[1].replace(',', '.')) * factor;
+    // "250,000,000": dots or commas between groups of three digits
+    const grouped = groups.length > 1 && groups[0].length <= 3 && groups.slice(1).every((group) => group.length === 3);
+    let value = NaN;
+    if (groups.length === 1) value = Number(groups[0]) * factor;
+    else if (factor === 1) { if (grouped) value = Number(groups.join('')); }             // "1.5" coins is nothing anybody means
+    else if (groups.length === 2 && groups[1].length !== 3) value = Number(groups[0] + '.' + groups[1]) * factor;   // "1.5b", "1,25m"
+    else if (groups.length > 2 && grouped) value = Number(groups.join('')) * factor;     // "1,250,000k"
+    // What is left is "1,500k": a thousand and a half, or one and a half? An amount of coins is not guessed.
     return isFinite(value) && value >= 1 && value <= 1e13 ? Math.round(value) : null;
   }
 
@@ -2804,8 +2894,9 @@
   }
 
   async function takeShot() {
+    const epoch = S.epoch;
     const result = await run(api('/api/screens', forAccount({ action: 'take' })), 'Took a picture of the screen.');
-    if (!result) return;
+    if (!result || epoch !== S.epoch) return;       // another account is shown by now: not its picture
     S.screens.data = result;
     S.screens.shot = result.shot || result.newest;
     S.screens.at = Date.now();
@@ -2813,16 +2904,20 @@
   }
 
   async function showShot(id) {
+    const epoch = S.epoch;
+    S.screens.wanted = id;
     const shot = await run(api(scoped('/api/screen?id=' + encodeURIComponent(id))));
-    if (!shot) return;
+    // not the answer for another account, and not an earlier one that arrives after a later one
+    if (!shot || epoch !== S.epoch || S.screens.wanted !== id) return;
     S.screens.shot = shot;
     redrawScreens();
   }
 
   async function deleteShot(shot) {
     if (!await confirmDialog({ title: 'Delete this picture?', text: 'The picture of ' + shotTime(shot.at) + ' is removed from the library.', confirm: 'Delete', destructive: true })) return;
+    const epoch = S.epoch;
     const result = await run(api('/api/screens', forAccount({ action: 'delete', id: shot.id })));
-    if (!result) return;
+    if (!result || epoch !== S.epoch) return;
     S.screens.data = result;
     S.screens.shot = result.newest;
     redrawScreens();
@@ -2880,7 +2975,12 @@
 
   function switchControl(value, onchange) {
     const el = h('button', { type: 'button', class: 'switch', role: 'switch', 'aria-checked': String(Boolean(value)) });
-    el.addEventListener('click', () => { const next = el.getAttribute('aria-checked') !== 'true'; el.setAttribute('aria-checked', String(next)); onchange(next); });
+    el.addEventListener('click', async () => {
+      const next = el.getAttribute('aria-checked') !== 'true';
+      el.setAttribute('aria-checked', String(next));
+      // a change the server refused (onchange then says false) is taken back
+      if ((await onchange(next)) === false) el.setAttribute('aria-checked', String(!next));
+    });
     return el;
   }
 
@@ -3030,7 +3130,7 @@
     view.dataset.kind = 'accounts';
     fill(view, h('div', { class: 'empty', text: 'Loading…' }));
     const data = await run(api(scoped('/api/account')));
-    if (!data) return;
+    if (!data) { failedLoad(view, () => mountAccounts(view)); return; }
     const model = {
       igns: data.igns.map((entry, index) => ({ name: entry.name, token: entry.token, index })),
       discord: data.discord_id || '',
@@ -3140,7 +3240,7 @@
     view.dataset.kind = 'config';
     fill(view, h('div', { class: 'empty', text: 'Loading…' }));
     const data = await run(api(scoped('/api/tpm-config')));
-    if (!data) return;
+    if (!data) { failedLoad(view, () => mountConfig(view)); return; }
     const values = JSON.parse(JSON.stringify(data.values || {}));
     let raw = false;
     const textarea = h('textarea', { class: 'textarea code', spellcheck: false, 'aria-label': 'TPM config as text' });
@@ -3332,8 +3432,14 @@
 
   /* The passkeys that may sign in: each with where it works and when it was last used, a
      button to remove it, and one to add the device in front of the page. */
-  function passkeysCard(data, view) {
+  function passkeysCard(data) {
     const possible = passkeysPossible();
+    // the card alone is drawn anew with what the server then has: the settings next to it may be half filled in
+    const again = (fresh) => {
+      S.passkey = fresh.passkeys.length > 0;
+      const here = document.getElementById('passkeys');
+      if (here) here.replaceWith(passkeysCard(fresh));
+    };
     const when = (stamp) => (stamp ? new Date(stamp * 1000).toLocaleDateString([], { year: 'numeric', month: 'short', day: 'numeric' }) : '');
     const rows = data.passkeys.map((entry) => h('div', { class: 'list-item' },
       icon('key'),
@@ -3342,7 +3448,8 @@
           + (entry.origin !== location.origin ? ' \u00b7 works at ' + entry.origin.replace(/^https?:\/\//, '') : ''))),
       button('Remove', { variant: 'ghost sm', label: 'Remove the passkey ' + entry.name, onclick: async () => {
         if (!await confirmDialog({ title: 'Remove the passkey \u201c' + entry.name + '\u201d?', text: 'It can no longer sign in to the dashboard. The password still can.', confirm: 'Remove', destructive: true })) return;
-        if (await run(api('/api/passkey/remove', { id: entry.id }), 'The passkey was removed.')) mountSettings(view);
+        const left = await run(api('/api/passkey/remove', { id: entry.id }), 'The passkey was removed.');
+        if (left && left.passkeys) again(left);
       } })));
     const add = button('Add a passkey', { variant: 'sm', icon: 'plus', disabled: !possible || data.passkeys.length >= data.limit, onclick: async () => {
       const name = h('input', { class: 'input', maxLength: 40, placeholder: 'A name for it, such as "My phone"', 'aria-label': 'Name of the passkey' });
@@ -3352,31 +3459,30 @@
       if (!password.value) { toast('Type the dashboard password.', 'bad'); return; }
       add.disabled = true;
       try {
-        await passkeyAdd(name.value, password.value);
+        const made = await passkeyAdd(name.value, password.value);
         toast('The passkey was added. It can sign in from now on.');
-        mountSettings(view);
+        if (made && made.passkeys) again(made); else add.disabled = false;
       } catch (failure) {
         toast(passkeyTrouble(failure), 'bad');
         add.disabled = false;
       }
     } });
     const why = possible ? '' : 'Passkeys need https and an address that is a name: open the dashboard through the tunnel, or as http://localhost on the server itself.';
-    return card('Passkeys', 'Sign in with a fingerprint, a face or a security key instead of typing the password.',
+    return Object.assign(card('Passkeys', 'Sign in with a fingerprint, a face or a security key instead of typing the password.',
       h('div', { class: 'stack' },
         rows.length ? h('div', { class: 'list' }, rows) : h('div', { class: 'empty', text: 'No passkey yet. The password is the only way in.' }),
         why ? h('p', { class: 'muted small', text: why }) : null),
-      { action: add });
+      { action: add }), { id: 'passkeys' });
   }
 
   async function mountSettings(view) {
     view.dataset.kind = 'settings';
     fill(view, h('div', { class: 'empty', text: 'Loading…' }));
     const data = await run(api('/api/settings'));
-    if (!data) return;
-    const tunnelInfo = await run(api('/api/tunnel'));
-    if (!tunnelInfo || S.tab !== 'settings') return;
-    const keys = await run(api('/api/passkeys'));
-    if (!keys || S.tab !== 'settings') return;
+    const tunnelInfo = data && await run(api('/api/tunnel'));
+    const keys = tunnelInfo && await run(api('/api/passkeys'));
+    if (S.tab !== 'settings') return;
+    if (!keys) { failedLoad(view, () => mountSettings(view)); return; }
     S.passkey = keys.passkeys.length > 0;       // what the sign-in form offers the next time it shows
     const about = h('div', { id: 'about-update' });
     renderAbout(about);
@@ -3410,7 +3516,7 @@
           if (await run(api('/api/settings', { changes }), 'Saved.')) mountSettings(view);
         } })),
       tunnelCard(tunnelInfo, view),
-      passkeysCard(keys, view),
+      passkeysCard(keys),
       shared ? publicReportCard(shared, view) : null,
       card('About nijasc-tpm', 'This program. New versions are offered at the top of the page.', about, {
         // the button stands out only while there is something to update to

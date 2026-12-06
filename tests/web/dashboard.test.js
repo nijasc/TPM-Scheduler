@@ -37,7 +37,9 @@ class Dashboard {
     constructor(set, options = {}) {
         this.answers = Object.assign({}, ANSWERS[set], options.answers || {});
         this.posts = options.posts || {};
-        this.failing = options.failing || {};       // a path -> [status, what the server says]: a request that is refused
+        // a path, or "POST /path" for one method only -> [status, what the server says]: a request that is refused
+        this.failing = options.failing || {};
+        this.slow = options.slow || {};             // a path -> how many milliseconds its answer takes
         this.problems = [];
         this.requests = [];
         this.streams = [];
@@ -89,7 +91,8 @@ class Dashboard {
         const instance = url.searchParams.get('instance') || '';
         this.requests.push({ method: method, path: url.pathname, instance: instance || (body && body.instance) || '', span: url.searchParams.get('span') || '', body: body });
         let data;
-        const failure = this.failing[url.pathname];
+        if (this.slow[url.pathname]) await pause(this.slow[url.pathname]);
+        const failure = this.failing[method + ' ' + url.pathname] || this.failing[url.pathname];
         if (failure) return { ok: false, status: failure[0], json: async () => ({ error: failure[1] }) };
         if (method === 'POST') {
             data = this.posts[url.pathname] || { ok: true };
@@ -553,6 +556,12 @@ test('how an amount of coins may be written', async () => {
             assert.strictEqual(await said(text), 'Stops when the purses hold ' + coins + ' coins.', text);
         }
         for (const text of ['lots', '5x', '-5m', '1e9', 'm', '1.2.3b']) assert.strictEqual(await said(text), 'Write it like 500m, 1.5b or 250000000.', text);
+        // thousands in groups of three, with or without a letter behind them
+        for (const [text, coins] of [['1,250,000k', '1,250,000,000'], ['1.250.000k', '1,250,000,000'], ['2,25m', '2,250,000'], ['1.25b', '1,250,000,000'], ['999', '999']]) {
+            assert.strictEqual(await said(text), 'Stops when the purses hold ' + coins + ' coins.', text);
+        }
+        // "1,500k" can be a thousand and a half or one and a half: an amount of coins is asked for again, not guessed
+        for (const text of ['1,500k', '1.500b', '2,250m', '1.5', '12,34', '1,2345']) assert.strictEqual(await said(text), 'Write it like 500m, 1.5b or 250000000.', text);
         assert.strictEqual(await said(''), 'Until everything is sold.');
         assert.strictEqual(await said('   '), 'Until everything is sold.');
     });
@@ -691,6 +700,145 @@ test('the Coflnet page says what became of the flips of the last hour, and why n
         assert.strictEqual(card().querySelector('p'), null);
         await show({ minutes: 0 });
         dashboard.says('Counted from now on');
+    });
+});
+
+test('what the server refuses is said, and the page shows what is and not what was asked for', async () => {
+    await withDashboard('one', { failing: { 'POST /api/items': [409, 'Notch is not online right now.'] } }, async (dashboard) => {
+        await dashboard.open('Items');
+        const own = () => dashboard.document.querySelector('button[aria-label="Sell the inventory of Notch regularly"]');
+        assert.strictEqual(own().getAttribute('aria-checked'), 'false');
+        own().click();
+        await pause(80);
+        dashboard.says('Notch is not online right now.');
+        assert.strictEqual(own().getAttribute('aria-checked'), 'false', 'the switch says on although the server refused');
+        // and once the server takes it, it stays
+        delete dashboard.failing['POST /api/items'];
+        own().click();
+        await pause(80);
+        assert.strictEqual(dashboard.posted().length, 2);
+    });
+    // a settings page that cannot be loaded says so, and can be asked again
+    await withDashboard('one', { failing: { '/api/account': [502, 'Bad gateway'] } }, async (dashboard) => {
+        await dashboard.open('Settings');
+        await dashboard.open('Accounts');
+        dashboard.says('This page could not be loaded.');
+        assert.ok(!dashboard.document.getElementById('view').textContent.includes('Loading'), 'the page still says that something is coming');
+        delete dashboard.failing['/api/account'];
+        await dashboard.press('Try again');
+        await pause(60);
+        dashboard.says('Minecraft account');
+    });
+});
+
+test('an account is only shown once the server has answered for it', async () => {
+    await withDashboard('two', {}, async (dashboard) => {
+        const choose = async (name) => {
+            await dashboard.press(dashboard.document.querySelector('.switcher').textContent.trim());
+            Array.from(dashboard.document.querySelectorAll('.menu.accounts button')).find((entry) => entry.textContent.includes(name)).click();
+            await pause(80);
+        };
+        await choose('Notch');
+        assert.strictEqual(dashboard.document.querySelector('.switcher').textContent.trim(), 'Notch');
+        const streams = dashboard.streams.length;
+        // the switch to Steve fails: the page stays Notch's, and so do its buttons
+        dashboard.failing['/api/state'] = [502, 'Bad gateway'];
+        await choose('Steve');
+        delete dashboard.failing['/api/state'];
+        dashboard.says('Bad gateway');
+        assert.strictEqual(dashboard.document.querySelector('.switcher').textContent.trim(), 'Notch');
+        assert.strictEqual(dashboard.streams.length, streams, 'a new live connection was opened for an account that is not shown');
+        dashboard.requests.length = 0;
+        await dashboard.press('Restart');
+        await dashboard.press('Restart', dashboard.document.querySelector('.dialog'));
+        assert.deepStrictEqual(dashboard.posted().map((request) => request.body), [{ action: 'restart', instance: 'main' }]);
+        // and it works when the server answers
+        await choose('Steve');
+        assert.strictEqual(dashboard.document.querySelector('.switcher').textContent.trim(), 'Steve');
+    });
+});
+
+test('a session that ended shows the sign-in form once, and what is typed there stays', async () => {
+    await withDashboard('one', {}, async (dashboard) => {
+        dashboard.failing['/api/items'] = [401, 'Please log in.'];
+        dashboard.failing['/api/network'] = [401, 'Please log in.'];
+        dashboard.slow['/api/network'] = 500;
+        // a request is on its way (it takes half a second), and another one finds the session gone
+        await dashboard.open('Statistics');
+        await dashboard.open('Network');
+        await dashboard.open('Items');
+        const field = dashboard.document.querySelector('input[type="password"]');
+        assert.ok(field, 'no sign-in form after the session ended');
+        field.value = 'half-typed';
+        // the first one comes back with the same answer: the form that is there stays, with what was typed
+        await pause(600);
+        assert.strictEqual(dashboard.document.querySelector('input[type="password"]'), field, 'the form was drawn anew');
+        assert.strictEqual(field.value, 'half-typed');
+        assert.strictEqual(dashboard.requests.filter((request) => request.path === '/api/network').length, 1);
+    });
+});
+
+test('the console sends a line once and empties its field at once', async () => {
+    await withDashboard('one', {}, async (dashboard) => {
+        await dashboard.open('Console');
+        const field = dashboard.document.querySelector('input[aria-label="Command"]');
+        const form = field.closest('form');
+        const enter = () => form.dispatchEvent(new dashboard.window.Event('submit', { bubbles: true, cancelable: true }));
+        field.value = '/cofl ping';
+        enter();
+        assert.strictEqual(field.value, '', 'the field waits for the answer before it is emptied');
+        field.value = 'typed meanwhile';
+        await pause(40);
+        assert.strictEqual(field.value, 'typed meanwhile');
+        assert.deepStrictEqual(dashboard.posted().map((request) => [request.path, request.body]), [['/api/send', { instance: 'main', text: '/cofl ping' }]]);
+        // a line that was refused is put back into the field
+        dashboard.failing['/api/send'] = [409, 'TPM is not running right now.'];
+        field.value = '/stats';
+        enter();
+        await pause(40);
+        dashboard.says('TPM is not running right now.');
+        assert.strictEqual(field.value, '/stats');
+    });
+});
+
+test('a dialog puts the keyboard where a slip costs nothing, and takes Enter and Escape', async () => {
+    await withDashboard('one', {}, async (dashboard) => {
+        const dialog = () => dashboard.document.querySelector('.dialog');
+        const key = (name, target) => (target || dashboard.document).dispatchEvent(new dashboard.window.KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+        // a restart: the cursor is on "Cancel", so that a second Enter on the button behind it is not the yes
+        await dashboard.press('Restart');
+        assert.strictEqual(dashboard.document.activeElement.textContent.trim(), 'Cancel');
+        assert.strictEqual(dialog().getAttribute('aria-labelledby'), 'dialog-title');
+        key('Escape');
+        await pause(20);
+        assert.strictEqual(dialog(), null);
+        assert.deepStrictEqual(dashboard.posted(), []);
+        // a dialog with a field: the cursor is in it, and Enter there goes on
+        await dashboard.open('Settings');
+        await dashboard.open('Danger zone');
+        await dashboard.press('Reset all data');
+        const password = dialog().querySelector('input[type="password"]');
+        assert.strictEqual(dashboard.document.activeElement, password);
+        password.value = 'correct horse';
+        key('Enter', password);
+        await pause(60);
+        assert.strictEqual(dialog(), null);
+        assert.deepStrictEqual(dashboard.posted().map((request) => [request.path, request.body.what, request.body.password]), [['/api/reset', 'all', 'correct horse']]);
+    });
+});
+
+test('the theme button changes the colours and leaves the page as it is', async () => {
+    await withDashboard('one', {}, async (dashboard) => {
+        await dashboard.open('Console');
+        const field = dashboard.document.querySelector('input[aria-label="Command"]');
+        field.value = 'half a command';
+        const before = dashboard.document.documentElement.dataset.theme;
+        dashboard.document.querySelector('button[aria-label="Switch theme"]').click();
+        await pause(20);
+        assert.notStrictEqual(dashboard.document.documentElement.dataset.theme, before);
+        assert.strictEqual(dashboard.document.querySelector('input[aria-label="Command"]'), field, 'the page was drawn anew');
+        assert.strictEqual(field.value, 'half a command');
+        assert.ok(dashboard.document.querySelector('button[aria-label="Switch theme"] svg'), 'the button lost its picture');
     });
 });
 
