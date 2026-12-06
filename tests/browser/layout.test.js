@@ -140,9 +140,24 @@ function measure() {
         if (ownText(el) && style.display !== 'inline' && el.scrollWidth > el.clientWidth + 1) {
             if (style.overflowX === 'hidden' || style.overflowX === 'clip') {
                 if (style.textOverflow !== 'ellipsis') say('its text does not fit and is cut off: ' + name(el));
+                // "…" is meant for the end of a long name. Where it hides most of a text, the text is not read at all.
+                else if (el.clientWidth < el.scrollWidth * 0.5) say('more than half of its text is hidden behind "…" (' + el.clientWidth + ' of ' + el.scrollWidth + 'px): ' + name(el));
             } else if (style.overflowX === 'visible') {
                 say('its text runs out of its box by ' + (el.scrollWidth - el.clientWidth) + 'px: ' + name(el));
             }
+        }
+        // ... the same where the box that shortens it is around it (a name in a table cell)
+        if (around && around.dots && ownText(el) && !pinned(el)) {
+            const edge = around.el.getBoundingClientRect();
+            const seen = Math.min(box.right, edge.right) - Math.max(box.left, edge.left);
+            if (box.width > 24 && seen < box.width * 0.5) say('more than half of it is hidden behind "…" (' + Math.max(0, Math.round(seen)) + ' of ' + Math.round(box.width) + 'px): ' + name(el));
+        }
+        // A sentence in a column so narrow that it stands one word to a line: something next to it took its room.
+        if (ownText(el) && style.display !== 'inline' && !el.closest('button, a.btn, table')) {
+            const words = (el.textContent || '').trim().split(/\s+/).length;
+            const lineHeight = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.4;
+            const lines = lineHeight > 0 ? Math.round(box.height / lineHeight) : 0;
+            if (words >= 6 && lines >= 5 && lines >= words * 0.6) say('squeezed: ' + words + ' words stand on ' + lines + ' lines in ' + Math.round(box.width) + 'px: ' + name(el));
         }
     }
     for (const label of document.querySelectorAll('svg text')) {
@@ -152,6 +167,19 @@ function measure() {
         if (a.left < b.left - 1 || a.right > b.right + 1 || a.top < b.top - 1 || a.bottom > b.bottom + 1) say('a chart label lies outside its chart: "' + label.textContent.trim() + '"');
     }
     const controls = Array.from(document.querySelectorAll('button, a.btn, input, select, textarea')).filter((el) => shown(el) && !pinned(el));
+    // a control on top of words that are not its own: a heading under the buttons next to it, a badge under a menu button
+    const words = Array.from(document.querySelectorAll('body *')).filter((el) => !el.closest('svg') && !el.closest('button, a.btn, label, .menu, .dialog, .tooltip')
+        && ownText(el) && shown(el) && !pinned(el));
+    for (const control of controls) {
+        if (control.closest('.menu, .dialog')) continue;        // what opens over the page is meant to cover it
+        const a = control.getBoundingClientRect();
+        for (const el of words) {
+            if (el.contains(control)) continue;
+            const b = el.getBoundingClientRect();
+            const wide = Math.min(a.right, b.right) - Math.max(a.left, b.left), high = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+            if (wide > 4 && high > 4) say('a control lies on top of text: ' + name(control) + ' over ' + name(el));
+        }
+    }
     for (let i = 0; i < controls.length; i++) {
         const a = controls[i].getBoundingClientRect();
         for (let j = i + 1; j < controls.length; j++) {
