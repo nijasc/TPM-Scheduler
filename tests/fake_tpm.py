@@ -63,9 +63,9 @@ def panel_command(words):
     elif asked == ["bids"]:
         running = [item for item in ((data.get("bids") or {}).get("items") or []) if item.get("status") == "active"]
         data["bids"] = {"at": int(time.time()), "items": running}
-    elif asked == ["sell", "all"]:
+    elif asked in (["sell", "all"], ["sell", "bought"]):
         inventory = (data.get("inventory") or {}).get("items") or []
-        going = [item for item in inventory if not item.get("keep") and item.get("value")]
+        going = [item for item in inventory if not item.get("keep") and item.get("value") and (asked[1] == "all" or item.get("bought") is True)]
         data["inventory"] = {"at": int(time.time()), "items": [item for item in inventory if item not in going]}
         listed = [dict(item, status="active", price=item["value"], bin=True, ends=int(time.time()) + 86400, buyer="") for item in going]
         data["auctions"] = {"at": int(time.time()), "items": auctions + listed}

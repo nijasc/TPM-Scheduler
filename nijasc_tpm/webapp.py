@@ -585,6 +585,8 @@ class WebApp:
                 "flip": {key: flipped[key] for key in ("flipping", "seconds", "profit", "per_hour")},
                 # on hold the bot buys nothing (a liquidation, see liquidate.py)
                 "hold": any(account["hold"] for account in instance._panel_overview()["accounts"]),
+                # "Sell regularly": everything in its inventory that can be sold is listed every round (upkeep.py)
+                "regular_sell": instance.regular_sell,
             })
         return listed
 
@@ -607,7 +609,7 @@ class WebApp:
         views = []
         for instance in chosen:
             view = instance.items_view()
-            view["accounts"] = [dict(account, instance=instance.id, running=view["running"])
+            view["accounts"] = [dict(account, instance=instance.id, running=view["running"], regular_sell=instance.regular_sell)
                                 for account in view["accounts"]]
             views.append(view)
         if len(views) == 1:
@@ -968,6 +970,15 @@ class WebApp:
 
     def _items(self, body: Dict[str, Any]) -> Dict[str, Any]:
         action, account = body.get("action"), body.get("account")
+        if action == "regular":
+            # "Sell regularly", for one account or ("all") for every one
+            if not isinstance(body.get("on"), bool):
+                raise BadRequest(400, "Say whether it is to be on or off.")
+            wanted = body.get("instance")
+            chosen = [instance for instance in self.sup.instances.values() if not instance._stop] if wanted == "all" else [self._pick(wanted)]
+            for instance in chosen:
+                instance.set_regular_sell(body["on"])
+            return {"ok": True, "on": body["on"], "instances": [instance.id for instance in chosen]}
         if action not in ("refresh", "relist", "collect", "sell", "cut") or not isinstance(account, str):
             raise BadRequest(400, "Unknown action.")
         try:

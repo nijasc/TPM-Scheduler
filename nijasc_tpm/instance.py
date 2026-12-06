@@ -43,9 +43,9 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Deque, Dict, List, Optional, Sequence, Set, Tuple
 
-from . import APP_NAME, accounts, detectors, flipclock, licenses, liquidate, messages, netstat, panel, screens, tpmconfig, updater, worth
+from . import APP_NAME, accounts, detectors, flipclock, licenses, liquidate, messages, netstat, panel, screens, tpmconfig, updater, upkeep, worth
 from .durations import format_duration
-from .fsutil import redact
+from .fsutil import atomic_write, redact
 from .notifier import Notifier, Target
 from .paths import Paths
 from .stats import Stats
@@ -78,7 +78,7 @@ _INPUT_UNSAFE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _FROM_SCHEDULER = frozenset((
     "settings", "host", "echo", "_loop", "stable_after", "base_backoff", "signin_min_runtime",
     "msa_code_lifetime", "outdated_check_every", "cofl_ask_every", "cofl_ask_after", "worth_every", "clock_every",
-    "shot_check_every", "shot_wait", "cofl_pace", "cofl_answer"))
+    "shot_check_every", "shot_wait", "cofl_pace", "cofl_answer", "upkeep_tick"))
 
 
 class RunEnd:
@@ -230,6 +230,11 @@ class Instance:
         self._cofl_followups = 0                   # questions left after a sign-in or a bid
         self._cofl_bid = False                     # ... they are about a bid that was placed
         self._cofl_who = ""                        # ... and whom they are about
+        # Keeping the auction house in order (upkeep.py): where each account is in its round,
+        # and whether everything in the inventory is sold regularly ("Sell regularly", kept on disk).
+        self.upkeep = upkeep.Rounds()
+        self._upkeep_file = paths.runtime / "upkeep.json"
+        self.regular_sell = self._read_regular_sell()
         # While Coflnet is asked about licences: every line TPM prints, with when (see ask_coflnet).
         self._cofl_heard: Optional[List[Tuple[float, str]]] = None
         self._rotation_warned = False
@@ -415,7 +420,7 @@ class Instance:
         assert self._loop is not None
         self._tasks = [self._loop.create_task(self._network_loop()), self._loop.create_task(self._worth_loop()),
                        self._loop.create_task(self._clock_loop()), self._loop.create_task(self._shots_loop()),
-                       self._loop.create_task(self._cofl_loop())]
+                       self._loop.create_task(self._cofl_loop()), self._loop.create_task(self._upkeep_loop())]
         while not self._shutdown:
             try:
                 await self._main_loop()
@@ -616,6 +621,52 @@ class Instance:
         self._panel_cache = None
         self.log.info("dashboard: %s for %s", command.split(" ", 2)[1], account)
         return done
+
+    # -- keeping the auction house in order (upkeep.py) -------------------------
+
+    def _read_regular_sell(self) -> bool:
+        try:
+            data = json.loads(self._upkeep_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return False
+        return isinstance(data, dict) and data.get("sell_inventory") is True
+
+    def set_regular_sell(self, on: bool) -> None:
+        """Switch "Sell regularly" for this account: every round, everything in its inventory
+        that can be sold is listed. Kept across restarts."""
+        self.regular_sell = bool(on)
+        with contextlib.suppress(OSError):
+            atomic_write(self._upkeep_file, json.dumps({"sell_inventory": self.regular_sell}), 0o600)
+        self.log.info("selling the inventory regularly: %s", "on" if self.regular_sell else "off")
+
+    def upkeep_step(self, now: Optional[float] = None) -> List[Tuple[str, str]]:
+        """Ask each account of this TPM for the next step of its round, if one is due. Returns
+        what was asked for, as (account, step)."""
+        now = time.monotonic() if now is None else now
+        asked: List[Tuple[str, str]] = []
+        if not self.settings["upkeep"] or not self.running or self.state != ONLINE:
+            return asked
+        plan = self.sup.liquidation
+        if plan.state == "running" and self.id in plan.accounts:
+            return asked                    # it is selling out: that goes through all of this itself
+        for account in self._panel_overview(fresh=True)["accounts"]:
+            step = self.upkeep.step(account, self.regular_sell, now)
+            if step is None or account["name"] not in self._panel_names():
+                continue
+            if self.write_input(self._for_account(account["name"], upkeep.COMMANDS[step]), limit=200):
+                self._panel_asked[account["name"]] = time.monotonic()
+                self._panel_cache = None
+                self.log.info("upkeep: %s", upkeep.WORDS[step])
+                asked.append((account["name"], step))
+        return asked
+
+    async def _upkeep_loop(self) -> None:
+        while True:
+            await asyncio.sleep(self.upkeep_tick)
+            try:
+                self.upkeep_step()
+            except Exception:
+                self.log.exception("the upkeep could not take its next step")
 
     def liquidation_send(self, account: str, step: str) -> bool:
         """Type one step of a liquidation (liquidate.COMMANDS) into TPM's console for an
@@ -1109,6 +1160,7 @@ class Instance:
         self.flips.reset_run()
         self.net.reset_run()
         self._cofl_due, self._cofl_followups, self._cofl_fast_until = None, 0, 0.0
+        self.upkeep.reset()             # a new TPM: its accounts get a first round (bids, claims, what was left lying)
         self._flip_said = {}
         self.clock.set(False)
 

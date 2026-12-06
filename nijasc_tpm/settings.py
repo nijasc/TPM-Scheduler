@@ -45,6 +45,10 @@ SPECS: "OrderedDict[str, Spec]" = OrderedDict(
         ("network_checks", Spec(True, "bool",
             "Measure the connection to Hypixel and Coflnet for the dashboard's Network tab: one "
             "small check every 30 seconds, and Coflnet's own figures every 10 minutes.")),
+        ("upkeep", Spec(True, "bool",
+            "Keep the auction house in order: after every start and every quarter of an hour the bot "
+            "claims what it bid on, collects sold auctions, lists expired ones again, and lists what "
+            "it bought and did not get to list.")),
         ("public_report", Spec(False, "bool",
             "Serve a report at /public that needs no login: what the bots earned, as numbers and "
             "charts, without account names. Anybody who can reach the dashboard's address can open it.")),
