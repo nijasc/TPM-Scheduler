@@ -42,7 +42,8 @@ NOT_COPIED = ("igns", "session", "autoRotate")
 # What the first account has written into the bot folder, next to everything that is shared.
 _MAIN_FILES = (TPM_CONFIG_NAME, TPM_CONFIG_NAME + ".broken")
 _MAIN_FOLDERS = ("logs", "SavedData", ".minecraft")
-_MAIN_RUNTIME = ("stats.json", "worth.json", "network.json", "flipping.json", "upkeep.json", "console.log", "console.log.1", "console.log.2")
+_MAIN_RUNTIME = ("stats.json", "leaderboard.json", "worth.json", "network.json", "flipping.json", "upkeep.json", "console.log", "console.log.1",
+                 "console.log.2")
 _MAIN_RUNTIME_FOLDERS = ("screens",)        # the pictures of what the bot saw
 
 
