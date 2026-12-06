@@ -55,10 +55,16 @@ class Request:
         self.peer = peer
 
     def json(self) -> Any:
-        """Parsed JSON body; raises ValueError when it is not a JSON object."""
-        data = json.loads(self.body.decode("utf-8"))
-        if not isinstance(data, dict):
-            raise ValueError("expected a JSON object")
+        """Parsed JSON body; raises ValueError when it is not a JSON object, or holds what no
+        answer could hold: NaN and Infinity (a browser refuses to read them back), or text that
+        is no text (half of a character, which cannot be written to a file or a console)."""
+        try:
+            data = json.loads(self.body.decode("utf-8"), parse_constant=_no_constant)
+            if not isinstance(data, dict):
+                raise ValueError("expected a JSON object")
+            json.dumps(data, ensure_ascii=False).encode("utf-8")
+        except RecursionError:
+            raise ValueError("nested too deeply") from None
         return data
 
     def cookie(self, name: str) -> str:
@@ -67,6 +73,21 @@ class Request:
             if key == name:
                 return value
         return ""
+
+
+def _no_constant(name: str) -> Any:
+    raise ValueError("%s is not a number" % name)
+
+
+def _finite(value: Any) -> Any:
+    """``value`` with every number that JSON cannot say (NaN, Infinity) replaced by null."""
+    if isinstance(value, float):
+        return value if value == value and value not in (float("inf"), float("-inf")) else None
+    if isinstance(value, dict):
+        return {key: _finite(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_finite(item) for item in value]
+    return value
 
 
 class Response:
@@ -81,8 +102,13 @@ class Response:
     @classmethod
     def json(cls, data: Any, status: int = 200,
              headers: Optional[List[Tuple[str, str]]] = None) -> "Response":
-        return cls(status, json.dumps(data, ensure_ascii=False, separators=(",", ":")),
-                   "application/json; charset=utf-8", headers)
+        try:
+            text = json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        except ValueError:
+            # A number that is none got into an answer. A browser cannot read "NaN": the whole
+            # page would stop working over one figure. It reads null.
+            text = json.dumps(_finite(data), ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+        return cls(status, text, "application/json; charset=utf-8", headers)
 
 
 class EventStream:
@@ -272,6 +298,16 @@ class Server:
             result = await self.handler(request)
         except BadRequest as exc:
             result = Response.json({"error": str(exc)}, exc.status)
+        except (ConnectionError, asyncio.CancelledError, asyncio.TimeoutError):
+            raise
+        except Exception as exc:
+            # Whatever a request manages to trip over: it gets an answer, and the log gets one
+            # line. (A traceback per request would let anybody push the log's history out.)
+            import logging
+
+            logging.getLogger("nijasc_tpm.web").error(
+                "dashboard request failed: %s %s: %s: %s", request.method, request.path[:80], type(exc).__name__, str(exc)[:200])
+            result = Response.json({"error": "That request could not be handled."}, 500)
         head_only = request.method == "HEAD"
         # The request came in over HTTPS (the tunnel says so): the browser is told to use
         # nothing else for this address from now on. Over plain HTTP a browser ignores this.

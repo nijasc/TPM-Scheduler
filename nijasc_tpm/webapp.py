@@ -149,7 +149,11 @@ def verify_password(password: str, stored: str) -> bool:
         expected = base64.b64decode(digest_text)
     except (ValueError, TypeError):
         return False
-    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, rounds)
+    try:
+        typed = password.encode("utf-8")
+    except UnicodeEncodeError:
+        return False                # half a character: no password that was ever set
+    digest = hashlib.pbkdf2_hmac("sha256", typed, salt, rounds)
     return hmac.compare_digest(digest, expected)
 
 
@@ -315,7 +319,11 @@ class WebApp:
         origin = request.headers.get("origin")
         if origin:
             host = request.headers.get("host", "").lower()
-            if urllib.parse.urlsplit(origin).netloc.lower() != host or not host:
+            try:
+                sender = urllib.parse.urlsplit(origin).netloc.lower()
+            except ValueError:          # "http://[": not an address at all
+                return False
+            if sender != host or not host:
                 return False
         kind = request.headers.get("content-type", "").split(";")[0].strip().lower()
         return kind == "application/json"
@@ -366,7 +374,7 @@ class WebApp:
         if name in _FINGERPRINTED:
             # Under its own fingerprint a file can be kept for good: when it changes, so does
             # its address. Asked for any other way, it must not be kept at all.
-            fresh = bool(version) and hmac.compare_digest(version, self.assets_fingerprint())
+            fresh = bool(version) and version.isascii() and hmac.compare_digest(version, self.assets_fingerprint())
             return Response(200, data, content_type, list(_KEEP_FOR_EVER if fresh else _NEVER_STORE))
         if name == "sw.js":
             return Response(200, data, content_type, list(_NEVER_STORE))
@@ -437,8 +445,8 @@ class WebApp:
             return await self._passkey_options(request)
         if path == "/api/logout" and request.method == "POST":
             token = request.cookie(COOKIE)
-            if token:
-                self._sessions.pop(hashlib.sha256(token.encode("utf-8", "replace")).hexdigest(), None)
+            # written down only when somebody really was signed out: anybody can ask for this
+            if token and self._sessions.pop(hashlib.sha256(token.encode("utf-8", "replace")).hexdigest(), None) is not None:
                 self._save_sessions()
             return Response.json({"ok": True}, headers=no_store + [
                 ("Set-Cookie", "%s=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0" % COOKIE)])
@@ -1103,7 +1111,8 @@ class WebApp:
             sup.request_resume()
         elif action == "pause":
             seconds = body.get("seconds")
-            if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or seconds <= 0:
+            # "not above zero" also for a number that is none (NaN compares false with everything)
+            if isinstance(seconds, bool) or not isinstance(seconds, (int, float)) or not seconds > 0:
                 sup.request_pause(None)
             else:
                 sup.request_pause(min(float(seconds), 365 * 86400.0))

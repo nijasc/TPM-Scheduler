@@ -570,6 +570,23 @@ class ItemsTests(Base):
             self.assertTrue(sup.steady_worth(time.time() + 700))
             self.assertEqual(len(sup.worth.samples), 2)
 
+    async def test_a_coflnet_session_tpm_made_up_itself_stays_out_of_the_console(self):
+        # TPM starts without a session, makes one up and writes it into its config. The scheduler
+        # read the config before that.
+        paths = self.configure("sleep:0.6; try:Notch; in:Notch; echo", tpm={"session": ""})
+        made_up = "made-up-by-tpm-0123456789abcdef"
+        async with RunningSupervisor(paths) as running:
+            sup = running.sup
+            config = tpmconfig.read(paths.tpm_config)
+            tpmconfig.write(paths.tpm_config, dict(config, session=made_up))
+            await running.state(sup_mod.ONLINE)
+            await wait_for(lambda: any("ready for input" in line for line in sup.recent_lines()), 5, "the echo loop")
+            sup.write_input("my session is %s" % made_up)
+            await wait_for(lambda: any("my session is" in line for line in sup.recent_lines()), 5, "the echo")
+            self.assertNotIn(made_up, "\n".join(sup.recent_lines()))
+            self.assertNotIn(made_up, (paths.console_log.read_text() if paths.console_log.exists() else ""))
+            self.assertEqual(sup.expected, ["Notch"])                                # nothing else of the file was taken over
+
     async def test_accounts_that_log_in_with_a_token_are_found_by_their_file(self):
         paths = self.configure("try:Notch; in:Notch; echo", igns=["x" * 40])
         async with RunningSupervisor(paths) as running:

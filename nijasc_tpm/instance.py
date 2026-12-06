@@ -204,6 +204,7 @@ class Instance:
         # Pictures of what the bot sees (see screens.py): kept whenever asked, and by itself.
         self.shots = screens.Library(paths.runtime / "screens")
         self._shot_asked = -60.0
+        self._new_session = ""          # a Coflnet session TPM wrote into its config after it was started
         # Where each account is, as its screen last said: name -> (the file's stamp, when it was written, the place).
         self._where: Dict[str, Tuple[int, int, Optional[Dict[str, str]]]] = {}
         self._subscribers: Set["asyncio.Queue[str]"] = set()
@@ -324,9 +325,19 @@ class Instance:
         return messages.Context(self.host, names, self.tpm_version)
 
     def _secrets(self) -> Tuple[str, ...]:
-        found = [tpmconfig.session(self.tpm_config)]
+        found = [tpmconfig.session(self.tpm_config), self._new_session]
         found += [name for name in self.expected if len(name) > 16]
         return tuple(item for item in found if item)
+
+    def _learn_session(self) -> None:
+        """A TPM that starts without a Coflnet session makes one up and writes it into its
+        config. The config was read before that: look once more, so that the new session is
+        kept out of the console like the old one was. Only the session is taken from the file;
+        everything else stays as it was read when this TPM was started."""
+        try:
+            self._new_session = tpmconfig.session(tpmconfig.read(self.paths.tpm_config))
+        except tpmconfig.TPMConfigError:
+            pass
 
     def _notify(self, message: messages.Message, **kwargs: Any) -> None:
         if self._notifier is not None:
@@ -506,7 +517,10 @@ class Instance:
         self._wake_up()
 
     def request_pause(self, seconds: Optional[float]) -> None:
-        self._cmd_pause = time.time() + seconds if seconds else math.inf
+        """Take the bot offline for ``seconds``, or until it is resumed: for None, for nothing,
+        and for anything that is no length of time (a number that is none included)."""
+        timed = isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and 0 < seconds < math.inf
+        self._cmd_pause = time.time() + seconds if timed else math.inf
         self._wake_up()
 
     def network_view(self) -> Dict[str, Any]:
@@ -1777,6 +1791,7 @@ class Instance:
         now = time.time()
         if first:
             self.online_since = now
+            self._learn_session()
         self.login = None
         self.startup_timeouts = 0
         self._ban_suspected = ""

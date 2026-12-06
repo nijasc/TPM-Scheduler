@@ -301,7 +301,7 @@ def _client(raw: bytes, kind: str, challenge: bytes, origin: str) -> None:
     request, for this challenge, from the page at this address."""
     try:
         data = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         raise Refused("That is not what a passkey sends.") from None
     if not isinstance(data, dict) or data.get("type") != kind:
         raise Refused("That is not what a passkey sends.")
@@ -321,7 +321,7 @@ def challenge_of(raw: bytes) -> str:
     by ``registration`` and ``assertion``."""
     try:
         data = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         return ""
     claimed = data.get("challenge") if isinstance(data, dict) else None
     return claimed if isinstance(claimed, str) and 0 < len(claimed) <= 128 and _B64.match(claimed) else ""

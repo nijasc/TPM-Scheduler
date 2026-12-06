@@ -19,6 +19,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import json5
 from .fsutil import atomic_write
 
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 IGN_RE = re.compile(r"^[A-Za-z0-9_]{2,16}\Z")
 DISCORD_ID_RE = re.compile(r"^\d{17,20}\Z")
 
@@ -83,7 +84,10 @@ def igns(config: Dict[str, Any]) -> List[str]:
         value = [value]
     if not isinstance(value, list):
         return []
-    return [item.strip() for item in value if isinstance(item, str) and item.strip()]
+    # Without anything a terminal would act on: the names are printed by "status", "doctor" and
+    # the setup, some of them as root, and the file they come from is one TPM writes too.
+    names = [_CONTROL.sub("", item).strip() for item in value if isinstance(item, str)]
+    return [name for name in names if name]
 
 
 def display_name(ign: str) -> str:
@@ -106,7 +110,8 @@ def webhooks(config: Dict[str, Any]) -> List[str]:
         value = [value]
     if not isinstance(value, list):
         return []
-    return [item.strip() for item in value if isinstance(item, str) and item.strip()]
+    found = [_CONTROL.sub("", item).strip() for item in value if isinstance(item, str)]       # an address has no control characters
+    return [address for address in found if address]
 
 
 def session(config: Dict[str, Any]) -> str:

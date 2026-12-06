@@ -1,6 +1,7 @@
 """The dashboard: its HTTP server, login, API, live stream and the tunnel."""
 
 import asyncio
+import hashlib
 import http.client
 import json
 import os
@@ -10,6 +11,7 @@ import sys
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import support  # noqa: E402
@@ -337,6 +339,62 @@ class HostileHttpTests(WebBase):
 
     async def raw(self, payload, wait=3.0):
         return await asyncio.get_running_loop().run_in_executor(None, self._raw, payload, wait)
+
+    async def test_requests_made_to_trip_a_handler_get_an_answer_and_one_line_in_the_log(self):
+        await self.running.state(sup_mod.ONLINE)
+        with self.assertLogs("nijasc_tpm", level="ERROR") as logged, mock.patch.object(type(self.sup), "request_restart", side_effect=RuntimeError("boom")):
+            # nobody is signed in for these
+            status, _, headers = await self.call("GET", "/app.js?v=%C3%A9")                # a version that is no fingerprint
+            self.assertEqual((status, "no-store" in headers["Cache-Control"]), (200, True))
+            status, data, _ = await self.call("POST", "/api/login", b'{"password":"\\ud800"}')   # half a character
+            self.assertEqual((status, data["error"]), (400, "The request was not valid JSON."))
+            status, data, _ = await self.call("POST", "/api/login", {"password": PASSWORD}, headers={"Origin": "http://["})
+            self.assertEqual(status, 403)
+            self.assertEqual((await self.call("POST", "/api/login", b'{"password": NaN}'))[0], 400)
+            self.assertEqual((await self.call("POST", "/api/login", b'{"a":' + b"[" * 20000 + b"]" * 20000 + b"}"))[0], 400)
+            # signed in: text that is none, a number that is none
+            await self.login()
+            self.assertEqual((await self.call("POST", "/api/send", b'{"text":"\\ud800"}'))[0], 400)
+            self.assertEqual((await self.call("POST", "/api/action", b'{"action":"pause","seconds":NaN}'))[0], 400)
+            self.assertEqual((await self.call("POST", "/api/action", b'{"action":"pause","seconds":Infinity}'))[0], 400)
+            # a handler that fails for a reason of its own: an answer, and a line that says what
+            status, data, _ = await self.call("POST", "/api/action", {"action": "restart"})
+            self.assertEqual((status, data), (500, {"error": "That request could not be handled."}))
+        failed = [line for line in logged.output if "dashboard request failed" in line]
+        self.assertEqual(len(failed), 1, logged.output)
+        self.assertIn("POST /api/action: RuntimeError: boom", failed[0])
+        self.assertNotIn("Traceback", "\n".join(logged.output))
+        # the dashboard is still there, and nothing was paused or restarted
+        status, state, _ = await self.call("GET", "/api/state")
+        self.assertEqual((status, state["status"]["paused"], state["status"]["state"]), (200, False, "online"))
+        self.assertEqual(self.sup.stats["starts"], 1)
+
+    async def test_an_answer_never_holds_a_number_a_browser_cannot_read(self):
+        from nijasc_tpm.httpd import Response
+
+        body = Response.json({"a": float("nan"), "b": [1.5, float("inf"), {"c": float("-inf")}], "d": "NaN"}).body
+        self.assertEqual(json.loads(body), {"a": None, "b": [1.5, None, {"c": None}], "d": "NaN"})
+        self.assertNotIn(b"NaN,", body)
+        # a pause for a time that is no time is a pause until it is resumed, and the state stays readable
+        await self.login()
+        await self.running.state(sup_mod.ONLINE)
+        self.sup.request_pause(float("nan"))
+        await self.running.state(sup_mod.PAUSED)
+        status, state, _ = await self.call("GET", "/api/state")
+        self.assertEqual((status, state["status"]["paused"]), (200, True))
+
+    async def test_signing_out_without_a_session_writes_nothing(self):
+        sessions = self.paths.web_sessions
+        await self.login()
+        before = sessions.stat().st_mtime_ns
+        for cookie in ("nt_session=nobody", "nt_session=" + "x" * 150, ""):
+            status, _, _ = await self.call("POST", "/api/logout", {}, cookie=cookie)
+            self.assertEqual(status, 200)
+        self.assertEqual(sessions.stat().st_mtime_ns, before)
+        self.assertEqual((await self.call("GET", "/api/state"))[0], 200)
+        self.assertEqual((await self.call("POST", "/api/logout", {}))[0], 200)
+        self.assertEqual((await self.call("GET", "/api/state"))[0], 401)
+        self.assertNotIn(hashlib.sha256(self.cookie.split("=", 1)[1].encode()).hexdigest(), sessions.read_text())
 
     async def test_malformed_requests_get_an_error_not_a_crash(self):
         await self.running.state(sup_mod.ONLINE)
