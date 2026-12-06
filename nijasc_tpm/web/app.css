@@ -186,6 +186,8 @@ svg.icon { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: no
 .card-header .titles { flex: 1 1 auto; min-width: 0; }
 .card-header .titles.described { flex-basis: 260px; }
 .card-header .titles:not(.described) { align-self: center; }       /* level with the button next to it */
+/* a button without an edge has its words inside its padding: moved out by that much, they end where the card's content ends */
+.card-header > .btn.ghost { margin-left: -12px; margin-right: -12px; }
 .card-title { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; line-height: 1.3; }
 .card-description { color: hsl(var(--muted-foreground)); font-size: 13px; margin-top: 2px; }
 .card-content { padding: 16px 24px 20px; }
@@ -805,6 +807,7 @@ details.said > div { margin-top: 8px; padding: 10px 12px; border: 1px solid hsl(
   .mc-screen { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; grid-template-areas: "board" "main" "chat" "hud"; padding: 10px; min-height: 0; font-size: 11.5px; }
   .mc-board { max-width: none; justify-self: stretch; }
   .mc-window { width: 100%; }
+  .mc-bar { font-size: 10.5px; }          /* health, defence and mana in one line, as in the game */
   .mc-grid { grid-template-columns: repeat(9, minmax(0, 1fr)); }
   .mc-hotbar { grid-template-columns: repeat(9, minmax(0, 1fr)); width: 100%; }
   .mc-vitals { gap: 10px; flex-wrap: wrap; justify-content: center; }
@@ -909,6 +912,8 @@ details.said > div { margin-top: 8px; padding: 10px 12px; border: 1px solid hsl(
 }
 
 /* fingers need more room than a mouse pointer */
+/* with a mouse, a small button in a table is no taller than the line it stands in */
+@media (pointer: fine) { .table td .btn.sm { height: 28px; } }
 @media (pointer: coarse) {
   .input:not(textarea), .select { height: 40px; }      /* as tall as the button next to it */
   .btn { height: 40px; }

@@ -128,13 +128,18 @@
 
   const fmt = {
     int: (n) => Number(n || 0).toLocaleString('en-US'),
+    /* Coins in short: three digits that count, whatever the size (1.20K, 87.3M, 900M, 1.20B).
+       The exact number is in the tooltip wherever one is shown like this. */
     coins(n) {
       n = Number(n || 0);
-      const abs = Math.abs(n);
-      if (abs >= 1e9) return (n / 1e9).toFixed(abs >= 1e10 ? 1 : 2) + 'B';
-      if (abs >= 1e6) return (n / 1e6).toFixed(abs >= 1e7 ? 1 : 2) + 'M';
-      if (abs >= 1e3) return (n / 1e3).toFixed(abs >= 1e4 ? 0 : 1) + 'K';
-      return String(Math.round(n));
+      if (Math.abs(n) < 1000) return String(Math.round(n));
+      const units = [[1e3, 'K'], [1e6, 'M'], [1e9, 'B']];
+      const short = (value) => value.toFixed(Math.abs(value) >= 99.95 ? 0 : (Math.abs(value) >= 9.995 ? 1 : 2));
+      let at = Math.abs(n) >= 1e9 ? 2 : (Math.abs(n) >= 1e6 ? 1 : 0);
+      let text = short(n / units[at][0]);
+      // 999,600 is not "1000K": it is 1.00M
+      if (Math.abs(Number(text)) >= 1000 && at < units.length - 1) { at += 1; text = short(n / units[at][0]); }
+      return text + units[at][1];
     },
     dur(seconds) {
       seconds = Math.max(0, Math.round(seconds));
@@ -640,12 +645,25 @@
       button('Restart', { variant: 'sm', icon: 'refresh', onclick: () => run(api('/api/action', { action: 'restart', instance: entry.id }), entry.label + ' is restarting.') }));
   }
 
+  /* A step of the upkeep that failed again and again (collecting, claiming bids, relisting,
+     listing), with what the bot said. The bot clicks through the game's menus; when one of them
+     is not what it expects, this is where that shows. */
+  const UPKEEP_STEPS = { collect: 'Collecting sold auctions', bids: 'Claiming bids', relist: 'Relisting expired auctions', sell: 'Listing the inventory' };
+  function troubleAlerts(entry) {
+    return ((entry && entry.trouble) || []).map((trouble) => alertBox('warn',
+      (UPKEEP_STEPS[trouble.step] || 'A step of the upkeep') + ' does not work for ' + trouble.account,
+      h('span', null, 'It failed ' + trouble.times + ' times in a row, last at ' + fmt.time(trouble.at) + '. The bot said: \u201c' + trouble.text + '\u201d '
+        + 'The other steps go on. Until this one works again, what it would have dealt with waits in the game.'),
+      button('Open Items', { variant: 'sm', icon: 'box', onclick: () => openTab('items') })));
+  }
+
   function accountAlerts(entry) {
     const who = entry.label;
     const mine = { instance: entry.id };
     const alerts = [];
     const cookie = cookieAlert(entry);
     if (cookie) alerts.push(cookie);
+    alerts.push(...troubleAlerts(entry));
     const held = holdAlert(entry);
     if (held) alerts.push(held);
     if (entry.login) {
@@ -720,7 +738,7 @@
   function mountFleet(view) {
     const d = S.data, totals = d.totals || {}, stats = totals.stats, money = totals.money;
     if (view.dataset.kind !== 'fleet') { fill(view); view.dataset.kind = 'fleet'; }
-    keyed(view, 'alerts', [d.liquidation, instances().map((entry) => [entry.id, entry.label, entry.state, entry.detail, entry.login, entry.halted_reason, entry.cofl, entry.problems, entry.hold, cookieless(entry)])], () => {
+    keyed(view, 'alerts', [d.liquidation, instances().map((entry) => [entry.id, entry.label, entry.state, entry.detail, entry.login, entry.halted_reason, entry.cofl, entry.problems, entry.hold, cookieless(entry), entry.trouble])], () => {
       const box = h('div', { class: 'stack' });
       const selling = liquidationAlert();
       if (selling) box.append(selling);
@@ -745,10 +763,11 @@
 
     // alerts
     keyed(view, 'alerts', [st.state, st.login, st.halted_reason, st.outdated, st.paused_until, st.problems, st.web && st.web.error, stats.cofl.linked, stats.cofl.logins, st.resume_at, d.download, d.liquidation,
-      Boolean(current() && current().hold), cookieless(current())], () => {
+      Boolean(current() && current().hold), cookieless(current()), current() && current().trouble], () => {
       const box = h('div', { class: 'stack' });
       const cookie = cookieAlert(current());
       if (cookie) box.append(cookie);
+      box.append(...troubleAlerts(current()));
       const selling = liquidationAlert() || holdAlert(current());
       if (selling) box.append(selling);
       if (st.login) {
@@ -1461,11 +1480,11 @@
       content = h('div', { class: 'table-wrap' }, h('table', { class: 'table stack-sm' },
         h('thead', null, h('tr', null, h('th', { text: 'Item' }), h('th', { text: 'State' }), h('th', { class: 'num', text: 'Price' }),
           h('th', { class: 'num', text: 'Cost', title: 'What the bot paid for it, where it bought and listed the item itself' }),
-          h('th', { class: 'num', text: 'Ends in' }), h('th', { 'aria-label': 'Cut the price' }))),
+          h('th', { 'aria-label': 'When it ends, or who bought it' }), h('th', { 'aria-label': 'Cut the price' }))),
         h('tbody', null, rows.map((entry) => {
           const [label, kind] = AUCTION_BADGES[entry.status] || AUCTION_BADGES.active;
           const ends = entry.status === 'active' && entry.ends
-            ? h('span', { dataset: { until: entry.ends }, text: entry.ends > now() ? fmt.dur(entry.ends - now()) : 'any moment' })
+            ? h('span', null, 'ends in ', h('span', { dataset: { until: entry.ends }, text: entry.ends > now() ? fmt.dur(entry.ends - now()) : 'a moment' }))
             : (entry.buyer ? 'to ' + entry.buyer : '');
           return h('tr', null,
             h('td', { class: 'truncate' }, h('span', { class: 'item-line' }, itemIcon(entry.icon || entry.tag), itemName(entry.name + (entry.count > 1 ? ' \u00d7' + entry.count : ''), entry.tag, null))),
@@ -1475,7 +1494,7 @@
             // a cost that is not known says nothing in two lines: only the wide table has its dash
             h('td', { class: 'num muted nowrap' + (entry.paid === null ? ' hide-sm' : ''), dataset: { label: 'Cost' }, text: coinsOrDash(entry.paid),
               title: entry.paid === null ? 'Not known: the bot did not buy and list this item itself' : fmt.int(entry.paid) + ' coins' }),
-            h('td', { class: 'num muted nowrap', dataset: entry.status === 'active' && entry.ends ? { label: 'Ends in' } : {} }, ends),
+            h('td', { class: 'num muted nowrap' }, ends),
             h('td', { class: 'num' }, entry.key ? button('Cut', { variant: 'ghost sm', disabled: !can, title: 'Take it back and list it cheaper', onclick: () => cutPrice(account, entry) }) : null));
         }))));
     }
@@ -1884,7 +1903,12 @@
       return h('div', { class: 'empty', text: day ? 'The longer view fills up as the scheduler runs: one point every five minutes.' : 'No measurements yet. The first one arrives within a minute.' });
     }
     if (S.net.table) return networkTable(samples, day);
-    return h('div', { class: 'grid cols-2' }, NET_CHARTS.map((spec) => lineChartCard(spec, samples, day)));
+    // The axis is the period that is chosen, not the stretch between the first and the last
+    // measurement: a new install shows where its first values lie in it, a gap shows as a gap.
+    // The latest value is not repeated in the header: the tiles above have it.
+    const to = Math.max(data.now && data.now.t ? data.now.t : 0, samples[samples.length - 1].t);
+    const from = to - (day ? 86400 : 7200);
+    return h('div', { class: 'grid cols-2' }, NET_CHARTS.map((spec) => lineChartCard(Object.assign({ from: from, to: to, now: false }, spec), samples, day)));
   }
 
   function networkTable(samples, day) {
@@ -1911,7 +1935,9 @@
         h('div', { class: 'empty', text: spec.empty || 'Nothing measured for this yet.' })), { action: action });
     }
     const H = 190, right = 12, top = 12, bottom = 26;
-    const t0 = samples[0].t, t1 = Math.max(samples[samples.length - 1].t, t0 + 1);
+    // spec.from, spec.to: the period the axis stands for; without them, from the first sample to the last
+    const t0 = spec.from === undefined ? samples[0].t : Math.min(spec.from, samples[0].t);
+    const t1 = Math.max(spec.to === undefined ? samples[samples.length - 1].t : Math.max(spec.to, samples[samples.length - 1].t), t0 + 1);
     const values = known.map((sample) => Number(sample[spec.key]));
     // Further lines (spec.extra: [{ key, cls }]) share the axis, so it has to hold their values too.
     const extra = spec.extra || [];
@@ -1973,7 +1999,7 @@
     const startLabel = svgEl('text', { class: 'axis-text', x: left, y: H - 6, 'text-anchor': 'start' });
     startLabel.textContent = clock(t0);
     const endLabel = svgEl('text', { class: 'axis-text', x: W - right, y: H - 6, 'text-anchor': 'end' });
-    endLabel.textContent = clock(samples[samples.length - 1].t);
+    endLabel.textContent = clock(t1);
     // A lone point has no line to show it: mark sparse data with dots.
     const marked = known.length <= 3 ? known : (spec.ends ? [known[0], known[known.length - 1]] : []);
     const dots = marked.map((sample) => svgEl('circle', { class: 'dot', cx: px(sample.t), cy: py(Number(sample[spec.key])), r: 3 }));

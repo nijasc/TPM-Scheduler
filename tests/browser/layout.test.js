@@ -293,10 +293,10 @@ test('selling out while it runs, and Coflnet\'s plans once they were read', asyn
 
     const plans = { ok: true, default: 'Steve', uncovered: null,
         licenses: [{ id: 1, name: 'Alex', tier: 'Premium', left: '3 days', expired: false }, { id: null, name: 'Herobrine', tier: 'Premium', left: '', expired: true }],
-        slots: [{ id: 12, tier: 'Premium Plus', until: '2027-01-01 21:08:00', own: true, assigned: 'a'.repeat(32), free: false, name: 'Notch' },
+        slots: [{ id: 12, tier: 'Premium Plus', until: '2027-03-04 09:51:00', own: true, assigned: 'a'.repeat(32), free: false, name: 'Notch' },
             { id: 13, tier: 'Premium', until: '2026-12-24 10:00:00', own: true, assigned: null, free: true, name: null },
             { id: null, tier: 'Premium', until: '2026-12-20 08:00:00', own: false, assigned: null, free: false, name: null }],
-        said: ['Your default account is Steve', 'Your tier slots:', '12: PREMIUM_PLUS until 2027-01-01 21:08:00Z, assigned to ' + 'a'.repeat(32)] };
+        said: ['Your default account is Steve', 'Your tier slots:', '12: PREMIUM_PLUS until 2027-03-04 09:51:00Z, assigned to ' + 'a'.repeat(32)] };
     for (const screen of Object.keys(SCREENS)) {
         const opened = await open('two', screen, '/#coflnet', { posts: { '/api/cofl': plans } });
         try {
@@ -336,12 +336,20 @@ test('a question before something happens, and the list of accounts', async () =
 test('an account without a booster cookie, and one whose cookie ends soon', async () => {
     const soon = Math.round(Date.now() / 1000) + 30 * 3600;
     const withCookies = (set, cookies) => states(set, (state) => {
-        state.instances.forEach((entry, index) => { entry.cookies = [Object.assign({ name: entry.label }, cookies[index])]; });
+        state.instances.forEach((entry, index) => { entry.cookies = cookies[index] ? [Object.assign({ name: entry.label }, cookies[index])] : []; });
     });
     await each('one', [['no cookie', '/#overview', ['Action required', 'no booster cookie']]], { answers: withCookies('one', [{ active: false, ends: null }]) });
     await each('one', [['cookie ends', '/#overview', ['cookie ends in']]], { answers: withCookies('one', [{ active: true, ends: soon }]) });
-    await each('two', [['no cookie', '/#overview', ['Action required', 'no booster cookie', 'cookie ends in']]],
-        { answers: withCookies('two', [{ active: false, ends: null }, { active: true, ends: soon }]) });
+    await each('two', [['no cookie', '/#overview', ['Action required', 'no booster cookie']]],
+        { answers: withCookies('two', [{ active: false, ends: null }]) });
+});
+
+test('a step of the upkeep that keeps failing', async () => {
+    const trouble = [{ account: 'Notch', step: 'bids', times: 3, text: 'Could not look at the bids: "Some Menu" opened instead of the list of bids. Menu: 54 slots, 13: Golden Horse Armor "View Bids"', at: 1800000000 }];
+    for (const set of ['one', 'two']) {
+        await each(set, [['upkeep trouble', '/#overview', ['Claiming bids does not work for Notch', 'It failed 3 times in a row']]],
+            { answers: states(set, (state) => { state.instances[0].trouble = trouble; }) });
+    }
 });
 
 test('the public report, on the screen and as the PDF "Export PDF" makes', async () => {

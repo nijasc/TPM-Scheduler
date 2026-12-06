@@ -467,6 +467,33 @@ test('an account without a booster cookie says "Action required", and one that r
     });
 });
 
+test('a step of the upkeep that keeps failing in the game is told on the first page', async () => {
+    const trouble = [{ account: 'Notch', step: 'bids', times: 3, text: 'Could not look at the bids: "Some Menu" opened instead of the list of bids', at: 1800000000 }];
+    for (const set of ['one', 'two']) {
+        await withDashboard(set, {}, async (dashboard) => {
+            assert.ok(!dashboard.text().includes('does not work for'), 'trouble is told where there is none');
+            const state = JSON.parse(JSON.stringify(ANSWERS[set]['/api/state']));
+            state.instances[0].trouble = trouble;
+            dashboard.push('state', state);
+            await pause(40);
+            dashboard.says('Claiming bids does not work for Notch');
+            dashboard.says('It failed 3 times in a row');
+            dashboard.says('"Some Menu" opened instead of the list of bids');
+            // it leads to where the bot's answers and the auctions are
+            const alert = Array.from(dashboard.document.querySelectorAll('.alert')).find((box) => box.textContent.includes('does not work for'));
+            Array.from(alert.querySelectorAll('button')).find((entry) => entry.textContent.trim() === 'Open Items').click();
+            await pause(60);
+            dashboard.says('Auction house');
+            // it works again: the alert goes
+            await dashboard.open('Overview');
+            state.instances[0].trouble = [];
+            dashboard.push('state', state);
+            await pause(40);
+            assert.ok(!dashboard.text().includes('does not work for'));
+        });
+    }
+});
+
 test('"Sell regularly" is switched for one account, and for all of them at once', async () => {
     await withDashboard('one', {}, async (dashboard) => {
         await dashboard.open('Items');

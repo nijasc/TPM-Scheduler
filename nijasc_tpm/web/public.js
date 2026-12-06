@@ -44,13 +44,16 @@
 
   const known = (value) => typeof value === 'number' && isFinite(value);
 
+  /* Coins in short: three digits that count, whatever the size (1.20K, 87.3M, 900M, 1.20B). */
   function coins(n) {
     n = Number(n || 0);
-    const abs = Math.abs(n);
-    if (abs >= 1e9) return (n / 1e9).toFixed(abs >= 1e10 ? 1 : 2) + 'B';
-    if (abs >= 1e6) return (n / 1e6).toFixed(abs >= 1e7 ? 1 : 2) + 'M';
-    if (abs >= 1e3) return (n / 1e3).toFixed(abs >= 1e4 ? 0 : 1) + 'K';
-    return String(Math.round(n));
+    if (Math.abs(n) < 1000) return String(Math.round(n));
+    const units = [[1e3, 'K'], [1e6, 'M'], [1e9, 'B']];
+    const short = (value) => value.toFixed(Math.abs(value) >= 99.95 ? 0 : (Math.abs(value) >= 9.995 ? 1 : 2));
+    let at = Math.abs(n) >= 1e9 ? 2 : (Math.abs(n) >= 1e6 ? 1 : 0);
+    let text = short(n / units[at][0]);
+    if (Math.abs(Number(text)) >= 1000 && at < units.length - 1) { at += 1; text = short(n / units[at][0]); }
+    return text + units[at][1];
   }
   const signed = (value) => (value < 0 ? '−' : '+') + coins(Math.abs(value));
   const whole = (n) => Number(n || 0).toLocaleString('en-US');
