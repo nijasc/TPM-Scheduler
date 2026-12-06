@@ -33,11 +33,13 @@ internet.
 ### 1. Make the browser check strict, and let it press things
 
 Every page is opened in Chromium before a release now and its layout measured (nothing out of
-the screen, no text cut off, no label outside its chart, no controls on top of each other). It
-found four layouts that did not fit a phone on its first run. What it finds is a warning; once
-a few releases went by without a false alarm it should fail the build. And it only looks:
-pressing through the flows there (set-up, selling out, a reset) would catch what a page looks
-like after something happened.
+the screen, no text cut off or squeezed, no label outside its chart, no control on top of text
+or of another control), and its pictures are kept on the branch `dashboard-pages`. Looking at
+those pictures once found some thirty faults the measuring had missed; the measuring was taught
+the kinds it can know, the rest needs eyes. What it finds is a warning; once a few releases
+went by without a false alarm it should fail the build. And it only looks: pressing through
+the flows there (set-up, selling out, a reset) would catch what a page looks like after
+something happened.
 
 Effort S. No risk.
 

@@ -847,6 +847,15 @@ they need no network and no root. The dashboard's script is plain JavaScript wit
 browser, against answers recorded from the real API (`tests/web/`; `cd tests/web && npm install
 && npm test` where there is Node).
 
+CI also opens every page in Chromium, at the size of a desktop and of a phone, and measures it
+(`tests/browser/`): nothing out of the screen, no text cut off or squeezed to a word a line, no
+control on top of text, no chart label outside its chart. What it finds shows as a warning on
+the commit. The pictures it takes are an artefact of the run and, so that they can be looked at
+without signing in, the content of the branch
+[`dashboard-pages`](../../tree/dashboard-pages): one commit, replaced on every push to `main`,
+drawn from the made-up data in `tests/web/fixtures.json`. That branch is not part of the
+program and can be deleted at any time; the next push makes it again.
+
 ### Commits and releases
 
 Commit messages follow [Conventional Commits](https://www.conventionalcommits.org), because
