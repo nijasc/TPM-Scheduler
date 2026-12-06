@@ -125,7 +125,7 @@ function panelBot(options = {}) {
 }
 
 function panel(bot, options = {}) {
-    const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'panel-'));
+    const folder = options.folder || fs.mkdtempSync(path.join(os.tmpdir(), 'panel-'));
     const state = options.state || fakeState();
     const cofl = new EventEmitter();
     const asked = [];
@@ -1280,4 +1280,79 @@ test('the next cookie is got while the last one still runs, and not more often t
     assert.strictEqual(await made.panel.feedCookie(start + 10 * HOUR + 27 * 60000), false);
     assert.strictEqual(made.state.get(), null);
     assert.ok(made.read().note.text.includes('the bazaar did not open'));
+});
+
+test('a purchase counts from the moment the game confirms it until its item is seen or listed', async () => {
+    const bot = panelBot({ inventory: { 44: MENU() } });
+    const made = panel(bot);
+    const pending = () => { made.panel.look(); made.panel.write(); return made.read().pending; };
+    assert.strictEqual(pending(), 0);
+    // bought: the coins have left the purse and the item is not there yet
+    made.panel.bought('§6Heroic Hyperion', 45000000);
+    assert.strictEqual(made.panel.pendingCoins(), 45000000);
+    assert.strictEqual(pending(), 45000000);
+    // it arrives: from now on it is that item that counts, once
+    put(bot, 9, thing('diamond_sword', '§6Heroic Hyperion §6✪', [], { id: 'HYPERION', uuid: 'aaaa1111-2222' }));
+    assert.strictEqual(pending(), 0);
+    assert.deepStrictEqual(made.panel.data.inventory.items.map((view) => [view.tag, view.bought, view.paid]).slice(0, 1), [['HYPERION', true, 45000000]]);
+    // a second one is bought while the first still lies there, and the first is listed, under the
+    // name TPM lists things by: the item goes, the second purchase still counts
+    made.panel.bought('§6Heroic Hyperion', 46000000);
+    made.panel.listed({ name: 'heroic hyperion', tag: 'HYPERION', uuid: 'aaaa1111-2222', price: 60000000, hours: 48, count: 1 });
+    assert.strictEqual(made.panel.stock.size, 0);
+    assert.strictEqual(made.panel.pendingCoins(), 46000000);
+    // bought and listed before anybody looked at the inventory: the purchase is settled by the listing
+    made.panel.listed({ name: 'heroic hyperion', tag: 'HYPERION', uuid: 'eeee1111-2222', price: 60000000, hours: 48, count: 1 });
+    assert.strictEqual(pending(), 0);
+    // bought while the inventory was full: it waits in "View Bids", and is counted there once that is looked at
+    made.panel.bought('§fStick', 868);
+    assert.strictEqual(pending(), 868);
+    const bids = () => menu('Your Bids', { 10: thing('stick', '§fStick', BID_WON, { id: 'STICK', uuid: 'bbbb1111-2222' }) });
+    assert.strictEqual(made.panel.sawBids(bids()).length, 1);
+    assert.strictEqual(pending(), 0);
+    // another one is bought and arrives normally: the stick that still waits among the bids is not taken for it
+    made.panel.bought('§fStick', 900);
+    made.panel.sawBids(bids());
+    assert.strictEqual(pending(), 900);
+    // two of the same bought: one listing settles one
+    made.panel.bought('§fStick', 100);
+    assert.strictEqual(pending(), 1000);
+    made.panel.listed({ name: 'stick', tag: 'STICK', uuid: 'dddd1111-2222', price: 500, hours: 48, count: 1 });
+    assert.strictEqual(pending(), 100);
+    // an item that never shows up anywhere stops counting after half an hour
+    made.panel.takeStock(made.panel.data.inventory.items, Date.now() + 31 * 60000);
+    assert.strictEqual(made.panel.pending.length, 0);
+    assert.strictEqual(pending(), 0);
+    // a price that is no number counts as nothing, and does no harm
+    made.panel.bought('§fStick', 'many');
+    assert.strictEqual(pending(), 0);
+});
+
+test('a purchase made right before TPM stopped still counts after the restart, and its item is the bot\'s', async () => {
+    const bot = panelBot({ inventory: { 44: MENU() } });
+    const first = panel(bot);
+    first.panel.look();
+    first.panel.bought('§6Heroic Hyperion', 45000000);
+    first.panel.bought('§fStick', 868);
+    const file = first.panel.stockFile;
+    assert.deepStrictEqual(JSON.parse(fs.readFileSync(file, 'utf8')).pending.map((entry) => [entry.name, entry.paid]), [['Heroic Hyperion', 45000000], ['Stick', 868]]);
+    // TPM is stopped before it looked at the inventory again; the Hyperion arrived meanwhile, the stick did not
+    put(bot, 9, thing('diamond_sword', '§6Heroic Hyperion §6✪', [], { id: 'HYPERION', uuid: 'aaaa1111-2222' }));
+    put(bot, 10, thing('diamond_axe', '§5Treecapitator', [], { id: 'TREECAPITATOR_AXE', uuid: 'ffff1111-2222' }));
+    const second = panel(bot, { folder: first.panel.folder });
+    assert.strictEqual(second.panel.pendingCoins(), 45000868);
+    second.panel.look();
+    second.panel.write();
+    const data = second.read();
+    assert.strictEqual(data.pending, 868);                                                 // the stick is still on its way
+    const seen = Object.fromEntries(data.inventory.items.map((view) => [view.tag, [view.bought, view.paid]]));
+    assert.deepStrictEqual(seen.HYPERION, [true, 45000000]);                               // what was bought right before the stop
+    assert.deepStrictEqual(seen.TREECAPITATOR_AXE, [false, null]);                         // what was there anyway is nobody's purchase
+    // a file somebody wrote nonsense into does no harm, and old purchases are not taken up again
+    fs.writeFileSync(file, JSON.stringify({ v: 1, items: {}, pending: [null, 'Stick', { name: 5, paid: 1, at: Date.now() }, { name: 'Stick', paid: -4, at: Date.now() },
+        { name: 'Old', paid: 7, at: Date.now() - 31 * 60000 }, { name: 'No time', paid: 7 }, { name: 'x'.repeat(500), paid: 3, at: Date.now() }] }));
+    const third = panel(bot, { folder: first.panel.folder });
+    assert.deepStrictEqual(third.panel.pending.map((entry) => [entry.name.length, entry.paid]), [[5, null], [120, 3]]);
+    fs.writeFileSync(file, JSON.stringify({ v: 1, items: {}, pending: 'everything' }));
+    assert.strictEqual(panel(bot, { folder: first.panel.folder }).panel.pending.length, 0);
 });

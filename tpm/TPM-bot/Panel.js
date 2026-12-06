@@ -24,6 +24,8 @@ const { writeHold } = require('./Hold.js');
 //     hold        true while the bot is on hold: it buys nothing (see Hold.js)
 //     bids        what the account bid on, as last seen in "View Bids", each with Coflnet's price
 //     cookie      the booster cookie: whether one is active, and when it runs out
+//     pending     coins paid for purchases whose item has not been seen yet (it is on its way
+//                 into the inventory, or waits in "View Bids" because the inventory was full)
 //
 // An item of the inventory that the bot itself brought there (it bought it, claimed it from
 // its bids, or took it back from the auction house) says so: "bought", and "paid" where what
@@ -69,6 +71,8 @@ const MAX_LIST = 100;
 const CUT_GAP = 3 * 60 * 1000;      // between two price cuts
 const ARRIVAL = 20000;              // after a purchase or a claim: this long, something new in the inventory is the bot's doing
 const STOCK_GRACE = 90000;          // an item that was just claimed may take this long to show up
+const PENDING_KEEP = 30 * 60 * 1000;    // a purchase whose item was never seen counts for this long at most
+const MAX_PENDING = 12;             // ... and no more than this many of them at a time
 const MAX_STOCK = 200;
 const MAX_CLAIM_VISITS = 8;         // how often one request goes back to a list to claim the next thing
 const COOKIE_RETRY = 30 * 60 * 1000;    // after trying to get a new booster cookie: not again before this
@@ -95,6 +99,13 @@ function coins(text) {
    "Heroic Hyperion"). Never true for an empty name. */
 function sameItem(a, b) {
     return Boolean(a) && Boolean(b) && (a === b || a.includes(b) || b.includes(a));
+}
+
+/* The same item under two of the ways TPM writes names ("Heroic Hyperion", "heroic hyperion",
+   "§6Heroic Hyperion ✪"): letters and digits only, either may be the longer one. */
+function sameName(a, b) {
+    const bare = (text) => plain(text).toLowerCase().replace(/[^a-z0-9]/g, '');
+    return sameItem(bare(a), bare(b));
 }
 
 /* The tag Coflnet has a picture for. In the game every pet is "PET" and says which one
@@ -308,7 +319,7 @@ class Panel {
         this.folder = base;
         this.holdFolder = options.folder;       // where the hold is written down (Hold.js); TPM's own folder unless a test says otherwise
         this.file = path.join(base, `panel-${this.name.replace(/[^A-Za-z0-9_]/g, '_')}.json`);
-        this.data = { v: VERSION, name: this.name, at: 0, purse: null, slots: null, inventory: null, auctions: null, cofl: null, note: null, cuts: null, rank: null, hold: Boolean(state && state.hold), bids: null, cookie: null };
+        this.data = { v: VERSION, name: this.name, at: 0, purse: null, slots: null, inventory: null, auctions: null, cofl: null, note: null, cuts: null, rank: null, hold: Boolean(state && state.hold), bids: null, cookie: null, pending: 0 };
         this.bidItems = new Map();      // item key -> the item as "View Bids" showed it, for its price
         // What the bot itself brought into the inventory and has not listed yet: item key -> { paid, at }.
         this.stockFile = path.join(base, `stock-${this.name.replace(/[^A-Za-z0-9_]/g, '_')}.json`);
@@ -558,6 +569,14 @@ class Panel {
                 const paid = Number(entry.paid);
                 this.stock.set(key, { paid: entry.paid !== null && Number.isFinite(paid) && paid >= 0 ? Math.round(paid) : null, at: Number(entry.at) > 0 ? Number(entry.at) : 0 });
             }
+            // purchases whose item had not been seen when TPM stopped
+            for (const entry of Array.isArray(data && data.pending) ? data.pending : []) {
+                if (!entry || typeof entry !== 'object' || typeof entry.name !== 'string' || !entry.name || this.pending.length >= MAX_PENDING) continue;
+                const paid = Number(entry.paid);
+                const at = Number(entry.at);
+                if (!(at > 0) || Date.now() - at >= PENDING_KEEP) continue;
+                this.pending.push({ name: entry.name.slice(0, 120), paid: entry.paid !== null && Number.isFinite(paid) && paid >= 0 ? Math.round(paid) : null, at: at });
+            }
         } catch (e) {
             // no file yet
         }
@@ -567,7 +586,7 @@ class Panel {
         try {
             if (!fs.existsSync(this.folder)) fs.mkdirSync(this.folder, { recursive: true });
             const temporary = `${this.stockFile}.${process.pid}.tmp`;
-            fs.writeFileSync(temporary, JSON.stringify({ v: 1, items: Object.fromEntries(this.stock) }));
+            fs.writeFileSync(temporary, JSON.stringify({ v: 1, items: Object.fromEntries(this.stock), pending: this.pending }));
             fs.renameSync(temporary, this.stockFile);
         } catch (e) {
             debug(`Could not write ${this.stockFile}: ${e}`);
@@ -577,8 +596,9 @@ class Panel {
     /* "You purchased <item> for <price> coins!": the item is on its way into the inventory. */
     bought(name, price) {
         const paid = Number(price);
-        this.pending.push({ name: plain(name), paid: Number.isFinite(paid) && paid >= 0 ? Math.round(paid) : null, at: Date.now() });
-        if (this.pending.length > 12) this.pending.shift();
+        this.pending.push({ name: plain(name).slice(0, 120), paid: Number.isFinite(paid) && paid >= 0 ? Math.round(paid) : null, at: Date.now() });
+        if (this.pending.length > MAX_PENDING) this.pending.shift();
+        this.saveStock();
         this.expectArrival();
         // look soon, not at the next quarter of a minute: by then the bot may have listed it already
         const timer = setTimeout(() => {
@@ -590,6 +610,21 @@ class Panel {
             }
         }, 1500);
         if (typeof timer.unref === 'function') timer.unref();
+    }
+
+    /* A purchase is accounted for elsewhere now (its item is listed, or is seen among the bids):
+       it stops counting as "paid for, not seen yet". */
+    settle(name) {
+        const index = this.pending.findIndex((entry) => sameName(entry.name, name));
+        if (index === -1) return false;
+        this.pending.splice(index, 1);
+        this.saveStock();
+        return true;
+    }
+
+    /* What was paid for purchases whose item has not been seen anywhere yet. */
+    pendingCoins() {
+        return this.pending.reduce((sum, entry) => sum + (Number.isFinite(entry.paid) ? entry.paid : 0), 0);
     }
 
     /* For a while from now, what newly lies in the inventory was brought there by the bot. */
@@ -604,36 +639,41 @@ class Panel {
        server has sent the inventory at all, there is nothing to conclude from what is missing.
        And only items with an id of their own: two sticks cannot be told apart. */
     takeStock(items, now = Date.now()) {
-        if (!items.some((view) => view.tag === 'SKYBLOCK_MENU')) return;
+        const waiting = this.pending.filter((entry) => now - entry.at < PENDING_KEEP);
+        let changed = waiting.length !== this.pending.length;
+        this.pending = waiting;
+        if (!items.some((view) => view.tag === 'SKYBLOCK_MENU')) {
+            if (changed) this.saveStock();
+            return;
+        }
         const here = new Map();
         for (const view of items) if (view.uuid) here.set(view.uuid, view);
-        let changed = false;
-        if (this.seen !== null) {
-            this.pending = this.pending.filter((entry) => now - entry.at < 60000);
-            for (const [key, view] of here) {
-                if (this.seen.has(key) || this.stock.has(key) || this.stock.size >= MAX_STOCK) continue;
-                let paid = null;
-                let ours = false;
-                const index = this.pending.findIndex((entry) => sameItem(entry.name, view.name));
-                if (index !== -1) {
-                    paid = this.pending[index].paid;       // just bought
-                    this.pending.splice(index, 1);
+        // The first look of a run: what lies there was there before, and is not the bot's, except
+        // what it bought right before TPM was stopped (those purchases were written down).
+        const first = this.seen === null;
+        for (const [key, view] of here) {
+            if ((!first && this.seen.has(key)) || this.stock.has(key) || this.stock.size >= MAX_STOCK) continue;
+            let paid = null;
+            let ours = false;
+            const index = this.pending.findIndex((entry) => sameName(entry.name, view.name));
+            if (index !== -1) {
+                paid = this.pending[index].paid;       // just bought
+                this.pending.splice(index, 1);
+                ours = true;
+            } else if (!first) {
+                // it was on the auction house before (taken back for a lower price, or expired):
+                // what it cost if the bot bought it, else what was asked for it
+                const known = this.ledger && typeof this.ledger.find === 'function' ? this.ledger.find(key) : null;
+                if (known) {
+                    paid = known.paid !== null && known.paid !== undefined ? known.paid : known.price;
                     ours = true;
-                } else {
-                    // it was on the auction house before (taken back for a lower price, or expired):
-                    // what it cost if the bot bought it, else what was asked for it
-                    const known = this.ledger && typeof this.ledger.find === 'function' ? this.ledger.find(key) : null;
-                    if (known) {
-                        paid = known.paid !== null && known.paid !== undefined ? known.paid : known.price;
-                        ours = true;
-                    } else if (now < this.arriving) {
-                        ours = true;                        // claimed: the bot's, at a cost not known here
-                    }
+                } else if (now < this.arriving) {
+                    ours = true;                        // claimed: the bot's, at a cost not known here
                 }
-                if (ours) {
-                    this.stock.set(key, { paid: Number.isFinite(paid) && paid >= 0 ? Math.round(paid) : null, at: now });
-                    changed = true;
-                }
+            }
+            if (ours) {
+                this.stock.set(key, { paid: Number.isFinite(paid) && paid >= 0 ? Math.round(paid) : null, at: now });
+                changed = true;
             }
         }
         // what is no longer there was listed (or taken out by hand). An item that was just
@@ -651,6 +691,7 @@ class Panel {
     write() {
         if (this.data.purse === null && !this.data.inventory) return;       // not in the game yet
         this.data.at = Math.round(Date.now() / 1000);
+        this.data.pending = this.pendingCoins();
         try {
             if (!fs.existsSync(this.folder)) fs.mkdirSync(this.folder, { recursive: true });
             const temporary = `${this.file}.${process.pid}.tmp`;
@@ -942,6 +983,7 @@ class Panel {
     sawBids(window) {
         const end = typeof window.inventoryStart === 'number' ? window.inventoryStart : window.slots.length - 36;
         const items = [];
+        const before = new Set(this.bidItems.keys());
         this.bidItems.clear();
         for (let slot = 0; slot < end; slot++) {
             const view = auctionView(window.slots[slot], slot);
@@ -950,6 +992,8 @@ class Panel {
             const lines = (getSlotLore(window.slots[slot]) || []).map(plain);
             const holder = lines.slice().reverse().find((line) => line.startsWith('Bidder:') || line.startsWith('Buyer:')) || '';
             view.mine = holder ? holder.split(/\s+/).pop() === this.name : null;
+            // a purchase that landed here (the inventory was full) is counted as a bid from now on
+            if (!before.has(itemKey(view))) this.settle(view.name);
             this.bidItems.set(itemKey(view), window.slots[slot]);
             items.push(view);
             if (items.length >= MAX_LIST) break;
@@ -1068,6 +1112,10 @@ class Panel {
     /* Something TPM itself just listed: shown at once, the next look at the menu corrects it. */
     listed(entry) {
         try {
+            // it is on the auction house now: no longer something that was bought and waits. The
+            // item itself where it was seen in the inventory, else the purchase it came from.
+            if (typeof entry.uuid === 'string' && this.stock.delete(entry.uuid)) this.saveStock();
+            else this.settle(entry.name);
             if (!this.data.auctions) this.data.auctions = { at: Math.round(Date.now() / 1000), items: [] };
             const hours = Number(entry.hours);
             this.data.auctions.items.push({

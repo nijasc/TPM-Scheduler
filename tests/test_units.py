@@ -1171,6 +1171,12 @@ class PanelTests(unittest.TestCase):
             self.assertEqual(panel.read(self.paths.saved_data, "Notch", self.now)["totals"]["stock"], 0, paid)
         merged = panel.merged([{"accounts": [view]}, {"accounts": [view]}])
         self.assertEqual((merged["totals"]["stock"], merged["totals"]["stock_count"]), (90_000_000, 4))
+        # a purchase whose item has not been seen yet counts from the moment the game confirmed it
+        items[0].update(bought=True, paid=45_000_000)
+        for pending, counted in ((2_000_000, 2_000_000), (0, 0), (-5, 0), ("many", 0), (None, 0), (float("nan"), 0)):
+            support.write_panel(self.paths, "Notch", at=self.now, inventory=data["inventory"], pending=pending)
+            seen = panel.read(self.paths.saved_data, "Notch", self.now)
+            self.assertEqual((seen["pending"], seen["totals"]["stock"]), (counted, 45_000_000 + counted), pending)
 
     def test_the_booster_cookie(self):
         soon = int(self.now) + 3600

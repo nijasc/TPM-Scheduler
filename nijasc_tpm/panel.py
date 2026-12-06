@@ -248,6 +248,9 @@ def read(saved_data: Path, name: str, now: Optional[float] = None) -> Optional[D
         "cuts": None,       # TPM's "priceCuts" settings, when it says them
         "hold": raw.get("hold") is True,     # on hold the bot buys nothing (tpm/TPM-bot/Hold.js)
         "cookie": _cookie(raw.get("cookie")),
+        # Coins paid for purchases whose item TPM has not seen yet (on its way into the inventory,
+        # or waiting among the bids because the inventory was full).
+        "pending": _number(raw.get("pending"), 0) or 0,
         "bids": _bids(raw.get("bids")),
         # The account's Hypixel rank, once TPM has seen it on the account's name tag.
         "rank": raw.get("rank") if isinstance(raw.get("rank"), str) and raw.get("rank") in RANKS else None,
@@ -288,7 +291,8 @@ def totals(view: Dict[str, Any]) -> Dict[str, Any]:
                purchase otherwise. The rest of the inventory is not part of it: what lies there
                is not on offer, and its price is Coflnet's guess rather than something paid.
     stock      what the items cost that the bot itself brought into the inventory and has not
-               listed yet (TPM says which, and what it paid for them)
+               listed yet (TPM says which, and what it paid for them), and what it paid for
+               purchases whose item it has not seen yet
     bid_coins  the coins the account has put on auctions that are not claimed yet: they are
                out of the purse, and come back as coins or as the item. A bid that was beaten
                is left out: what was bid there is not what the menu shows.
@@ -321,7 +325,7 @@ def totals(view: Dict[str, Any]) -> Dict[str, Any]:
         "bids_count": len(bids),
         "bids_known": view.get("bids") is not None,
         "bid_coins": sum(item["price"] or 0 for item in bids if item["mine"] is not False),
-        "stock": sum(item["paid"] or 0 for item in inventory if item["bought"]),
+        "stock": sum(item["paid"] or 0 for item in inventory if item["bought"]) + (view.get("pending") or 0),
         "stock_count": sum(1 for item in inventory if item["bought"]),
     }
     result["total"] = ((result["purse"] or 0) + result["listed"] + result["sold"] + result["expired"]
