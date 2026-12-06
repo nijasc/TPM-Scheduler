@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Deque, Dict, List, Optional, Tuple, Union
 
 from . import REPO_URL, TPM_SOURCE_URL, __version__, flipclock, json5, panel, settings as settings_mod, stats as stats_mod
-from . import licenses, liquidate, report, tpmconfig, webauthn, worth as worth_mod
+from . import licenses, liquidate, menus as menus_mod, report, tpmconfig, webauthn, worth as worth_mod
 from . import tunnel as tunnel_mod
 from .fsutil import atomic_write, mask_webhook
 from .httpd import LOOPBACK, BadRequest, EventStream, Request, Response
@@ -494,6 +494,15 @@ class WebApp:
                 return Response.json(self._screens_view(self._pick(wanted)), headers=no_store)
             if path == "/api/passkeys":
                 return Response.json(self._passkeys_view(), headers=no_store)
+            if path == "/api/menus":
+                return Response.json(self._pick(wanted).menus_view(), headers=no_store)
+            if path == "/api/menus.zip":
+                # every recorded menu as one archive, with other players' names taken out
+                archive = menus_mod.bundle(menus_mod.folder_of(self._pick(wanted).paths.saved_data))
+                if archive is None:
+                    return Response.json({"error": "No menu was recorded yet."}, 404, no_store)
+                return Response(200, archive, "application/zip",
+                                no_store + [("Content-Disposition", 'attachment; filename="tpm-menus.zip"')])
             if path == "/api/screen":
                 shot = self._pick(wanted).shots.get(request.query.get("id"))
                 if shot is None:
@@ -507,6 +516,15 @@ class WebApp:
                 return self._passkey_change(request, body, path.rsplit("/", 1)[1])
             if path == "/api/screens":
                 return Response.json(await self._screens(body), headers=no_store)
+            if path == "/api/menus":
+                instance = self._pick(body.get("instance"))
+                if body.get("action") != "record" or not isinstance(body.get("on"), bool):
+                    raise BadRequest(400, "Unknown action.")
+                try:
+                    instance.menus_record(body["on"])
+                except Refused as exc:
+                    raise BadRequest(409, str(exc)) from None
+                return Response.json(dict(instance.menus_view(), ok=True), headers=no_store)
             if path == "/api/reset":
                 return await self._reset(request, body)
             if path == "/api/liquidation":

@@ -74,7 +74,7 @@ function recorder(bot, options = {}) {
     const folder = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'menus-')), 'menus');
     const state = options.state || fakeState();
     const made = new Recorder(bot, 'Tester', state, { onIslandCheck: () => options.onIsland !== false }, {
-        folder: folder, enabled: options.enabled === true, pause: () => new Promise((resolve) => setTimeout(resolve, 1))
+        folder: folder, enabled: options.enabled === true, pause: () => new Promise((resolve) => setTimeout(resolve, 1)), later: 20
     });
     const files = () => (fs.existsSync(folder) ? fs.readdirSync(folder).sort() : []);
     const read = (file) => JSON.parse(fs.readFileSync(path.join(folder, file), 'utf8'));
@@ -173,6 +173,21 @@ test('switched on, every menu the bot opens is written down, three per title at 
     assert.strictEqual((await made.command(['off'])).ok, true);
     bot.emit('windowOpen', menu('Another', {}));
     assert.strictEqual(files().length, 4);
+});
+
+test('while a flip is being bought nothing is written in its way: that menu is written down a moment later', async () => {
+    const bot = recorderBot();
+    const { recorder: made, state, files } = recorder(bot);
+    await made.command(['on']);
+    state.set('buying');
+    bot.emit('windowOpen', menu('BIN Auction View', { 31: thing('gold_nugget', 'Buy Item Right Now', []) }));
+    assert.deepStrictEqual(files(), []);                    // not now: the click that buys comes first
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    assert.strictEqual(files().filter((name) => name.startsWith('bin-auction-view-')).length, 1);
+    // a bot that is not buying writes it down at once, as ever
+    state.set(null);
+    bot.emit('windowOpen', auctionHouse());
+    assert.strictEqual(files().filter((name) => name.startsWith('auction-house-')).length, 1);
 });
 
 test('the open menu, or a menu opened by a command, is recorded on request', async () => {

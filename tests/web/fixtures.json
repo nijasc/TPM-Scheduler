@@ -4,10 +4,10 @@
    "authenticated": true,
    "passkey": false,
    "password_set": true,
-   "version": "2.23.0"
+   "version": "2.24.0"
   },
   "/api/state": {
-   "assets": "27e06ead3d83dd12",
+   "assets": "a4ad4250487a2560",
    "download": null,
    "host": "tpm-server",
    "instance": "main",
@@ -322,22 +322,22 @@
     "money": null,
     "next_restart_at": null,
     "notifications": false,
-    "now": 1796568771.498325,
+    "now": 1796572893.1055188,
     "ok": true,
     "online_since": null,
     "outdated": null,
     "paused": false,
     "paused_until": null,
-    "pid": 300587,
+    "pid": 328176,
     "problems": [
      "/var/lib/nijasc-tpm/config.json5 does not exist"
     ],
     "restart_every": 0.0,
     "resume_at": null,
     "run_started": null,
-    "started_at": 1796568771.4084146,
+    "started_at": 1796572893.0142484,
     "state": "needs attention",
-    "state_since": 1796568771.4166534,
+    "state_since": 1796572893.024726,
     "stats": {
      "crashes": 0,
      "kicks": 0,
@@ -356,26 +356,26 @@
     "update": {
      "available": false,
      "check_error": "",
-     "checked_at": 1796568771.46924,
+     "checked_at": 1796572893.07705,
      "command": "curl -fsSL https://raw.githubusercontent.com/nijasc/TPM-Scheduler/main/update.sh | sudo bash",
-     "current": "2.23.0",
+     "current": "2.24.0",
      "error": "",
      "latest": "",
      "mode": "helper",
      "state": "idle",
      "updated": null
     },
-    "version": "2.23.0",
+    "version": "2.24.0",
     "web": {
      "bind": "127.0.0.1",
      "enabled": true,
      "error": "",
      "listening": true,
      "password_set": true,
-     "port": 55413
+     "port": 51545
     }
    },
-   "time": 1796568771.4991693,
+   "time": 1796572893.1062193,
    "totals": null,
    "tunnel": {
     "error": "",
@@ -384,7 +384,7 @@
     "state": "off",
     "url": ""
    },
-   "version": "2.23.0"
+   "version": "2.24.0"
   }
  },
  "one": {
@@ -415,42 +415,42 @@
   },
   "/api/flipping": {
    "end": {
-    "t": 1796568772,
+    "t": 1796572893,
     "total": 91472384
    },
    "flipping": true,
-   "measured": 1200.2,
-   "now": 1796568772.2459776,
-   "per_hour": 12964816,
+   "measured": 1200.8,
+   "now": 1796572893.872406,
+   "per_hour": 12958118,
    "points": [
     {
-     "t": 1796567472,
+     "t": 1796571593,
      "total": 87150000
     },
     {
-     "t": 1796568072,
+     "t": 1796572193,
      "total": 89650000
     },
     {
-     "t": 1796568772,
+     "t": 1796572893,
      "total": 91472384
     }
    ],
    "profit": 4322384,
-   "seconds": 1900.0,
+   "seconds": 1900.1,
    "since": 1796511600.0,
    "span": "today",
    "start": {
-    "t": 1796567472,
+    "t": 1796571593,
     "total": 87150000
    }
   },
   "/api/items": {
    "accounts": [
     {
-     "at": 1796568772,
+     "at": 1796572893,
      "auctions": {
-      "at": 1796568772,
+      "at": 1796572893,
       "items": [
        {
         "bin": true,
@@ -459,7 +459,7 @@
         "count": 1,
         "cut": 1212500,
         "cuts": 1,
-        "ends": 1796572372,
+        "ends": 1796576493,
         "hold": "",
         "icon": "HYPERION",
         "key": "dddd1111",
@@ -467,7 +467,7 @@
         "name": "Hyperion",
         "paid": 1000000,
         "price": 1250000,
-        "since": 1796561572,
+        "since": 1796565693,
         "slot": 10,
         "status": "active",
         "tag": "HYPERION",
@@ -519,7 +519,7 @@
      },
      "bids": null,
      "cofl": {
-      "at": 1796568772,
+      "at": 1796572893,
       "blacklist": {
        "count": 250,
        "items": [
@@ -568,7 +568,7 @@
      "hold": false,
      "instance": "main",
      "inventory": {
-      "at": 1796568772,
+      "at": 1796572893,
       "items": [
        {
         "bought": false,
@@ -639,7 +639,7 @@
      "live": true,
      "name": "Notch",
      "note": {
-      "at": 1796568772,
+      "at": 1796572893,
       "ok": true,
       "text": "Looked at the auction house: 3 auctions."
      },
@@ -675,7 +675,7 @@
      }
     }
    ],
-   "now": 1796568772.240528,
+   "now": 1796572893.864591,
    "running": true,
    "totals": {
     "accounts": 1,
@@ -809,6 +809,47 @@
     "purse": 87322384
    }
   },
+  "/api/menus": {
+   "files": 0,
+   "menus": [],
+   "online": true,
+   "recording": false,
+   "seconds_left": 0,
+   "wanted": [
+    {
+     "seen": false,
+     "title": "Auction House"
+    },
+    {
+     "seen": false,
+     "title": "Manage Auctions"
+    },
+    {
+     "seen": false,
+     "title": "Create BIN Auction"
+    },
+    {
+     "seen": false,
+     "title": "BIN Auction View"
+    },
+    {
+     "seen": false,
+     "title": "Confirm Purchase"
+    },
+    {
+     "seen": false,
+     "title": "Auction View"
+    },
+    {
+     "seen": false,
+     "title": "Your Bids"
+    },
+    {
+     "seen": false,
+     "title": "SkyBlock Menu"
+    }
+   ]
+  },
   "/api/network": {
    "day": [],
    "enabled": true,
@@ -823,10 +864,10 @@
     "cofl_delay": null,
     "cofl_ping": null,
     "cpu": 0.0,
-    "hypixel": 0.3,
+    "hypixel": 0.4,
     "lag": null,
-    "load": 0.077,
-    "t": 1796568772.2285914,
+    "load": 0.202,
+    "t": 1796572893.851275,
     "tps": null
    },
    "recent": [
@@ -836,10 +877,10 @@
      "cofl_delay": null,
      "cofl_ping": null,
      "cpu": null,
-     "hypixel": 0.4,
+     "hypixel": 0.5,
      "lag": 3.0,
-     "load": 0.077,
-     "t": 1796568772.2248428,
+     "load": 0.202,
+     "t": 1796572893.8467116,
      "tps": 19.9
     },
     {
@@ -848,10 +889,10 @@
      "cofl_delay": null,
      "cofl_ping": null,
      "cpu": 0.0,
-     "hypixel": 0.3,
+     "hypixel": 0.4,
      "lag": null,
-     "load": 0.077,
-     "t": 1796568772.2285914,
+     "load": 0.202,
+     "t": 1796572893.851275,
      "tps": null
     }
    ],
@@ -859,7 +900,7 @@
     "areas": {
      "client": {
       "status": "good",
-      "text": "This machine keeps up easily. (TPM's timers run 3 ms late, TPM uses 0% of a CPU core, load 0.08 per core)",
+      "text": "This machine keeps up easily. (TPM's timers run 3 ms late, TPM uses 0% of a CPU core, load 0.20 per core)",
       "value": "3 ms"
      },
      "coflnet": {
@@ -898,7 +939,7 @@
      "worth": 91500000
     }
    ],
-   "at": 1796568720,
+   "at": 1796572860,
    "days": [
     {
      "bought": 0,
@@ -945,15 +986,15 @@
    ],
    "line": [
     {
-     "t": 1796567460,
+     "t": 1796571540,
      "v": 87150000
     },
     {
-     "t": 1796568060,
+     "t": 1796572140,
      "v": 89650000
     },
     {
-     "t": 1796568720,
+     "t": 1796572860,
      "v": 91470000
     }
    ],
@@ -986,7 +1027,7 @@
    "v": 1
   },
   "/api/screen": {
-   "at": 1796566972,
+   "at": 1796571093,
    "auto": true,
    "bar": "§c2,345/2,345❤     §a1,050§a❈ Defense     §b1,200/1,200✎ Mana",
    "chat": [
@@ -997,7 +1038,7 @@
    "food": 20.0,
    "health": 20.0,
    "held": 0,
-   "id": "1796566972a",
+   "id": "1796571093a",
    "inventory": [
     {
      "color": "f",
@@ -1095,7 +1136,7 @@
   "/api/screens": {
    "every": 0,
    "newest": {
-    "at": 1796568772,
+    "at": 1796572893,
     "auto": false,
     "bar": "§c2,345/2,345❤     §a1,050§a❈ Defense     §b1,200/1,200✎ Mana",
     "chat": [
@@ -1106,7 +1147,7 @@
     "food": 20.0,
     "health": 20.0,
     "held": 0,
-    "id": "1796568772m",
+    "id": "1796572893m",
     "inventory": [
      {
       "color": "f",
@@ -1204,19 +1245,19 @@
    "online": true,
    "shots": [
     {
-     "at": 1796568772,
+     "at": 1796572893,
      "auto": false,
-     "id": "1796568772m"
+     "id": "1796572893m"
     },
     {
-     "at": 1796567872,
+     "at": 1796571993,
      "auto": true,
-     "id": "1796567872a"
+     "id": "1796571993a"
     },
     {
-     "at": 1796566972,
+     "at": 1796571093,
      "auto": true,
-     "id": "1796566972a"
+     "id": "1796571093a"
     }
    ]
   },
@@ -1224,7 +1265,7 @@
    "authenticated": true,
    "passkey": false,
    "password_set": true,
-   "version": "2.23.0"
+   "version": "2.24.0"
   },
   "/api/settings": {
    "fields": [
@@ -1372,7 +1413,7 @@
    "problems": []
   },
   "/api/state": {
-   "assets": "27e06ead3d83dd12",
+   "assets": "a4ad4250487a2560",
    "download": null,
    "host": "tpm-server",
    "instance": "main",
@@ -1394,8 +1435,8 @@
      "detail": "",
      "flip": {
       "flipping": true,
-      "measured": 1200.2,
-      "per_hour": 12964816,
+      "measured": 1200.8,
+      "per_hour": 12958118,
       "profit": 4322384,
       "seconds": 1900.0
      },
@@ -1422,7 +1463,7 @@
       "total": 91472384
      },
      "next_restart_at": null,
-     "online_since": 1796568772.212209,
+     "online_since": 1796572893.8210766,
      "outdated": null,
      "paused": false,
      "paused_until": null,
@@ -1669,7 +1710,7 @@
       "paid": 900000,
       "price": 1200000,
       "real": 264000,
-      "t": 1796568772.215568,
+      "t": 1796572893.8246331,
       "tag": "TERMINATOR",
       "who": "Notch"
      },
@@ -1679,7 +1720,7 @@
       "kind": "bought",
       "price": 900000000,
       "profit": 250000000,
-      "t": 1796568772.2142668,
+      "t": 1796572893.8230734,
       "tag": "HYPERION",
       "target": 1200000000,
       "who": "Notch"
@@ -1718,7 +1759,7 @@
     },
     "cofl_settings": {
      "account": "Notch",
-     "at": 1796568772,
+     "at": 1796572893,
      "blacklist": 250,
      "main": {
       "finders": "Sniper, Sniper (median)",
@@ -1757,7 +1798,7 @@
     "login": null,
     "money": {
      "accounts": 1,
-     "at": 1796568772,
+     "at": 1796572893,
      "bid_coins": 0,
      "bids": 0,
      "bids_count": 0,
@@ -1786,27 +1827,27 @@
     },
     "next_restart_at": null,
     "notifications": false,
-    "now": 1796568772.2366152,
+    "now": 1796572893.8605177,
     "ok": true,
-    "online_since": 1796568772.212209,
+    "online_since": 1796572893.8210766,
     "outdated": null,
     "paused": false,
     "paused_until": null,
-    "pid": 300587,
+    "pid": 328176,
     "problems": [],
     "restart_every": 0.0,
     "resume_at": null,
-    "run_started": 1796568772.0870013,
-    "started_at": 1796568772.072841,
+    "run_started": 1796572893.6891425,
+    "started_at": 1796572893.6729088,
     "state": "online",
-    "state_since": 1796568772.212215,
+    "state_since": 1796572893.8212385,
     "stats": {
      "crashes": 0,
      "kicks": 0,
      "planned_restarts": 0,
      "starts": 1
     },
-    "tpm_pid": 300635,
+    "tpm_pid": 328189,
     "tpm_version": "0.0.1",
     "tunnel": {
      "error": "",
@@ -1818,26 +1859,26 @@
     "update": {
      "available": false,
      "check_error": "",
-     "checked_at": 1796568772.1323662,
+     "checked_at": 1796572893.7301073,
      "command": "curl -fsSL https://raw.githubusercontent.com/nijasc/TPM-Scheduler/main/update.sh | sudo bash",
-     "current": "2.23.0",
+     "current": "2.24.0",
      "error": "",
      "latest": "",
      "mode": "helper",
      "state": "idle",
      "updated": null
     },
-    "version": "2.23.0",
+    "version": "2.24.0",
     "web": {
      "bind": "127.0.0.1",
      "enabled": true,
      "error": "",
      "listening": true,
      "password_set": true,
-     "port": 58265
+     "port": 51877
     }
    },
-   "time": 1796568772.2375062,
+   "time": 1796572893.8614056,
    "totals": null,
    "tunnel": {
     "error": "",
@@ -1846,7 +1887,7 @@
     "state": "off",
     "url": ""
    },
-   "version": "2.23.0"
+   "version": "2.24.0"
   },
   "/api/tpm-config": {
    "exists": true,
@@ -1869,7 +1910,7 @@
    "domain_ready": false,
    "hostname": "",
    "mode": "off",
-   "port": 58265,
+   "port": 51877,
    "status": {
     "error": "",
     "mode": "off",
@@ -1883,7 +1924,7 @@
    "history": [
     {
      "date": "2026-12-05",
-     "page": "https://github.com/nijasc/TPM-Scheduler/releases/tag/v2.23.0",
+     "page": "https://github.com/nijasc/TPM-Scheduler/releases/tag/v2.24.0",
      "sections": [
       {
        "items": [
@@ -1892,7 +1933,7 @@
        "title": "Features"
       }
      ],
-     "version": "2.23.0"
+     "version": "2.24.0"
     }
    ],
    "how_to": "",
@@ -1902,9 +1943,9 @@
    "status": {
     "available": false,
     "check_error": "",
-    "checked_at": 1796568772.1323662,
+    "checked_at": 1796572893.7301073,
     "command": "curl -fsSL https://raw.githubusercontent.com/nijasc/TPM-Scheduler/main/update.sh | sudo bash",
-    "current": "2.23.0",
+    "current": "2.24.0",
     "error": "",
     "latest": "",
     "mode": "helper",
@@ -1920,21 +1961,21 @@
      "auctions": 4150000,
      "inventory": 880000000,
      "purse": 83000000,
-     "t": 1796567472,
+     "t": 1796571593,
      "total": 87150000
     },
     {
      "auctions": 4150000,
      "inventory": 880000000,
      "purse": 85500000,
-     "t": 1796568072,
+     "t": 1796572193,
      "total": 89650000
     },
     {
      "auctions": 4150000,
      "inventory": 880000000,
      "purse": 87322384,
-     "t": 1796568772,
+     "t": 1796572893,
      "total": 91472384
     }
    ]
@@ -2018,88 +2059,88 @@
   },
   "/api/flipping": {
    "end": {
-    "t": 1796568773,
+    "t": 1796572895,
     "total": 91472384
    },
    "flipping": true,
-   "measured": 1200.4,
-   "now": 1796568773.4267879,
-   "per_hour": 12962874,
+   "measured": 1200.0,
+   "now": 1796572895.0387094,
+   "per_hour": 12967076,
    "points": [
     {
-     "t": 1796567473,
+     "t": 1796571595,
      "total": 87150000
     },
     {
-     "t": 1796568073,
+     "t": 1796572195,
      "total": 89650000
     },
     {
-     "t": 1796568773,
+     "t": 1796572895,
      "total": 91472384
     }
    ],
    "profit": 4322384,
-   "seconds": 1900.1,
+   "seconds": 1900.0,
    "since": 1796511600.0,
    "span": "today",
    "start": {
-    "t": 1796567473,
+    "t": 1796571595,
     "total": 87150000
    }
   },
   "/api/flipping?instance=all": {
    "end": {
-    "t": 1796568773,
+    "t": 1796572895,
     "total": 91472384
    },
    "flipping": true,
-   "measured": 1200.4,
-   "now": 1796568773.5151718,
-   "per_hour": 12962874,
+   "measured": 1200.0,
+   "now": 1796572895.1488197,
+   "per_hour": 12967076,
    "points": [
     {
-     "t": 1796567473,
+     "t": 1796571595,
      "total": 87150000
     },
     {
-     "t": 1796568073,
+     "t": 1796572195,
      "total": 89650000
     },
     {
-     "t": 1796568773,
+     "t": 1796572895,
      "total": 91472384
     }
    ],
    "profit": 4322384,
-   "seconds": 1900.1,
+   "seconds": 1900.2,
    "since": 1796511600.0,
    "span": "today",
    "start": {
-    "t": 1796567473,
+    "t": 1796571595,
     "total": 87150000
    }
   },
   "/api/flipping?instance=main": {
    "end": {
-    "t": 1796568773,
+    "t": 1796572895,
     "total": 91472384
    },
    "flipping": true,
-   "measured": 1200.4,
-   "now": 1796568773.4692843,
-   "per_hour": 12962874,
+   "measured": 1200.0,
+   "now": 1796572895.092539,
+   "per_hour": 12967076,
    "points": [
     {
-     "t": 1796567473,
+     "t": 1796571595,
      "total": 87150000
     },
     {
-     "t": 1796568073,
+     "t": 1796572195,
      "total": 89650000
     },
     {
-     "t": 1796568773,
+     "t": 1796572895,
      "total": 91472384
     }
    ],
@@ -2108,7 +2149,7 @@
    "since": 1796511600.0,
    "span": "today",
    "start": {
-    "t": 1796567473,
+    "t": 1796571595,
     "total": 87150000
    }
   },
@@ -2116,7 +2157,7 @@
    "end": null,
    "flipping": false,
    "measured": 0.0,
-   "now": 1796568773.4955623,
+   "now": 1796572895.1230435,
    "per_hour": null,
    "points": [],
    "profit": null,
@@ -2128,9 +2169,9 @@
   "/api/items": {
    "accounts": [
     {
-     "at": 1796568773,
+     "at": 1796572895,
      "auctions": {
-      "at": 1796568773,
+      "at": 1796572895,
       "items": [
        {
         "bin": true,
@@ -2139,7 +2180,7 @@
         "count": 1,
         "cut": 1212500,
         "cuts": 1,
-        "ends": 1796572373,
+        "ends": 1796576495,
         "hold": "",
         "icon": "HYPERION",
         "key": "dddd1111",
@@ -2147,7 +2188,7 @@
         "name": "Hyperion",
         "paid": 1000000,
         "price": 1250000,
-        "since": 1796561573,
+        "since": 1796565695,
         "slot": 10,
         "status": "active",
         "tag": "HYPERION",
@@ -2199,7 +2240,7 @@
      },
      "bids": null,
      "cofl": {
-      "at": 1796568773,
+      "at": 1796572895,
       "blacklist": {
        "count": 250,
        "items": [
@@ -2248,7 +2289,7 @@
      "hold": false,
      "instance": "main",
      "inventory": {
-      "at": 1796568773,
+      "at": 1796572895,
       "items": [
        {
         "bought": false,
@@ -2319,7 +2360,7 @@
      "live": true,
      "name": "Notch",
      "note": {
-      "at": 1796568773,
+      "at": 1796572895,
       "ok": true,
       "text": "Looked at the auction house: 3 auctions."
      },
@@ -2355,7 +2396,7 @@
      }
     }
    ],
-   "now": 1796568773.4215503,
+   "now": 1796572895.0323532,
    "running": true,
    "totals": {
     "accounts": 1,
@@ -2381,9 +2422,9 @@
   "/api/items?instance=all": {
    "accounts": [
     {
-     "at": 1796568773,
+     "at": 1796572895,
      "auctions": {
-      "at": 1796568773,
+      "at": 1796572895,
       "items": [
        {
         "bin": true,
@@ -2392,7 +2433,7 @@
         "count": 1,
         "cut": 1212500,
         "cuts": 1,
-        "ends": 1796572373,
+        "ends": 1796576495,
         "hold": "",
         "icon": "HYPERION",
         "key": "dddd1111",
@@ -2400,7 +2441,7 @@
         "name": "Hyperion",
         "paid": 1000000,
         "price": 1250000,
-        "since": 1796561573,
+        "since": 1796565695,
         "slot": 10,
         "status": "active",
         "tag": "HYPERION",
@@ -2452,7 +2493,7 @@
      },
      "bids": null,
      "cofl": {
-      "at": 1796568773,
+      "at": 1796572895,
       "blacklist": {
        "count": 250,
        "items": [
@@ -2501,7 +2542,7 @@
      "hold": false,
      "instance": "main",
      "inventory": {
-      "at": 1796568773,
+      "at": 1796572895,
       "items": [
        {
         "bought": false,
@@ -2572,7 +2613,7 @@
      "live": true,
      "name": "Notch",
      "note": {
-      "at": 1796568773,
+      "at": 1796572895,
       "ok": true,
       "text": "Looked at the auction house: 3 auctions."
      },
@@ -2608,7 +2649,7 @@
      }
     }
    ],
-   "now": 1796568773.5095258,
+   "now": 1796572895.142315,
    "running": true,
    "totals": {
     "accounts": 1,
@@ -2634,9 +2675,9 @@
   "/api/items?instance=main": {
    "accounts": [
     {
-     "at": 1796568773,
+     "at": 1796572895,
      "auctions": {
-      "at": 1796568773,
+      "at": 1796572895,
       "items": [
        {
         "bin": true,
@@ -2645,7 +2686,7 @@
         "count": 1,
         "cut": 1212500,
         "cuts": 1,
-        "ends": 1796572373,
+        "ends": 1796576495,
         "hold": "",
         "icon": "HYPERION",
         "key": "dddd1111",
@@ -2653,7 +2694,7 @@
         "name": "Hyperion",
         "paid": 1000000,
         "price": 1250000,
-        "since": 1796561573,
+        "since": 1796565695,
         "slot": 10,
         "status": "active",
         "tag": "HYPERION",
@@ -2705,7 +2746,7 @@
      },
      "bids": null,
      "cofl": {
-      "at": 1796568773,
+      "at": 1796572895,
       "blacklist": {
        "count": 250,
        "items": [
@@ -2754,7 +2795,7 @@
      "hold": false,
      "instance": "main",
      "inventory": {
-      "at": 1796568773,
+      "at": 1796572895,
       "items": [
        {
         "bought": false,
@@ -2825,7 +2866,7 @@
      "live": true,
      "name": "Notch",
      "note": {
-      "at": 1796568773,
+      "at": 1796572895,
       "ok": true,
       "text": "Looked at the auction house: 3 auctions."
      },
@@ -2861,7 +2902,7 @@
      }
     }
    ],
-   "now": 1796568773.461886,
+   "now": 1796572895.085462,
    "running": true,
    "totals": {
     "accounts": 1,
@@ -2886,7 +2927,7 @@
   },
   "/api/items?instance=steve": {
    "accounts": [],
-   "now": 1796568773.489697,
+   "now": 1796572895.1165543,
    "running": true,
    "totals": {
     "accounts": 0,
@@ -3044,6 +3085,129 @@
     "purse": 87322384
    }
   },
+  "/api/menus": {
+   "files": 0,
+   "menus": [],
+   "online": true,
+   "recording": false,
+   "seconds_left": 0,
+   "wanted": [
+    {
+     "seen": false,
+     "title": "Auction House"
+    },
+    {
+     "seen": false,
+     "title": "Manage Auctions"
+    },
+    {
+     "seen": false,
+     "title": "Create BIN Auction"
+    },
+    {
+     "seen": false,
+     "title": "BIN Auction View"
+    },
+    {
+     "seen": false,
+     "title": "Confirm Purchase"
+    },
+    {
+     "seen": false,
+     "title": "Auction View"
+    },
+    {
+     "seen": false,
+     "title": "Your Bids"
+    },
+    {
+     "seen": false,
+     "title": "SkyBlock Menu"
+    }
+   ]
+  },
+  "/api/menus?instance=main": {
+   "files": 0,
+   "menus": [],
+   "online": true,
+   "recording": false,
+   "seconds_left": 0,
+   "wanted": [
+    {
+     "seen": false,
+     "title": "Auction House"
+    },
+    {
+     "seen": false,
+     "title": "Manage Auctions"
+    },
+    {
+     "seen": false,
+     "title": "Create BIN Auction"
+    },
+    {
+     "seen": false,
+     "title": "BIN Auction View"
+    },
+    {
+     "seen": false,
+     "title": "Confirm Purchase"
+    },
+    {
+     "seen": false,
+     "title": "Auction View"
+    },
+    {
+     "seen": false,
+     "title": "Your Bids"
+    },
+    {
+     "seen": false,
+     "title": "SkyBlock Menu"
+    }
+   ]
+  },
+  "/api/menus?instance=steve": {
+   "files": 0,
+   "menus": [],
+   "online": false,
+   "recording": false,
+   "seconds_left": 0,
+   "wanted": [
+    {
+     "seen": false,
+     "title": "Auction House"
+    },
+    {
+     "seen": false,
+     "title": "Manage Auctions"
+    },
+    {
+     "seen": false,
+     "title": "Create BIN Auction"
+    },
+    {
+     "seen": false,
+     "title": "BIN Auction View"
+    },
+    {
+     "seen": false,
+     "title": "Confirm Purchase"
+    },
+    {
+     "seen": false,
+     "title": "Auction View"
+    },
+    {
+     "seen": false,
+     "title": "Your Bids"
+    },
+    {
+     "seen": false,
+     "title": "SkyBlock Menu"
+    }
+   ]
+  },
   "/api/network": {
    "day": [],
    "enabled": true,
@@ -3060,8 +3224,8 @@
     "cpu": 0.0,
     "hypixel": 0.4,
     "lag": null,
-    "load": 0.071,
-    "t": 1796568773.408893,
+    "load": 0.202,
+    "t": 1796572895.0178747,
     "tps": null
    },
    "recent": [
@@ -3071,10 +3235,10 @@
      "cofl_delay": null,
      "cofl_ping": null,
      "cpu": null,
-     "hypixel": 0.4,
+     "hypixel": 0.5,
      "lag": 3.0,
-     "load": 0.071,
-     "t": 1796568773.405036,
+     "load": 0.202,
+     "t": 1796572895.013305,
      "tps": 19.9
     },
     {
@@ -3085,8 +3249,8 @@
      "cpu": 0.0,
      "hypixel": 0.4,
      "lag": null,
-     "load": 0.071,
-     "t": 1796568773.408893,
+     "load": 0.202,
+     "t": 1796572895.0178747,
      "tps": null
     }
    ],
@@ -3094,7 +3258,7 @@
     "areas": {
      "client": {
       "status": "good",
-      "text": "This machine keeps up easily. (TPM's timers run 3 ms late, TPM uses 0% of a CPU core, load 0.07 per core)",
+      "text": "This machine keeps up easily. (TPM's timers run 3 ms late, TPM uses 0% of a CPU core, load 0.20 per core)",
       "value": "3 ms"
      },
      "coflnet": {
@@ -3133,8 +3297,8 @@
     "cpu": 0.0,
     "hypixel": 0.4,
     "lag": null,
-    "load": 0.071,
-    "t": 1796568773.408893,
+    "load": 0.202,
+    "t": 1796572895.0178747,
     "tps": null
    },
    "recent": [
@@ -3144,10 +3308,10 @@
      "cofl_delay": null,
      "cofl_ping": null,
      "cpu": null,
-     "hypixel": 0.4,
+     "hypixel": 0.5,
      "lag": 3.0,
-     "load": 0.071,
-     "t": 1796568773.405036,
+     "load": 0.202,
+     "t": 1796572895.013305,
      "tps": 19.9
     },
     {
@@ -3158,8 +3322,8 @@
      "cpu": 0.0,
      "hypixel": 0.4,
      "lag": null,
-     "load": 0.071,
-     "t": 1796568773.408893,
+     "load": 0.202,
+     "t": 1796572895.0178747,
      "tps": null
     }
    ],
@@ -3167,7 +3331,7 @@
     "areas": {
      "client": {
       "status": "good",
-      "text": "This machine keeps up easily. (TPM's timers run 3 ms late, TPM uses 0% of a CPU core, load 0.07 per core)",
+      "text": "This machine keeps up easily. (TPM's timers run 3 ms late, TPM uses 0% of a CPU core, load 0.20 per core)",
       "value": "3 ms"
      },
      "coflnet": {
@@ -3252,7 +3416,7 @@
      "worth": null
     }
    ],
-   "at": 1796568720,
+   "at": 1796572860,
    "days": [
     {
      "bought": 0,
@@ -3299,15 +3463,15 @@
    ],
    "line": [
     {
-     "t": 1796567460,
+     "t": 1796571540,
      "v": 87150000
     },
     {
-     "t": 1796568060,
+     "t": 1796572140,
      "v": 89650000
     },
     {
-     "t": 1796568720,
+     "t": 1796572860,
      "v": 91470000
     }
    ],
@@ -3342,7 +3506,7 @@
   "/api/screens": {
    "every": 0,
    "newest": {
-    "at": 1796568773,
+    "at": 1796572895,
     "auto": false,
     "bar": "§c2,345/2,345❤     §a1,050§a❈ Defense     §b1,200/1,200✎ Mana",
     "chat": [
@@ -3353,7 +3517,7 @@
     "food": 20.0,
     "health": 20.0,
     "held": 0,
-    "id": "1796568773m",
+    "id": "1796572895m",
     "inventory": [
      {
       "color": "f",
@@ -3451,26 +3615,26 @@
    "online": true,
    "shots": [
     {
-     "at": 1796568773,
+     "at": 1796572895,
      "auto": false,
-     "id": "1796568773m"
+     "id": "1796572895m"
     },
     {
-     "at": 1796567873,
+     "at": 1796571995,
      "auto": true,
-     "id": "1796567873a"
+     "id": "1796571995a"
     },
     {
-     "at": 1796566973,
+     "at": 1796571095,
      "auto": true,
-     "id": "1796566973a"
+     "id": "1796571095a"
     }
    ]
   },
   "/api/screens?instance=main": {
    "every": 0,
    "newest": {
-    "at": 1796568773,
+    "at": 1796572895,
     "auto": false,
     "bar": "§c2,345/2,345❤     §a1,050§a❈ Defense     §b1,200/1,200✎ Mana",
     "chat": [
@@ -3481,7 +3645,7 @@
     "food": 20.0,
     "health": 20.0,
     "held": 0,
-    "id": "1796568773m",
+    "id": "1796572895m",
     "inventory": [
      {
       "color": "f",
@@ -3579,19 +3743,19 @@
    "online": true,
    "shots": [
     {
-     "at": 1796568773,
+     "at": 1796572895,
      "auto": false,
-     "id": "1796568773m"
+     "id": "1796572895m"
     },
     {
-     "at": 1796567873,
+     "at": 1796571995,
      "auto": true,
-     "id": "1796567873a"
+     "id": "1796571995a"
     },
     {
-     "at": 1796566973,
+     "at": 1796571095,
      "auto": true,
-     "id": "1796566973a"
+     "id": "1796571095a"
     }
    ]
   },
@@ -3605,7 +3769,7 @@
    "authenticated": true,
    "passkey": false,
    "password_set": true,
-   "version": "2.23.0"
+   "version": "2.24.0"
   },
   "/api/settings": {
    "fields": [
@@ -3753,7 +3917,7 @@
    "problems": []
   },
   "/api/state": {
-   "assets": "27e06ead3d83dd12",
+   "assets": "a4ad4250487a2560",
    "download": null,
    "host": "tpm-server",
    "instance": "main",
@@ -3775,8 +3939,8 @@
      "detail": "",
      "flip": {
       "flipping": true,
-      "measured": 1200.4,
-      "per_hour": 12962874,
+      "measured": 1200.0,
+      "per_hour": 12967076,
       "profit": 4322384,
       "seconds": 1900.0
      },
@@ -3803,7 +3967,7 @@
       "total": 91472384
      },
      "next_restart_at": null,
-     "online_since": 1796568773.368952,
+     "online_since": 1796572894.9975293,
      "outdated": null,
      "paused": false,
      "paused_until": null,
@@ -3865,7 +4029,7 @@
      "locations": [],
      "login": {
       "code": "ABCD1234",
-      "expires_at": 1796569673.3760755,
+      "expires_at": 1796573795.0011723,
       "url": "https://www.microsoft.com/link"
      },
      "money": null,
@@ -4117,7 +4281,7 @@
       "paid": 900000,
       "price": 1200000,
       "real": 264000,
-      "t": 1796568773.3719382,
+      "t": 1796572895.0007002,
       "tag": "TERMINATOR",
       "who": "Notch"
      },
@@ -4127,7 +4291,7 @@
       "kind": "bought",
       "price": 900000000,
       "profit": 250000000,
-      "t": 1796568773.3707964,
+      "t": 1796572894.9994233,
       "tag": "HYPERION",
       "target": 1200000000,
       "who": "Notch"
@@ -4166,7 +4330,7 @@
     },
     "cofl_settings": {
      "account": "Notch",
-     "at": 1796568773,
+     "at": 1796572895,
      "blacklist": 250,
      "main": {
       "finders": "Sniper, Sniper (median)",
@@ -4205,7 +4369,7 @@
     "login": null,
     "money": {
      "accounts": 1,
-     "at": 1796568773,
+     "at": 1796572895,
      "bid_coins": 0,
      "bids": 0,
      "bids_count": 0,
@@ -4234,27 +4398,27 @@
     },
     "next_restart_at": null,
     "notifications": false,
-    "now": 1796568773.4172773,
+    "now": 1796572895.0276,
     "ok": true,
-    "online_since": 1796568773.368952,
+    "online_since": 1796572894.9975293,
     "outdated": null,
     "paused": false,
     "paused_until": null,
-    "pid": 300587,
+    "pid": 328176,
     "problems": [],
     "restart_every": 0.0,
     "resume_at": null,
-    "run_started": 1796568773.259233,
-    "started_at": 1796568773.2344217,
+    "run_started": 1796572894.8619454,
+    "started_at": 1796572894.842728,
     "state": "online",
-    "state_since": 1796568773.3689585,
+    "state_since": 1796572894.9976912,
     "stats": {
      "crashes": 0,
      "kicks": 0,
      "planned_restarts": 0,
      "starts": 1
     },
-    "tpm_pid": 300645,
+    "tpm_pid": 328199,
     "tpm_version": "0.0.1",
     "tunnel": {
      "error": "",
@@ -4266,26 +4430,26 @@
     "update": {
      "available": false,
      "check_error": "",
-     "checked_at": 1796568773.2937505,
+     "checked_at": 1796572894.901146,
      "command": "curl -fsSL https://raw.githubusercontent.com/nijasc/TPM-Scheduler/main/update.sh | sudo bash",
-     "current": "2.23.0",
+     "current": "2.24.0",
      "error": "",
      "latest": "",
      "mode": "helper",
      "state": "idle",
      "updated": null
     },
-    "version": "2.23.0",
+    "version": "2.24.0",
     "web": {
      "bind": "127.0.0.1",
      "enabled": true,
      "error": "",
      "listening": true,
      "password_set": true,
-     "port": 35425
+     "port": 39493
     }
    },
-   "time": 1796568773.4184299,
+   "time": 1796572895.0287664,
    "totals": {
     "counts": {
      "crashes": 0,
@@ -4295,7 +4459,7 @@
     },
     "money": {
      "accounts": 1,
-     "at": 1796568773,
+     "at": 1796572895,
      "bid_coins": 0,
      "bids": 0,
      "bids_count": 0,
@@ -4487,7 +4651,7 @@
        "paid": 900000,
        "price": 1200000,
        "real": 264000,
-       "t": 1796568773.3719382,
+       "t": 1796572895.0007002,
        "tag": "TERMINATOR",
        "who": "Notch"
       },
@@ -4498,7 +4662,7 @@
        "kind": "bought",
        "price": 900000000,
        "profit": 250000000,
-       "t": 1796568773.3707964,
+       "t": 1796572894.9994233,
        "tag": "HYPERION",
        "target": 1200000000,
        "who": "Notch"
@@ -4531,10 +4695,10 @@
     "state": "off",
     "url": ""
    },
-   "version": "2.23.0"
+   "version": "2.24.0"
   },
   "/api/state?instance=main": {
-   "assets": "27e06ead3d83dd12",
+   "assets": "a4ad4250487a2560",
    "download": null,
    "host": "tpm-server",
    "instance": "main",
@@ -4556,8 +4720,8 @@
      "detail": "",
      "flip": {
       "flipping": true,
-      "measured": 1200.4,
-      "per_hour": 12962874,
+      "measured": 1200.0,
+      "per_hour": 12967076,
       "profit": 4322384,
       "seconds": 1900.1
      },
@@ -4584,7 +4748,7 @@
       "total": 91472384
      },
      "next_restart_at": null,
-     "online_since": 1796568773.368952,
+     "online_since": 1796572894.9975293,
      "outdated": null,
      "paused": false,
      "paused_until": null,
@@ -4646,7 +4810,7 @@
      "locations": [],
      "login": {
       "code": "ABCD1234",
-      "expires_at": 1796569673.3760755,
+      "expires_at": 1796573795.0011723,
       "url": "https://www.microsoft.com/link"
      },
      "money": null,
@@ -4898,7 +5062,7 @@
       "paid": 900000,
       "price": 1200000,
       "real": 264000,
-      "t": 1796568773.3719382,
+      "t": 1796572895.0007002,
       "tag": "TERMINATOR",
       "who": "Notch"
      },
@@ -4908,7 +5072,7 @@
       "kind": "bought",
       "price": 900000000,
       "profit": 250000000,
-      "t": 1796568773.3707964,
+      "t": 1796572894.9994233,
       "tag": "HYPERION",
       "target": 1200000000,
       "who": "Notch"
@@ -4947,7 +5111,7 @@
     },
     "cofl_settings": {
      "account": "Notch",
-     "at": 1796568773,
+     "at": 1796572895,
      "blacklist": 250,
      "main": {
       "finders": "Sniper, Sniper (median)",
@@ -4986,7 +5150,7 @@
     "login": null,
     "money": {
      "accounts": 1,
-     "at": 1796568773,
+     "at": 1796572895,
      "bid_coins": 0,
      "bids": 0,
      "bids_count": 0,
@@ -5015,27 +5179,27 @@
     },
     "next_restart_at": null,
     "notifications": false,
-    "now": 1796568773.4576795,
+    "now": 1796572895.081413,
     "ok": true,
-    "online_since": 1796568773.368952,
+    "online_since": 1796572894.9975293,
     "outdated": null,
     "paused": false,
     "paused_until": null,
-    "pid": 300587,
+    "pid": 328176,
     "problems": [],
     "restart_every": 0.0,
     "resume_at": null,
-    "run_started": 1796568773.259233,
-    "started_at": 1796568773.2344217,
+    "run_started": 1796572894.8619454,
+    "started_at": 1796572894.842728,
     "state": "online",
-    "state_since": 1796568773.3689585,
+    "state_since": 1796572894.9976912,
     "stats": {
      "crashes": 0,
      "kicks": 0,
      "planned_restarts": 0,
      "starts": 1
     },
-    "tpm_pid": 300645,
+    "tpm_pid": 328199,
     "tpm_version": "0.0.1",
     "tunnel": {
      "error": "",
@@ -5047,26 +5211,26 @@
     "update": {
      "available": false,
      "check_error": "",
-     "checked_at": 1796568773.2937505,
+     "checked_at": 1796572894.901146,
      "command": "curl -fsSL https://raw.githubusercontent.com/nijasc/TPM-Scheduler/main/update.sh | sudo bash",
-     "current": "2.23.0",
+     "current": "2.24.0",
      "error": "",
      "latest": "",
      "mode": "helper",
      "state": "idle",
      "updated": null
     },
-    "version": "2.23.0",
+    "version": "2.24.0",
     "web": {
      "bind": "127.0.0.1",
      "enabled": true,
      "error": "",
      "listening": true,
      "password_set": true,
-     "port": 35425
+     "port": 39493
     }
    },
-   "time": 1796568773.4583757,
+   "time": 1796572895.0821097,
    "totals": {
     "counts": {
      "crashes": 0,
@@ -5076,7 +5240,7 @@
     },
     "money": {
      "accounts": 1,
-     "at": 1796568773,
+     "at": 1796572895,
      "bid_coins": 0,
      "bids": 0,
      "bids_count": 0,
@@ -5268,7 +5432,7 @@
        "paid": 900000,
        "price": 1200000,
        "real": 264000,
-       "t": 1796568773.3719382,
+       "t": 1796572895.0007002,
        "tag": "TERMINATOR",
        "who": "Notch"
       },
@@ -5279,7 +5443,7 @@
        "kind": "bought",
        "price": 900000000,
        "profit": 250000000,
-       "t": 1796568773.3707964,
+       "t": 1796572894.9994233,
        "tag": "HYPERION",
        "target": 1200000000,
        "who": "Notch"
@@ -5312,10 +5476,10 @@
     "state": "off",
     "url": ""
    },
-   "version": "2.23.0"
+   "version": "2.24.0"
   },
   "/api/state?instance=steve": {
-   "assets": "27e06ead3d83dd12",
+   "assets": "a4ad4250487a2560",
    "download": null,
    "host": "tpm-server",
    "instance": "steve",
@@ -5337,8 +5501,8 @@
      "detail": "",
      "flip": {
       "flipping": true,
-      "measured": 1200.4,
-      "per_hour": 12962874,
+      "measured": 1200.0,
+      "per_hour": 12967076,
       "profit": 4322384,
       "seconds": 1900.1
      },
@@ -5365,7 +5529,7 @@
       "total": 91472384
      },
      "next_restart_at": null,
-     "online_since": 1796568773.368952,
+     "online_since": 1796572894.9975293,
      "outdated": null,
      "paused": false,
      "paused_until": null,
@@ -5427,7 +5591,7 @@
      "locations": [],
      "login": {
       "code": "ABCD1234",
-      "expires_at": 1796569673.3760755,
+      "expires_at": 1796573795.0011723,
       "url": "https://www.microsoft.com/link"
      },
      "money": null,
@@ -5719,33 +5883,33 @@
     "logged_in": [],
     "login": {
      "code": "ABCD1234",
-     "expires_at": 1796569673.3760755,
+     "expires_at": 1796573795.0011723,
      "url": "https://www.microsoft.com/link"
     },
     "money": null,
     "next_restart_at": null,
     "notifications": false,
-    "now": 1796568773.4860804,
+    "now": 1796572895.1117303,
     "ok": true,
     "online_since": null,
     "outdated": null,
     "paused": false,
     "paused_until": null,
-    "pid": 300587,
+    "pid": 328176,
     "problems": [],
     "restart_every": 0.0,
     "resume_at": null,
-    "run_started": 1796568773.2600415,
-    "started_at": 1796568773.2344217,
+    "run_started": 1796572894.8689654,
+    "started_at": 1796572894.842728,
     "state": "sign-in needed",
-    "state_since": 1796568773.376085,
+    "state_since": 1796572895.0011866,
     "stats": {
      "crashes": 0,
      "kicks": 0,
      "planned_restarts": 0,
      "starts": 1
     },
-    "tpm_pid": 300646,
+    "tpm_pid": 328200,
     "tpm_version": "0.0.1",
     "tunnel": {
      "error": "",
@@ -5757,26 +5921,26 @@
     "update": {
      "available": false,
      "check_error": "",
-     "checked_at": 1796568773.2937505,
+     "checked_at": 1796572894.901146,
      "command": "curl -fsSL https://raw.githubusercontent.com/nijasc/TPM-Scheduler/main/update.sh | sudo bash",
-     "current": "2.23.0",
+     "current": "2.24.0",
      "error": "",
      "latest": "",
      "mode": "helper",
      "state": "idle",
      "updated": null
     },
-    "version": "2.23.0",
+    "version": "2.24.0",
     "web": {
      "bind": "127.0.0.1",
      "enabled": true,
      "error": "",
      "listening": true,
      "password_set": true,
-     "port": 35425
+     "port": 39493
     }
    },
-   "time": 1796568773.4868288,
+   "time": 1796572895.1124735,
    "totals": {
     "counts": {
      "crashes": 0,
@@ -5786,7 +5950,7 @@
     },
     "money": {
      "accounts": 1,
-     "at": 1796568773,
+     "at": 1796572895,
      "bid_coins": 0,
      "bids": 0,
      "bids_count": 0,
@@ -5978,7 +6142,7 @@
        "paid": 900000,
        "price": 1200000,
        "real": 264000,
-       "t": 1796568773.3719382,
+       "t": 1796572895.0007002,
        "tag": "TERMINATOR",
        "who": "Notch"
       },
@@ -5989,7 +6153,7 @@
        "kind": "bought",
        "price": 900000000,
        "profit": 250000000,
-       "t": 1796568773.3707964,
+       "t": 1796572894.9994233,
        "tag": "HYPERION",
        "target": 1200000000,
        "who": "Notch"
@@ -6022,7 +6186,7 @@
     "state": "off",
     "url": ""
    },
-   "version": "2.23.0"
+   "version": "2.24.0"
   },
   "/api/tpm-config": {
    "exists": true,
@@ -6078,7 +6242,7 @@
    "domain_ready": false,
    "hostname": "",
    "mode": "off",
-   "port": 35425,
+   "port": 39493,
    "status": {
     "error": "",
     "mode": "off",
@@ -6092,7 +6256,7 @@
    "history": [
     {
      "date": "2026-12-05",
-     "page": "https://github.com/nijasc/TPM-Scheduler/releases/tag/v2.23.0",
+     "page": "https://github.com/nijasc/TPM-Scheduler/releases/tag/v2.24.0",
      "sections": [
       {
        "items": [
@@ -6101,7 +6265,7 @@
        "title": "Features"
       }
      ],
-     "version": "2.23.0"
+     "version": "2.24.0"
     }
    ],
    "how_to": "",
@@ -6111,9 +6275,9 @@
    "status": {
     "available": false,
     "check_error": "",
-    "checked_at": 1796568773.2937505,
+    "checked_at": 1796572894.901146,
     "command": "curl -fsSL https://raw.githubusercontent.com/nijasc/TPM-Scheduler/main/update.sh | sudo bash",
-    "current": "2.23.0",
+    "current": "2.24.0",
     "error": "",
     "latest": "",
     "mode": "helper",
@@ -6129,21 +6293,21 @@
      "auctions": 4150000,
      "inventory": 880000000,
      "purse": 83000000,
-     "t": 1796567473,
+     "t": 1796571595,
      "total": 87150000
     },
     {
      "auctions": 4150000,
      "inventory": 880000000,
      "purse": 85500000,
-     "t": 1796568073,
+     "t": 1796572195,
      "total": 89650000
     },
     {
      "auctions": 4150000,
      "inventory": 880000000,
      "purse": 87322384,
-     "t": 1796568773,
+     "t": 1796572895,
      "total": 91472384
     }
    ]
@@ -6156,21 +6320,21 @@
      "auctions": 4150000,
      "inventory": 880000000,
      "purse": 83000000,
-     "t": 1796567473,
+     "t": 1796571595,
      "total": 87150000
     },
     {
      "auctions": 4150000,
      "inventory": 880000000,
      "purse": 85500000,
-     "t": 1796568073,
+     "t": 1796572195,
      "total": 89650000
     },
     {
      "auctions": 4150000,
      "inventory": 880000000,
      "purse": 87322384,
-     "t": 1796568773,
+     "t": 1796572895,
      "total": 91472384
     }
    ]
@@ -6183,21 +6347,21 @@
      "auctions": 4150000,
      "inventory": 880000000,
      "purse": 83000000,
-     "t": 1796567473,
+     "t": 1796571595,
      "total": 87150000
     },
     {
      "auctions": 4150000,
      "inventory": 880000000,
      "purse": 85500000,
-     "t": 1796568073,
+     "t": 1796572195,
      "total": 89650000
     },
     {
      "auctions": 4150000,
      "inventory": 880000000,
      "purse": 87322384,
-     "t": 1796568773,
+     "t": 1796572895,
      "total": 91472384
     }
    ]

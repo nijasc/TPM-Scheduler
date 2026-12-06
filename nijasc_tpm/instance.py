@@ -43,7 +43,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable, Deque, Dict, List, Optional, Sequence, Set, Tuple
 
-from . import APP_NAME, accounts, detectors, flipclock, flow, licenses, liquidate, messages, netstat, panel, screens, tpmconfig, updater, upkeep, worth
+from . import APP_NAME, accounts, detectors, flipclock, flow, licenses, liquidate, menus, messages, netstat, panel, screens, tpmconfig, updater, upkeep, worth
 from .durations import format_duration
 from .fsutil import atomic_write, redact
 from .notifier import Notifier, Target
@@ -206,6 +206,7 @@ class Instance:
         self._shot_asked = -60.0
         self._new_session = ""          # a Coflnet session TPM wrote into its config after it was started
         self._upkeep_waiting: Optional[float] = None       # since when a step of the upkeep waits for a pause between flips
+        self._recording_until: Optional[float] = None      # until when TPM writes down the menus it opens (menus.py)
         # Where each account is, as its screen last said: name -> (the file's stamp, when it was written, the place).
         self._where: Dict[str, Tuple[int, int, Optional[Dict[str, str]]]] = {}
         self._subscribers: Set["asyncio.Queue[str]"] = set()
@@ -727,10 +728,40 @@ class Instance:
         """The upkeep's steps that keep failing for an account of this TPM (see upkeep.Rounds)."""
         return self.upkeep.troubles(time.time()) if self.settings["upkeep"] else []
 
+    # -- the game's menus, recorded for the checks (menus.py) -------------------
+
+    def menus_view(self) -> Dict[str, Any]:
+        """Which menus TPM has recorded, and whether it is recording right now."""
+        view = menus.listing(menus.folder_of(self.paths.saved_data))
+        left = max(0.0, self._recording_until - time.time()) if self._recording_until else 0.0
+        view.update(recording=left > 0, seconds_left=int(left), online=self.running and self.state == ONLINE)
+        return view
+
+    def menus_record(self, on: bool) -> None:
+        """Tell TPM to write down every menu it opens, or to stop. It stops by itself after
+        half an hour: writing a menu down takes a moment each time one opens, and nobody
+        remembers to switch such a thing off. Raises Refused when there is nobody to tell."""
+        if on and (not self.running or self.state != ONLINE):
+            raise Refused("%s is not online right now." % self.label)
+        told = False
+        for name in (self.logged_in or self._plain_names() or [""]):
+            told = self.write_input(self._for_account(name, "/nt record %s" % ("on" if on else "off")), limit=200) or told
+        if on and not told:
+            raise Refused("TPM is not running right now.")
+        self._recording_until = time.time() + menus.RECORD_FOR if on else None
+        self.log.info("recording the game's menus: %s", "on" if on else "off")
+
+    def _menus_tick(self) -> None:
+        if self._recording_until is not None and time.time() >= self._recording_until:
+            with contextlib.suppress(Refused):
+                self.menus_record(False)
+            self._recording_until = None
+
     async def _upkeep_loop(self) -> None:
         while True:
             await asyncio.sleep(self.upkeep_tick)
             try:
+                self._menus_tick()
                 self.upkeep_step()
             except Exception:
                 self.log.exception("the upkeep could not take its next step")
@@ -1252,6 +1283,7 @@ class Instance:
         self.net.reset_run()
         self._cofl_due, self._cofl_followups, self._cofl_fast_until = None, 0, 0.0
         self.upkeep.reset()             # a new TPM: its accounts get a first round (bids, claims, what was left lying)
+        self._recording_until = None    # ... and it records no menus unless it is told to again
         self._flip_said = {}
         self.clock.set(False)
 

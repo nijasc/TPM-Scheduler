@@ -119,8 +119,24 @@ class Recorder {
         this.folder = options.folder || path.join(process.pkg ? path.dirname(process.execPath) : __dirname, 'SavedData', 'menus');
         this.enabled = options.enabled === undefined ? config.recordMenus === true : Boolean(options.enabled);
         this.count = 0;
+        this.later = options.later === undefined ? 1500 : options.later;        // ms: see below
         this.onWindow = (window) => {
-            if (this.enabled) this.save(window);
+            if (!this.enabled) return;
+            // A flip is being bought: nothing is done in its way, and writing a menu down takes a
+            // moment. That menu is written down a moment later, as it is then (the window still
+            // holds what the server sent after it has closed).
+            let buying = false;
+            try {
+                buying = Boolean(this.state) && this.state.get() === 'buying';
+            } catch (e) {
+                buying = false;
+            }
+            if (!buying) {
+                this.save(window);
+                return;
+            }
+            const timer = setTimeout(() => this.save(window), this.later);
+            if (typeof timer.unref === 'function') timer.unref();
         };
         try {
             bot.on('windowOpen', this.onWindow);
