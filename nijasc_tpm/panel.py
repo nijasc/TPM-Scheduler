@@ -106,6 +106,10 @@ def _inventory(raw: Any) -> Optional[Dict[str, Any]]:
         item["value"] = _number(entry.get("value"), 1)
         # False while TPM has not asked Coflnet for this item's price yet (older TPMs do not say).
         item["priced"] = entry.get("priced") is not False
+        # An item the bot itself brought into the inventory (bought, claimed, taken back from
+        # the auction house) and has not listed yet, and what it cost where TPM knows that.
+        item["bought"] = entry.get("bought") is True
+        item["paid"] = _number(entry.get("paid"), 0) if item["bought"] else None
         item["key"] = "%d:%s" % (item["slot"], fingerprint(item)) if fingerprint(item) else ""
         items.append(item)
     return {"at": _time(raw.get("at")), "items": items}
@@ -264,10 +268,15 @@ def totals(view: Dict[str, Any]) -> Dict[str, Any]:
     sold       auctions that sold and wait to be collected
     expired    asking prices of expired auctions (the items are still the account's)
     inventory  Coflnet's prices of the items in the inventory that can be sold (shown, not summed)
-    total      purse and everything on the auction house: what there would be if all of it
-               sold as priced, and the coins that are bid (bid_coins). The inventory is not
-               part of it: what lies there is not on offer, and its price is Coflnet's guess
-               rather than something the bot asked for.
+    total      where the account's coins are: the purse, everything on the auction house (what
+               there would be if all of it sold as priced), the coins that are bid (bid_coins),
+               and what the bot bought and has not listed yet, at what it cost (stock). A coin
+               that leaves the purse for one of those is not lost, and must not look lost: the
+               worth over time, and every profit worked out from it, would dip with each
+               purchase otherwise. The rest of the inventory is not part of it: what lies there
+               is not on offer, and its price is Coflnet's guess rather than something paid.
+    stock      what the items cost that the bot itself brought into the inventory and has not
+               listed yet (TPM says which, and what it paid for them)
     bid_coins  the coins the account has put on auctions that are not claimed yet: they are
                out of the purse, and come back as coins or as the item. A bid that was beaten
                is left out: what was bid there is not what the menu shows.
@@ -300,8 +309,11 @@ def totals(view: Dict[str, Any]) -> Dict[str, Any]:
         "bids_count": len(bids),
         "bids_known": view.get("bids") is not None,
         "bid_coins": sum(item["price"] or 0 for item in bids if item["mine"] is not False),
+        "stock": sum(item["paid"] or 0 for item in inventory if item["bought"]),
+        "stock_count": sum(1 for item in inventory if item["bought"]),
     }
-    result["total"] = (result["purse"] or 0) + result["listed"] + result["sold"] + result["expired"] + result["bid_coins"]
+    result["total"] = ((result["purse"] or 0) + result["listed"] + result["sold"] + result["expired"]
+                       + result["bid_coins"] + result["stock"])
     return result
 
 
@@ -319,7 +331,7 @@ def overview(saved_data: Path, names: Sequence[str], now: Optional[float] = None
 
 
 SUMMED = ("listed", "listed_count", "sold", "sold_count", "expired", "expired_count",
-          "inventory", "inventory_count", "unpriced", "total", "bids", "bids_count", "bid_coins")
+          "inventory", "inventory_count", "unpriced", "total", "bids", "bids_count", "bid_coins", "stock", "stock_count")
 
 
 def merged(views: Sequence[Dict[str, Any]]) -> Dict[str, Any]:

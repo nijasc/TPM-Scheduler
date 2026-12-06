@@ -1146,11 +1146,16 @@
     // coins that are bid are out of the purse and not lost: they stand with what is on the auction house
     const bid = money.bid_coins || 0;
     if (bid) listed.push(fmt.coins(bid) + ' bid');
-    const there = money.listed + money.sold + money.expired + bid;
+    // ... and so is what the bot bought and has not listed yet: it counts at what it cost
+    const stock = money.stock || 0;
+    if (stock) listed.push(fmt.coins(stock) + ' bought, not listed yet');
+    const there = money.listed + money.sold + money.expired + bid + stock;
+    const plain = !bid && !stock;
     return h('div', { class: 'grid cols-3 tight' },
       statTile('Purse', 'wallet', coinsOrDash(money.purse), purseSub, money.purse === null ? null : fmt.int(money.purse) + ' coins'),
-      statTile('On auction', 'tag', fmt.coins(there), listed.join(' \u00b7 '), fmt.int(there) + ' coins' + (bid ? ': asked for the auctions, and bid on others' : ' asked')),
-      statTile('Total', 'coins', fmt.coins(money.total), bid ? 'purse + auctions + bids' : 'purse + auctions', fmt.int(money.total) + ' coins, if everything on the auction house sells as priced'));
+      statTile(plain ? 'On auction' : 'In flips', 'tag', fmt.coins(there), listed.join(' \u00b7 '),
+        fmt.int(there) + ' coins' + (plain ? ' asked' : ': asked for the auctions, bid on others, and paid for what is not listed yet')),
+      statTile('Total', 'coins', fmt.coins(money.total), plain ? 'purse + auctions' : 'purse + everything in flips', fmt.int(money.total) + ' coins, if everything on the auction house sells as priced'));
   }
 
   async function loadItems() {

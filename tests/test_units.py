@@ -1150,6 +1150,28 @@ class PanelTests(unittest.TestCase):
         merged = panel.merged([{"accounts": [view]}, {"accounts": [panel.read(self.paths.saved_data, "Notch", self.now)]}])
         self.assertEqual(merged["totals"]["bids_count"], 1)
 
+    def test_what_the_bot_bought_and_has_not_listed_counts_at_what_it_cost(self):
+        data = support.panel_data("Notch", at=self.now)
+        items = data["inventory"]["items"]
+        items[0].update(bought=True, paid=45_000_000)                # the Hyperion: bought for 45M, not listed yet
+        items[2].update(bought=True, paid=None)                      # the axe: claimed, at a cost TPM does not know
+        items[1].update(bought="yes", paid=7)                        # only a clear "true" counts
+        support.write_panel(self.paths, "Notch", at=self.now, inventory=data["inventory"])
+        view = panel.read(self.paths.saved_data, "Notch", self.now)
+        self.assertEqual([(item["tag"], item["bought"], item["paid"]) for item in view["inventory"]["items"]],
+                         [("HYPERION", True, 45_000_000), ("ENCHANTED_PAPER", False, None), ("TREECAPITATOR_AXE", True, None), ("SKYBLOCK_MENU", False, None)])
+        self.assertEqual((view["totals"]["stock"], view["totals"]["stock_count"]), (45_000_000, 2))
+        # the 45M left the purse and are that sword now: the worth does not dip because of the purchase
+        self.assertEqual(view["totals"]["total"], 87322384 + 1250000 + 900000 + 2000000 + 45_000_000)
+        self.assertEqual(view["totals"]["inventory"], 880000000)     # Coflnet's price for what can be sold: another figure, unchanged
+        # a cost that is no number, or below nothing, is no cost
+        for paid in ("many", -5, float("nan"), True, [1]):
+            items[0].update(bought=True, paid=paid)
+            support.write_panel(self.paths, "Notch", at=self.now, inventory=data["inventory"])
+            self.assertEqual(panel.read(self.paths.saved_data, "Notch", self.now)["totals"]["stock"], 0, paid)
+        merged = panel.merged([{"accounts": [view]}, {"accounts": [view]}])
+        self.assertEqual((merged["totals"]["stock"], merged["totals"]["stock_count"]), (90_000_000, 4))
+
     def test_the_rank_is_one_of_hypixels_or_none(self):
         for written, read in (("MVP+", "MVP+"), ("VIP", "VIP"), ("MVP++", "MVP++"), ("YOUTUBE", "YOUTUBE"), (None, None), ("ADMIN", None),
                               ("<b>MVP+</b>", None), ("mvp+", None), (["MVP+"], None), (5, None), ("MVP+ ", None)):
@@ -1188,7 +1210,8 @@ class PanelTests(unittest.TestCase):
             "purse": 87322384, "listed": 1250000, "listed_count": 1, "sold": 900000, "sold_count": 1,
             "expired": 2000000, "expired_count": 1, "inventory": 880000000, "inventory_count": 2, "unpriced": 1,
             "auctions_known": True, "total": 87322384 + 1250000 + 900000 + 2000000,                   # without the inventory
-            "bids": 0, "bids_count": 0, "bids_known": False, "bid_coins": 0})                         # TPM has not looked at its bids
+            "bids": 0, "bids_count": 0, "bids_known": False, "bid_coins": 0,                          # TPM has not looked at its bids
+            "stock": 0, "stock_count": 0})                                                            # ... and says of nothing that the bot bought it
         # "unpriced" is about prices that are still being looked up; an item Coflnet has no price for is not waiting
         self.assertEqual([item["priced"] for item in view["inventory"]["items"]], [True, True, False, True])
         data = support.panel_data(at=self.now)
@@ -1344,6 +1367,12 @@ class WorthTests(unittest.TestCase):
         self.assertEqual(book.samples[-1], {"t": int(start) + 1800, "total": 111, "purse": 5, "auctions": 106, "inventory": 0})
         self.assertTrue(book.add(dict(whole, bid_coins="many"), start + 2400))      # nonsense there is no bid, not no sample
         self.assertEqual(book.samples[-1]["total"], 11)
+        # ... and so does what the bot bought and has not listed yet: a purchase moves coins, it does not lose them
+        before = dict(whole, purse=1000)
+        after = dict(whole, purse=400, stock=600)                                   # 600 of the purse are an item now
+        self.assertTrue(book.add(before, start + 3000))
+        self.assertTrue(book.add(after, start + 3600))
+        self.assertEqual([sample["total"] for sample in book.samples[-2:]], [1006, 1006])
         again = worth.History(self.path)
         self.assertEqual(again.samples, book.samples)
         self.assertEqual(again.view()["samples"], book.samples)
