@@ -337,7 +337,8 @@ hour.
 
 A bot whose cookie has run out cannot buy one by itself: the bazaar needs the buff too. The
 Overview then says **Action required** on the account, as an alert and as a badge: buy a
-cookie in the game and eat it, and the bot looks after the next ones again. An account whose
+cookie in the game, eat it and restart the bot (the alert has the button; TPM reads the cookie
+when it starts). From then on it looks after the next ones again. An account whose
 cookie ends within two days says when.
 
 ### Liquidate

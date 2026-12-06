@@ -433,7 +433,7 @@ test('an account without a booster cookie says "Action required", and one that r
         dashboard.push('state', state);
         await pause(40);
         dashboard.says('Action required: Notch has no booster cookie');
-        dashboard.says('Buy a booster cookie in the game and eat it.');
+        dashboard.says('Buy a booster cookie in the game and eat it, then restart the bot.');
         assert.ok(Array.from(dashboard.document.querySelectorAll('.hero .badge')).some((badge) => badge.textContent === 'Action required'), 'the account has no badge');
         // one is active and has a day left: no alarm, but the account says when it ends
         state.instances[0].cookies = [{ name: 'Notch', active: true, ends: Math.round(Date.now() / 1000) + 30 * 3600 }];
@@ -459,6 +459,11 @@ test('an account without a booster cookie says "Action required", and one that r
         dashboard.says('Action required: Steve has no booster cookie');
         const rows = Array.from(dashboard.document.querySelectorAll('.account-row'));
         assert.deepStrictEqual(rows.map((row) => row.textContent.includes('Action required')), [false, true]);
+        // TPM learns of a new cookie when it starts: the alert restarts that bot, and only that one
+        const alert = Array.from(dashboard.document.querySelectorAll('.alert')).find((box) => box.textContent.includes('no booster cookie'));
+        Array.from(alert.querySelectorAll('button')).find((entry) => entry.textContent.trim() === 'Restart').click();
+        await pause(60);
+        assert.deepStrictEqual(dashboard.posted().map((request) => request.body), [{ action: 'restart', instance: state.instances[1].id }]);
     });
 });
 

@@ -629,9 +629,11 @@
   function cookieAlert(entry) {
     const names = cookieless(entry);
     if (!names.length) return null;
+    // TPM finds out about a new cookie when it starts: hence the button
     return alertBox('bad', 'Action required: ' + names.join(', ') + (names.length === 1 ? ' has' : ' have') + ' no booster cookie',
       'Without one the bot cannot use the auction house from its island, and it cannot buy one by itself either: the bazaar needs the cookie too. '
-      + 'Buy a booster cookie in the game and eat it. From then on the bot gets the next one before it runs out.');
+      + 'Buy a booster cookie in the game and eat it, then restart the bot. From then on it gets the next one before the last runs out.',
+      button('Restart', { variant: 'sm', icon: 'refresh', onclick: () => run(api('/api/action', { action: 'restart', instance: entry.id }), entry.label + ' is restarting.') }));
   }
 
   function accountAlerts(entry) {
