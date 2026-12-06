@@ -535,6 +535,9 @@ What it never holds, because the server does not send it to that page:
   item bought at a known price in a known minute leads straight to its buyer.
 - **Exact amounts.** Coins are rounded to three digits that count (166,612,384 becomes
   167,000,000).
+- **Exact counts.** How many flips were bought and sold on a day is rounded too (37 becomes
+  35, 137 becomes 140), and there is no count per account: thirty days of exact numbers are a
+  pattern somebody could look for in the auction house's history.
 - The host's name, the console, settings, and everything else of the dashboard: all of that
   still needs the password.
 

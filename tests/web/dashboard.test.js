@@ -741,7 +741,7 @@ test('the public report shows numbers and charts, and nothing that says whose th
     const page = await publicPage(told);
     try {
         const text = () => page.document.body.textContent;
-        for (const words of ['Flipping report', 'Today', '2 accounts', 'Profit', 'Per hour', 'Flipping time', 'Flips', 'Worth', 'Flips per day', 'Accounts', 'Export PDF', 'Coins are rounded']) {
+        for (const words of ['Flipping report', 'Today', '2 accounts', 'Profit', 'Per hour', 'Flipping time', 'Flips', 'Worth', 'Flips per day', 'Accounts', 'Export PDF', 'Coins and counts are rounded']) {
             assert.ok(text().includes(words), 'the report does not say "' + words + '"');
         }
         // profit per hour was measured over part of the flipping time here: the report says over how much

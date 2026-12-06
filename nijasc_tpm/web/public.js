@@ -253,7 +253,7 @@
         h('div', null, barChart(data.days), h('div', { class: 'legend' }, h('span', { class: 'key bought', text: 'Bought' }), h('span', { class: 'key sold', text: 'Sold' })))),
       card(several ? 'Accounts' : 'Account', several ? 'In the order of what they earned. Names and skins are not part of this page.' : 'Its name and skin are not part of this page.',
         h('div', { class: 'list' }, data.accounts.map(accountRow))),
-      h('footer', { class: 'muted small report-foot', text: 'Coins are rounded. No account name, item or single flip is on this page or in a PDF made of it. Made with nijasc-tpm.' })]);
+      h('footer', { class: 'muted small report-foot', text: 'Coins and counts are rounded. No account name, item or single flip is on this page or in a PDF made of it. Made with nijasc-tpm.' })]);
   }
 
   async function load(span) {

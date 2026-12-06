@@ -121,8 +121,13 @@ class PublicReportTests(WebBase):
         self.assertGreaterEqual(len(data["line"]), 2)
         # the accounts: a number, a rank and figures. In the order of what they earned: the one that stood still first
         self.assertEqual([sorted(account) for account in data["accounts"]],
-                         [["bought", "measured", "n", "per_hour", "profit", "rank", "seconds", "sold", "worth"]] * 2)
-        self.assertEqual([(account["n"], account["rank"], account["bought"]) for account in data["accounts"]], [(1, None, 1), (2, "MVP+", 2)])
+                         [["measured", "n", "per_hour", "profit", "rank", "seconds", "worth"]] * 2)
+        self.assertEqual([(account["n"], account["rank"]) for account in data["accounts"]], [(1, None), (2, "MVP+")])
+        # how many flips is not said per account at all, and per day not to the flip
+        self.assertTrue(all("bought" not in account and "sold" not in account for account in data["accounts"]))
+        self.assertEqual([report.blurred(count) for count in (0, 1, 9, 10, 12, 13, 37, 98, 99, 100, 137, 1234, 99999)],
+                         [0, 1, 9, 10, 10, 15, 35, 100, 100, 100, 140, 1200, 100000])
+        self.assertEqual([report.blurred(count) for count in (-3, None, "7", True, float("nan"), 12.9)], [0, 0, 0, 0, 0, 10])
         self.assertEqual(data["accounts"][0]["worth"], 55_600_000)
         self.assertEqual(data["accounts"][1]["profit"], report.rounded(worth_first - 100_000_000))
         self.assertEqual(data["accounts"][1]["per_hour"], report.rounded((worth_first - 100_000_000) / 2), "two hours of flipping")

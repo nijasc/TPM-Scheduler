@@ -23,6 +23,9 @@ What is not, and why:
   - exact amounts: coins are rounded to three digits that count (166,612,384 -> 167,000,000),
     the worth along the line to four so that it does not turn into steps. A purse that can
     be read to the coin can be looked for.
+  - exact counts: how many flips were bought and sold on a day is rounded as well (37 -> 35,
+    137 -> 140), and there is no count per account. Thirty days of exact numbers are a
+    pattern that could be looked for in the auction house's history.
 """
 
 from __future__ import annotations
@@ -51,6 +54,19 @@ def rounded(value: Any, digits: int = 3) -> Optional[int]:
     return int(round(value / step) * step)
 
 
+def blurred(count: Any) -> int:
+    """How many, without saying exactly how many: below ten as it is, below a hundred to the
+    nearest five, above that with two digits that count."""
+    if isinstance(count, bool) or not isinstance(count, (int, float)) or count != count or count <= 0:
+        return 0
+    count = int(count)
+    if count < 10:
+        return count
+    if count < 100:
+        return int(round(count / 5.0)) * 5
+    return rounded(count, 2) or 0
+
+
 def _minutes(seconds: float) -> int:
     """A time in seconds, to the minute."""
     return int(round(seconds / 60.0)) * 60
@@ -74,7 +90,7 @@ def _flipped(instance: Any, span: str, now: float) -> Dict[str, Any]:
 
 def _counted(book: Any, days: int) -> List[Dict[str, Any]]:
     """Per day: flips bought and sold, and what the sales with a known cost really earned."""
-    return [{"day": day["day"], "bought": int(day["bought"]), "sold": int(day["sold"]), "earned": rounded(day["profit"]) or 0}
+    return [{"day": day["day"], "bought": blurred(day["bought"]), "sold": blurred(day["sold"]), "earned": rounded(day["profit"]) or 0}
             for day in book.snapshot(days)["days"]]
 
 
@@ -103,8 +119,6 @@ def build(instances: Sequence[Any], span: str, now: Optional[float] = None) -> D
     rows = []
     for instance, view in zip(instances, views):
         flipped = _flipped(instance, span, now)
-        own = _counted(instance.flips, days)
-        own = own[-1:] if span == "today" else own
         ranks = [account["rank"] for account in view["accounts"] if account.get("rank")]
         rows.append({
             "rank": ranks[0] if ranks else None,
@@ -114,8 +128,6 @@ def build(instances: Sequence[Any], span: str, now: Optional[float] = None) -> D
             "seconds": _minutes(flipped["seconds"]),
             # the flipping time the rate was measured over: between the first and the last worth
             "measured": _minutes(flipped["measured"]),
-            "bought": sum(day["bought"] for day in own),
-            "sold": sum(day["sold"] for day in own),
         })
     # In the order of what they earned, and numbered in that order: a number that follows from
     # the figures on the page says nothing that the page does not say already.
