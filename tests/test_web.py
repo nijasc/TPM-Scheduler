@@ -1145,7 +1145,7 @@ class StaticFileTests(unittest.TestCase):
         from nijasc_tpm import stats
 
         text = (webapp.WEB_ROOT / "app.js").read_text(encoding="utf-8")
-        card = text[text.index("function profitCard(profit)"):text.index("// -------------------------------------------- items, purse")]
+        card = text[text.index("function profitCard(profit)"):text.index("// ----------------------------------------------------------- leaderboard")]
         view = stats.Stats().profit_view()
         self.assertEqual(sorted(view), ["days", "finders", "month", "today", "week"])
         for field in ("profit.today", "profit.week", "profit.month", "profit.days", "profit.finders"):
