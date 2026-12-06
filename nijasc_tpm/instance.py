@@ -192,6 +192,7 @@ class Instance:
         self.flips = Stats(paths.runtime / "stats.json")
         self._panel_cache: Optional[Tuple[float, Dict[str, Any]]] = None
         self.worth = worth.History(paths.runtime / "worth.json")
+        self._worth_looks: List[Dict[str, Any]] = []        # the sums of the last three looks (see steady_worth)
         self._panel_asked: Dict[str, float] = {}
         self.net = netstat.Monitor(paths.runtime / "network.json")
         # When exactly the account was flipping (see flipclock.py), and what its TPM said
@@ -580,11 +581,31 @@ class Instance:
             return False
         return self.worth.add(view["totals"], now)
 
+    def steady_worth(self, now: Optional[float] = None) -> bool:
+        """What the loop calls every minute: write down what the accounts are worth if a sample
+        is due, taking the middle one of the last three looks.
+
+        A single look can fall into the moment in which TPM has written one half of a change
+        and not the other: the coins of a sale are off the list of auctions and not in the purse
+        yet. Such a look is wrong by the whole price, and written down it stays in the line of
+        the worth and in every profit worked out from it. Of three looks a minute apart at most
+        one is such a moment, and the middle one never is."""
+        view = self._panel_overview(fresh=True)
+        if not panel.loaded(view):
+            self._worth_looks.clear()
+            return False
+        self._worth_looks.append(view["totals"])
+        del self._worth_looks[:-3]
+        if len(self._worth_looks) < 3:
+            return False
+        middle = sorted(self._worth_looks, key=lambda totals: totals["total"])[1]
+        return self.worth.add(middle, now)
+
     async def _worth_loop(self) -> None:
         while True:
             await asyncio.sleep(self.worth_every)
             try:
-                self.sample_worth()
+                self.steady_worth()
             except Exception:
                 self.log.exception("could not write down what the accounts are worth")
 

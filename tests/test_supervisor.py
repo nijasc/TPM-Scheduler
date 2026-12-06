@@ -543,6 +543,33 @@ class ItemsTests(Base):
             support.write_panel(paths, "Notch", at=time.time() - 600, inventory=data["inventory"])
             self.assertFalse(sup.sample_worth(time.time() + 7200))
 
+    async def test_a_look_that_fell_between_two_halves_of_a_change_is_not_written_down(self):
+        paths = self.configure("try:Notch; in:Notch; echo")
+        sale = {"slot": 10, "kind": "diamond_sword", "name": "Hyperion", "color": "6", "count": 1, "tag": "HYPERION", "icon": "HYPERION",
+                "uuid": "aaaa1111-2222", "status": "sold", "price": 60_000_000, "bin": True, "ends": None, "buyer": "Someone"}
+        empty = {"at": int(time.time()), "items": []}
+        async with RunningSupervisor(paths, worth_every=3600.0) as running:
+            sup = running.sup
+            await running.state(sup_mod.ONLINE)
+            # every minute a look; a sample is made of three of them
+            support.write_panel(paths, "Notch", purse=40_000_000, inventory=empty, auctions={"at": int(time.time()), "items": [sale]})
+            self.assertFalse(sup.steady_worth())
+            # the sale was collected: for a moment it is off the list and not in the purse yet
+            support.write_panel(paths, "Notch", purse=40_000_000, inventory=empty, auctions=empty)
+            self.assertFalse(sup.steady_worth())
+            self.assertEqual(sup.items_view()["totals"]["total"], 40_000_000)
+            support.write_panel(paths, "Notch", purse=99_400_000, inventory=empty, auctions=empty)
+            self.assertTrue(sup.steady_worth())
+            self.assertEqual([sample["total"] for sample in sup.worth.samples], [99_400_000])      # the middle one of the three
+            # a bot that is away starts the three looks over
+            support.write_panel(paths, "Notch", purse=None)
+            self.assertFalse(sup.steady_worth(time.time() + 700))
+            support.write_panel(paths, "Notch", purse=99_400_000, inventory=empty, auctions=empty)
+            self.assertFalse(sup.steady_worth(time.time() + 700))
+            self.assertFalse(sup.steady_worth(time.time() + 700))
+            self.assertTrue(sup.steady_worth(time.time() + 700))
+            self.assertEqual(len(sup.worth.samples), 2)
+
     async def test_accounts_that_log_in_with_a_token_are_found_by_their_file(self):
         paths = self.configure("try:Notch; in:Notch; echo", igns=["x" * 40])
         async with RunningSupervisor(paths) as running:
