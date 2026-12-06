@@ -712,10 +712,18 @@ class InstallerTests(InstallBase):
 
     def test_piped_like_curl(self):
         url = self.serve(self.tarball())
+        # Somebody stands in a folder that holds something that looks like the program, and a
+        # file called "bash" (what bash calls a piped script inside a function): none of it is
+        # taken for the script's own folder.
+        (self.root / "bash").write_text("")
+        (self.root / "nijasc-tpm").write_text("#!/bin/sh\necho planted\n")
+        (self.root / "nijasc_tpm").mkdir(exist_ok=True)
+        (self.root / "nijasc_tpm" / "__init__.py").write_text("PLANTED = True\n")
         result = self.install("--no-setup", env={"NIJASC_TPM_TARBALL_URL": url}, piped=True)
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn("Downloading nijasc-tpm", result.stdout)
         self.assertTrue(self.launcher.exists())
+        self.assertNotIn("PLANTED", (self.prefix / "app" / "nijasc_tpm" / "__init__.py").read_text())
         # with setup: no terminal on stdin and --yes given, so it runs without asking
         result = self.install("--yes", "--ign", "Notch", "--no-service", "--no-download", env={"NIJASC_TPM_TARBALL_URL": url}, piped=True)
         self.assertEqual(result.returncode, 0, result.stdout)
@@ -1079,6 +1087,41 @@ class UpdateScriptTests(InstallBase):
         self.assertEqual(result.returncode, 0)
         self.assertIn("What it never touches: the bot folder.", result.stdout)
         self.assertIn("--no-tpm", result.stdout)
+
+    def test_piped_it_takes_nothing_from_the_folder_somebody_stands_in(self):
+        # Piped into bash the script has no path of its own. Inside a function bash then says
+        # the script is called "bash": with a file of that name in the current folder, the
+        # folder was taken for the script's, and the install.sh lying there was run.
+        self.assertEqual(self.install("--no-setup").returncode, 0)
+        self.bot_folder()
+        (self.root / "bash").write_text("")
+        (self.root / "install.sh").write_text("#!/usr/bin/env bash\necho THE-INSTALLER-THAT-LAY-THERE\n")
+        (self.root / "nijasc_tpm").mkdir(exist_ok=True)
+        (self.root / "nijasc_tpm" / "__init__.py").write_text("")
+        # the installer is fetched instead; a stand-in for curl hands out one that says so
+        tools = self.root / "stand-ins"
+        tools.mkdir()
+        (tools / "curl").write_text('#!/usr/bin/env bash\nwhile [ "$#" -gt 0 ]; do [ "$1" = "-o" ] && out="$2"; shift; done\n'
+                                    'printf \'#!/usr/bin/env bash\\necho THE-INSTALLER-FROM-THE-NETWORK\\n\' > "$out"\n')
+        (tools / "curl").chmod(0o755)
+        environment = {"PATH": "%s:%s" % (tools, self.env.get("PATH", os.environ["PATH"])), "NIJASC_TPM_INSTALLER": ""}
+        result = self.update("--no-tpm", env=environment, piped=True)
+        self.assertNotIn("THE-INSTALLER-THAT-LAY-THERE", result.stdout)
+        self.assertIn("THE-INSTALLER-FROM-THE-NETWORK", result.stdout)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        # as a file in that folder it is the same script the person chose to run: its neighbour
+        # is taken, unless that one is a link or a file everybody may write to
+        import shutil
+        shutil.copy(str(REPO / "update.sh"), str(self.root / "update.sh"))
+        (self.root / "install.sh").chmod(0o666)
+        result = subprocess.run(["bash", str(self.root / "update.sh"), "--no-tpm"], env=dict(self.env, **environment), stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=180)
+        self.assertNotIn("THE-INSTALLER-THAT-LAY-THERE", result.stdout)
+        self.assertIn("THE-INSTALLER-FROM-THE-NETWORK", result.stdout)
+        (self.root / "install.sh").chmod(0o644)
+        result = subprocess.run(["bash", str(self.root / "update.sh"), "--no-tpm"], env=dict(self.env, **environment), stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True, timeout=180)
+        self.assertIn("THE-INSTALLER-THAT-LAY-THERE", result.stdout)
 
     def test_script_is_safe_to_pipe(self):
         text = (REPO / "update.sh").read_text()

@@ -22,6 +22,12 @@
 
 set -euo pipefail
 
+# Where this script lies, when it is a file. Asked here and not inside a function: piped into
+# bash (curl ... | bash) the script has no path, and this is empty; inside a function bash
+# then answers with its own name, "bash", and a file of that name in the folder somebody
+# happens to stand in is not this script.
+SELF="${BASH_SOURCE[0]:-}"
+
 main() {
   REPO="${NIJASC_TPM_REPO:-nijasc/TPM-Scheduler}"
   REF="${NIJASC_TPM_REF:-latest}"
@@ -111,7 +117,7 @@ main() {
 }
 
 usage() {
-  sed -n '2,21p' "${BASH_SOURCE[0]:-/dev/null}" 2>/dev/null | sed 's/^# \{0,1\}//' || true
+  sed -n '2,21p' "${SELF:-/dev/null}" 2>/dev/null | sed 's/^# \{0,1\}//' || true
 }
 
 setup_colours() {
@@ -260,8 +266,8 @@ own_folder() {
 
 install_program() {
   local source_dir="" staging="$PREFIX/app.new" script_dir=""
-  if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
-    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  if [ -n "$SELF" ] && [ -f "$SELF" ]; then
+    script_dir="$(cd "$(dirname "$SELF")" && pwd)"
     if [ -f "$script_dir/nijasc_tpm/__init__.py" ] && [ -f "$script_dir/nijasc-tpm" ]; then
       if own_folder "$script_dir" && own_folder "$script_dir/nijasc_tpm"; then
         source_dir="$script_dir"

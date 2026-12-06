@@ -26,6 +26,12 @@
 
 set -euo pipefail
 
+# Where this script lies, when it is a file. Asked here and not inside a function: piped into
+# bash (curl ... | bash) the script has no path, and this is empty; inside a function bash
+# then answers with its own name, "bash", and a file of that name in the folder somebody
+# happens to stand in is not this script.
+SELF="${BASH_SOURCE[0]:-}"
+
 main() {
   REPO="${NIJASC_TPM_REPO:-nijasc/TPM-Scheduler}"
   APP_NAME="nijasc-tpm"
@@ -126,7 +132,7 @@ For a new installation use:
 }
 
 usage() {
-  sed -n '2,26p' "${BASH_SOURCE[0]:-/dev/null}" 2>/dev/null | sed 's/^# \{0,1\}//' || true
+  sed -n '2,26p' "${SELF:-/dev/null}" 2>/dev/null | sed 's/^# \{0,1\}//' || true
 }
 
 setup_colours() {
@@ -148,15 +154,16 @@ version_of() {
 }
 
 # True when the folder $1 belongs to the person running this (or to root, or to whoever called
-# sudo) and not everybody may write to it. See install.sh.
+# sudo) and not everybody may write to it. See install.sh. With "f" as $2 the same for a file
+# (a link to one is not taken).
 own_folder() {
-  local dir="$1" who
+  local dir="$1" kind="${2:-d}" who
   who="$(id -u)"
-  [ -n "$(find "$dir" -maxdepth 0 -type d ! -perm -0002 \( -user "$who" -o -user 0 \) 2>/dev/null)" ] && return 0
+  [ -n "$(find "$dir" -maxdepth 0 -type "$kind" ! -perm -0002 \( -user "$who" -o -user 0 \) 2>/dev/null)" ] && return 0
   case "${SUDO_UID:-}" in
     ''|*[!0-9]*) return 1 ;;
   esac
-  [ "$who" = "0" ] && [ -n "$(find "$dir" -maxdepth 0 -type d ! -perm -0002 -user "$SUDO_UID" 2>/dev/null)" ]
+  [ "$who" = "0" ] && [ -n "$(find "$dir" -maxdepth 0 -type "$kind" ! -perm -0002 -user "$SUDO_UID" 2>/dev/null)" ]
 }
 
 # Sets $installer: the one next to this script when it is run from a copy of the
@@ -169,11 +176,13 @@ get_installer() {
     installer="$NIJASC_TPM_INSTALLER"
     return 0
   fi
-  if [ -n "${BASH_SOURCE[0]:-}" ] && [ -f "${BASH_SOURCE[0]}" ]; then
-    here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  if [ -n "$SELF" ] && [ -f "$SELF" ]; then
+    here="$(cd "$(dirname "$SELF")" && pwd)"
     # only from a folder that is this person's own: next to a script that was saved to /tmp
-    # anybody can lay an "install.sh" (the same check as in install.sh)
-    if [ -f "$here/install.sh" ] && [ -f "$here/nijasc_tpm/__init__.py" ] && own_folder "$here"; then
+    # anybody can lay an "install.sh" (the same check as in install.sh), and only an
+    # installer that is this person's own file
+    if [ -f "$here/install.sh" ] && [ -f "$here/nijasc_tpm/__init__.py" ] && own_folder "$here" \
+        && own_folder "$here/nijasc_tpm" && own_folder "$here/install.sh" f; then
       installer="$here/install.sh"
       return 0
     fi
