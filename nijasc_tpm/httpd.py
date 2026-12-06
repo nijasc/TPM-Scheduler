@@ -62,7 +62,7 @@ class Request:
             data = json.loads(self.body.decode("utf-8"), parse_constant=_no_constant)
             if not isinstance(data, dict):
                 raise ValueError("expected a JSON object")
-            json.dumps(data, ensure_ascii=False).encode("utf-8")
+            json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8")        # also refuses 1e999, which is read as Infinity
         except RecursionError:
             raise ValueError("nested too deeply") from None
         return data

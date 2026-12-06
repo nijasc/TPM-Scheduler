@@ -357,6 +357,9 @@ class HostileHttpTests(WebBase):
             self.assertEqual((await self.call("POST", "/api/send", b'{"text":"\\ud800"}'))[0], 400)
             self.assertEqual((await self.call("POST", "/api/action", b'{"action":"pause","seconds":NaN}'))[0], 400)
             self.assertEqual((await self.call("POST", "/api/action", b'{"action":"pause","seconds":Infinity}'))[0], 400)
+            # ... and a number too large to be one is read as Infinity just the same
+            self.assertEqual((await self.call("POST", "/api/action", b'{"action":"pause","seconds":1e999}'))[0], 400)
+            self.assertEqual((await self.call("POST", "/api/login", b'{"password": "x", "n": [-1e999]}'))[0], 400)
             # a handler that fails for a reason of its own: an answer, and a line that says what
             status, data, _ = await self.call("POST", "/api/action", {"action": "restart"})
             self.assertEqual((status, data), (500, {"error": "That request could not be handled."}))
