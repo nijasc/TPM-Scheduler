@@ -1325,7 +1325,7 @@ class ItemsApiTests(WebBase):
         self.assertEqual(data["totals"]["total"], account["totals"]["total"])
         status, state, _ = await self.call("GET", "/api/state")
         self.assertEqual(state["status"]["money"]["total"], account["totals"]["total"])
-        self.assertEqual(state["status"]["money"]["per_account"], [{"name": "Notch", "purse": 87322384, "total": account["totals"]["total"], "live": True}])
+        self.assertEqual(state["status"]["money"]["per_account"], [{"name": "Notch", "purse": 87322384, "total": account["totals"]["total"], "live": True, "at": None, "auctions_known": True}])
         self.assertEqual((state["status"]["cofl_settings"]["account"], state["status"]["cofl_settings"]["blacklist"]), ("Notch", 250))
 
         await wait_for(lambda: "ready for input" in self.paths.console_log.read_text(), 5, "the echo loop")

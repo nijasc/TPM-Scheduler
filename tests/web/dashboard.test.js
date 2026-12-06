@@ -886,6 +886,37 @@ test('the menus the bot recorded: one switch to record them, and one button to d
     });
 });
 
+test('a total that is not of this moment says so', async () => {
+    await withDashboard('one', {}, async (dashboard) => {
+        const total = () => Array.from(dashboard.document.querySelectorAll('.money .stat')).find((tile) => tile.textContent.includes('Total')).textContent;
+        assert.ok(total().includes('purse + auctions'), total());
+        const state = JSON.parse(JSON.stringify(ANSWERS.one['/api/state']));
+        const own = state.status.money.per_account[0];
+        // the bot went away an hour ago: the numbers are what it had then
+        Object.assign(own, { live: false, at: Math.round(Date.now() / 1000) - 3600 });
+        state.status.money.purse += 1;         // something on the tiles changes, so that they are drawn anew
+        dashboard.push('state', state);
+        await pause(40);
+        assert.ok(/as of .+, not online/.test(total()), total());
+        assert.ok(!total().includes('Notch'), 'one account: no need to say whose');
+        // back, and the auctions were not looked at yet: the sum is short of them, and says so
+        Object.assign(own, { live: true, at: null, auctions_known: false });
+        state.status.money.purse += 1;
+        dashboard.push('state', state);
+        await pause(40);
+        assert.ok(total().includes('auctions not read yet'), total());
+    });
+    await withDashboard('two', {}, async (dashboard) => {
+        const total = () => Array.from(dashboard.document.querySelectorAll('.money .stat')).find((tile) => tile.textContent.includes('Total')).textContent;
+        const state = JSON.parse(JSON.stringify(ANSWERS.two['/api/state']));
+        state.totals.money.per_account = [{ name: 'Notch', purse: 5, total: 5, live: true, at: null, auctions_known: true },
+            { name: 'Steve', purse: 7, total: 7, live: false, at: Math.round(Date.now() / 1000) - 3 * 86400, auctions_known: true }];
+        dashboard.push('state', state);
+        await pause(40);
+        assert.ok(/Steve as of .+, not online/.test(total()), total());      // with several accounts: whose
+    });
+});
+
 test('a step of the upkeep that keeps failing in the game is told on the first page', async () => {
     const trouble = [{ account: 'Notch', step: 'bids', times: 3, text: 'Could not look at the bids: "Some Menu" opened instead of the list of bids', at: 1800000000 }];
     for (const set of ['one', 'two']) {

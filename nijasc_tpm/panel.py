@@ -441,8 +441,11 @@ def money(view: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         return None
     result = dict(view["totals"])
     result["at"] = max(account["at"] for account in view["accounts"])
+    # Per account also what is not of this moment: since when its bot is away (its numbers are
+    # what it had then), and whether its auctions were read at all since it came back.
     result["per_account"] = [{"name": account["name"], "purse": account["purse"], "total": account["totals"]["total"],
-                              "live": account["live"]} for account in view["accounts"]]
+                              "live": account["live"], "at": None if account["live"] else account["at"],
+                              "auctions_known": account["totals"]["auctions_known"]} for account in view["accounts"]]
     return result
 
 

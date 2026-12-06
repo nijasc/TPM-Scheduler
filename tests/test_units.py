@@ -1528,7 +1528,10 @@ class PanelTests(unittest.TestCase):
         self.assertFalse(view["accounts"][1]["totals"]["auctions_known"])
         money = panel.money(view)
         self.assertEqual((money["purse"], money["listed"], money["at"]), (87322384 + 1000, 1250000, int(self.now)))
-        self.assertEqual(money["per_account"][1], {"name": "jeb_", "purse": 1000, "total": 1000, "live": False})
+        # an account whose bot is away says since when its numbers are what they are; one that is there does not
+        self.assertEqual(money["per_account"][1]["at"], view["accounts"][1]["at"])
+        self.assertEqual(dict(money["per_account"][1], at=0), {"name": "jeb_", "purse": 1000, "total": 1000, "live": False, "at": 0, "auctions_known": False})
+        self.assertEqual((money["per_account"][0]["live"], money["per_account"][0]["at"], money["per_account"][0]["auctions_known"]), (True, None, True))
         brief = panel.cofl_brief(view)
         self.assertEqual((brief["account"], brief["whitelist"], brief["blacklist"]), ("Notch", 1, 250))
         self.assertEqual(brief["main"]["publishedAs"], "GodflipperBETA")

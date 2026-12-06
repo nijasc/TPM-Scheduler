@@ -1395,11 +1395,20 @@
     if (stock) listed.push(fmt.coins(stock) + ' bought, not listed yet');
     const there = money.listed + money.sold + money.expired + bid + stock;
     const plain = !bid && !stock;
+    // A number that is not of this moment says so. A bot that is away keeps what it had when it
+    // left; one that just came back has not looked at its auctions yet, and the sum is short of them.
+    const whose = (list) => (accounts.length > 1 ? list.map((entry) => entry.name).join(', ') + ' ' : '');
+    const away = accounts.filter((entry) => entry.live === false && entry.at);
+    const unread = accounts.filter((entry) => entry.live !== false && entry.auctions_known === false);
+    const oldest = away.length ? Math.min(...away.map((entry) => entry.at)) : 0;
+    let totalSub = plain ? 'purse + auctions' : 'purse + everything in flips';
+    if (away.length) totalSub = whose(away) + 'as of ' + (now() - oldest > 43200 ? shotTime(oldest) : fmt.time(oldest)) + ', not online';
+    else if (unread.length) totalSub = whose(unread) + 'auctions not read yet';
     return h('div', { class: 'grid cols-3 tight money' },
       statTile('Purse', 'wallet', coinsOrDash(money.purse), purseSub, money.purse === null ? null : fmt.int(money.purse) + ' coins'),
       statTile(plain ? 'On auction' : 'In flips', 'tag', fmt.coins(there), listed.join(' \u00b7 '),
         fmt.int(there) + ' coins' + (plain ? ' asked' : ': asked for the auctions, bid on others, and paid for what is not listed yet')),
-      statTile('Total', 'coins', fmt.coins(money.total), plain ? 'purse + auctions' : 'purse + everything in flips', fmt.int(money.total) + ' coins, if everything on the auction house sells as priced'));
+      statTile('Total', 'coins', fmt.coins(money.total), totalSub, fmt.int(money.total) + ' coins, if everything on the auction house sells as priced'));
   }
 
   async function loadItems() {

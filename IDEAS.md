@@ -15,17 +15,15 @@ Risk: how much can go wrong for the account or the coins if the feature has a bu
 | # | Idea | Effort | Risk |
 | --- | --- | --- | --- |
 | 10 | [Tell flips from coins you moved yourself](#10-tell-flips-from-coins-you-moved-yourself) | M | none |
-| 35 | [Restart less often](#35-restart-less-often) | S | low |
-| 33 | [Say how old a number is](#33-say-how-old-a-number-is) | S | none |
+| 34 | [Restart less often](#34-restart-less-often) | S | low |
 | 31 | [The packager and three unused packages](#31-the-packager-and-three-unused-packages) | S | low |
 | 13 | [A second factor for the login](#13-a-second-factor-for-the-login) | M | none |
 
 The first makes the two numbers you look at most, profit and profit per hour, mean flips and
 nothing else. The second is the cheapest two percent of flipping time there is to be had. The
-third keeps a number from looking current when its bot went away hours ago. The fourth closes
-the one part of a release that no lock file names. The last matters because the dashboard can
-sell items and move Coflnet plans, and is reachable from the internet: a passkey signs in now,
-but the password alone still does too.
+third closes the one part of a release that no lock file names. The last matters because the
+dashboard can sell items and move Coflnet plans, and is reachable from the internet: a passkey
+signs in now, but the password alone still does too.
 
 ## Trust in what is there
 
@@ -332,16 +330,7 @@ however an auction is opened. The next step is a list of what may be typed (`/co
 Effort S. Risk: a command Coflnet relies on that is not on the list stops working; it would
 show in the console.
 
-### 33. Say how old a number is
-
-Purse, auctions and total are shown the same way whether the bot wrote them a second ago or
-went offline yesterday; with several accounts the sum mixes both. The Items tab says "as of";
-the Overview does not. One line under the three tiles when something is not current: "Steve as
-of 14:32", "auctions not read yet".
-
-Effort S. No risk.
-
-### 34. Look at the bids only when there are some
+### 33. Look at the bids only when there are some
 
 The upkeep opens "View Bids" four times an hour. The auction house's first menu already says
 whether there are bids at all, and the look at the auctions passes through it. Reading it there
@@ -350,7 +339,7 @@ would cut the looks that take the bot from five or six an hour to about two.
 Effort S. Risk: low; the check of that button's words is one more thing written from memory
 until the menus are recorded.
 
-### 35. Restart less often
+### 34. Restart less often
 
 A planned restart costs about a minute of flipping each time (the way back to the island and
 the start-up checks), which at one an hour is about 2% of the time: more than everything the
@@ -359,7 +348,7 @@ kept for when something is wrong (a bot that says nothing, a memory that grows).
 
 Effort S. Risk: whatever the hourly restart was hiding shows up.
 
-### 36. What the bot was told not to list
+### 35. What the bot was told not to list
 
 TPM has a list of items and finders it never lists by itself (`doNotRelist`). The upkeep's
 "sell what the bot bought" does not know that list and lists such an item at Coflnet's price.
@@ -367,7 +356,7 @@ It should leave them where TPM leaves them, and the Items tab should say why the
 
 Effort S. Risk: none; it lists less than before.
 
-### 37. The same word for the same thing
+### 36. The same word for the same thing
 
 The reviews found the same thing under several names: the total is "Total", "worth" and "End
 value"; an account that is away is "Not online" or "Offline"; a hold is lifted by "Flip again"
@@ -377,7 +366,7 @@ of them in the README.
 
 Effort S. No risk.
 
-### 38. A root setup into somebody else's folder
+### 37. A root setup into somebody else's folder
 
 `nijasc-tpm setup --run-as NAME` as root takes that user's home folder for the bot. If the
 folder is a link the user made to an empty folder of root's, root hands that folder over. It
@@ -401,6 +390,8 @@ For the record, what was on this list before and exists now:
 - **The browser check is strict and presses things**: a layout finding fails the build, and
   pages are looked at after something was pressed or went wrong.
 - **Where an account is**: its island, the hub, a lobby or limbo, read off its scoreboard.
+- **A total that is not of this moment says so**: "as of 14:32, not online", "auctions not
+  read yet".
 - **A second round of reviews** (security, every number, what slows buying, every flow of the
   pages), each by an independent reading, and what they found fixed: an installer that could be
   made to install somebody else's program, auctions counted twice in the total, a menu left
