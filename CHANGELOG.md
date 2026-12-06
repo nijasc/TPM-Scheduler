@@ -1,5 +1,28 @@
 # Changelog
 
+## [2.21.1](https://github.com/nijasc/TPM-Scheduler/compare/v2.21.0...v2.21.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **dashboard:** "Flips per day" says how many its tallest bar stands for ([6151d4b](https://github.com/nijasc/TPM-Scheduler/commit/6151d4b9410921180e142c0fbba2397b20595a1d))
+* **dashboard:** "per hour" says over how much flipping it was measured ([18bed51](https://github.com/nijasc/TPM-Scheduler/commit/18bed517507dcb9d3e5bf341cec8a4bf2e0ac9df))
+* **dashboard:** a card's buttons no longer crush its title and description ([18bed51](https://github.com/nijasc/TPM-Scheduler/commit/18bed517507dcb9d3e5bf341cec8a4bf2e0ac9df))
+* **dashboard:** an account's line in the list is shown in full on a phone ([ca27caf](https://github.com/nijasc/TPM-Scheduler/commit/ca27caf1c9d939059930b6951f5571bd92c83430))
+* **dashboard:** chart labels are the same size on every screen ([18bed51](https://github.com/nijasc/TPM-Scheduler/commit/18bed517507dcb9d3e5bf341cec8a4bf2e0ac9df))
+* **dashboard:** fields with buttons in a form are as wide as fields alone ([6151d4b](https://github.com/nijasc/TPM-Scheduler/commit/6151d4b9410921180e142c0fbba2397b20595a1d))
+* **dashboard:** item names in "Recent flips" are readable on a phone ([18bed51](https://github.com/nijasc/TPM-Scheduler/commit/18bed517507dcb9d3e5bf341cec8a4bf2e0ac9df))
+* **dashboard:** numbers in neighbouring table columns no longer touch ([18bed51](https://github.com/nijasc/TPM-Scheduler/commit/18bed517507dcb9d3e5bf341cec8a4bf2e0ac9df))
+* **dashboard:** on a phone an alert says what it is about before its button ([18bed51](https://github.com/nijasc/TPM-Scheduler/commit/18bed517507dcb9d3e5bf341cec8a4bf2e0ac9df))
+* **dashboard:** purse, auctions and total on a phone show their whole line ([18bed51](https://github.com/nijasc/TPM-Scheduler/commit/18bed517507dcb9d3e5bf341cec8a4bf2e0ac9df))
+* **dashboard:** selling out shows rows that line up and a count that says what it counts ([6151d4b](https://github.com/nijasc/TPM-Scheduler/commit/6151d4b9410921180e142c0fbba2397b20595a1d))
+* **dashboard:** small things that were out of place ([6151d4b](https://github.com/nijasc/TPM-Scheduler/commit/6151d4b9410921180e142c0fbba2397b20595a1d))
+* **dashboard:** the chosen settings page is in sight on a phone ([6151d4b](https://github.com/nijasc/TPM-Scheduler/commit/6151d4b9410921180e142c0fbba2397b20595a1d))
+* **dashboard:** the console does not open the keyboard on a phone ([6151d4b](https://github.com/nijasc/TPM-Scheduler/commit/6151d4b9410921180e142c0fbba2397b20595a1d))
+* **dashboard:** the figures of selling out fit a phone as the Overview's do ([ca27caf](https://github.com/nijasc/TPM-Scheduler/commit/ca27caf1c9d939059930b6951f5571bd92c83430))
+* **dashboard:** the game's window in a screenshot is readable on a phone ([6151d4b](https://github.com/nijasc/TPM-Scheduler/commit/6151d4b9410921180e142c0fbba2397b20595a1d))
+* **dashboard:** the top bar fits a phone ([18bed51](https://github.com/nijasc/TPM-Scheduler/commit/18bed517507dcb9d3e5bf341cec8a4bf2e0ac9df))
+
 ## [2.21.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.20.0...v2.21.0) (2026-12-06)
 
 
