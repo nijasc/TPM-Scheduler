@@ -37,8 +37,8 @@ CHAT_LINES = 14
 BOARD_LINES = 20
 MAX_SLOTS = 90
 
-_ID = re.compile(r"^[0-9]{9,11}[am]$")
-_STATE = re.compile(r"^[A-Za-z ]{0,30}$")
+_ID = re.compile(r"^[0-9]{9,11}[am]\Z")
+_STATE = re.compile(r"^[A-Za-z ]{0,30}\Z")
 
 
 def file_for(saved_data: Path, name: str) -> Optional[Path]:

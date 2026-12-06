@@ -103,7 +103,7 @@ SPECS: "OrderedDict[str, Spec]" = OrderedDict(
 )
 
 _HOSTNAME = re.compile(
-    r"^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+    r"^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z")
 
 _DURATION_KEYS = [key for key, spec in SPECS.items() if spec.kind == "duration"]
 _TRUE = {"true", "yes", "y", "on", "1", "enable", "enabled"}

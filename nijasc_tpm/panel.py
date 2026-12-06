@@ -29,11 +29,11 @@ FRESH = 90.0
 
 STATUSES = ("active", "sold", "expired", "ended")
 
-_NAME = re.compile(r"^[A-Za-z0-9_]{1,16}$")
-_TAG = re.compile(r"^[A-Z0-9_:\-]{1,60}$")
-_UUID = re.compile(r"^[0-9a-fA-F\-]{8,40}$")
-_KIND = re.compile(r"^[a-z0-9_]{1,60}$")
-_KEY = re.compile(r"^[A-Za-z0-9_ \-]{1,60}$")
+_NAME = re.compile(r"^[A-Za-z0-9_]{1,16}\Z")
+_TAG = re.compile(r"^[A-Z0-9_:\-]{1,60}\Z")
+_UUID = re.compile(r"^[0-9a-fA-F\-]{8,40}\Z")
+_KIND = re.compile(r"^[a-z0-9_]{1,60}\Z")
+_KEY = re.compile(r"^[A-Za-z0-9_ \-]{1,60}\Z")
 _FINGERPRINT = re.compile(r"[^A-Za-z0-9_]")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f  ]")
 

@@ -50,8 +50,8 @@ AREAS = ("connection", "server", "client", "coflnet")
 
 # Lines TPM and Coflnet print. Anchored like everything in detectors.py: chat from
 # other players starts with the sender's name and cannot produce them.
-_RE_STATS = re.compile(r"^\[TPM\] Stats ([A-Za-z0-9_]{1,16}) tps=(\?|\d{1,2}(?:\.\d{1,3})?) lag=(\d{1,6})$")
-_RE_BUY = re.compile(r"^\[TPM\] Auction bought in (\d{1,6})ms$")
+_RE_STATS = re.compile(r"^\[TPM\] Stats ([A-Za-z0-9_]{1,16}) tps=(\?|\d{1,2}(?:\.\d{1,3})?) lag=(\d{1,6})\Z")
+_RE_BUY = re.compile(r"^\[TPM\] Auction bought in (\d{1,6})ms\Z")
 _RE_COFL_PING = re.compile(r"^\[Coflnet\]:?.*The time to receive flips is estimated to be (\d{1,6}(?:\.\d{1,3})?)ms")
 _RE_COFL_DELAY = re.compile(r"^\[Coflnet\]:?.*You are currently delayed by (\d{1,4}(?:\.\d{1,3})?)s")
 _COFL_NO_DELAY = "You are currently not delayed at all"

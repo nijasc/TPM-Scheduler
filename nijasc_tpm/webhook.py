@@ -20,7 +20,7 @@ _DISCORD_RE = re.compile(
 )
 # Only honoured when NIJASC_TPM_ALLOW_LOCAL_WEBHOOK=1 (used by the test-suite).
 _LOCAL_RE = re.compile(
-    r"^http://127\.0\.0\.1:\d{2,5}/api/webhooks/\d+/[A-Za-z0-9._\-]+(?:\?[A-Za-z0-9_=&%.\-]*)?$"
+    r"^http://127\.0\.0\.1:\d{2,5}/api/webhooks/\d+/[A-Za-z0-9._\-]+(?:\?[A-Za-z0-9_=&%.\-]*)?\Z"
 )
 
 

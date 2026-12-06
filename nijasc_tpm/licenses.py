@@ -29,9 +29,9 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import panel
 
-_SLOT = re.compile(r"^[0-9]{1,12}$")
-_LICENSE = re.compile(r"^[0-9]{1,3}$")
-_UUID = re.compile(r"^[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12}$")
+_SLOT = re.compile(r"^[0-9]{1,12}\Z")
+_LICENSE = re.compile(r"^[0-9]{1,3}\Z")
+_UUID = re.compile(r"^[0-9a-fA-F]{8}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{4}-?[0-9a-fA-F]{12}\Z")
 
 PREFIX = "[Coflnet]:"
 BURST = 0.05            # lines of one message arrive together: closer than this to the one before
@@ -43,14 +43,14 @@ MAX_LINES = 60
 _CLICK_NOTE = re.compile(r"\s*\(\d{1,2}\)\s+/\S.*$")
 _CLICK_MARK = re.compile(r"(?<=\S)\(\d{1,2}\)(?=\s|$)")
 
-_ROW = re.compile(r"^(\d{1,3})>\s+(\S{1,40})\s+([A-Z_]{3,30})\s+(.{1,40}?)\s*$")
+_ROW = re.compile(r"^(\d{1,3})>\s+(\S{1,40})\s+([A-Z_]{3,30})\s+(.{1,40}?)\s*\Z")
 # An expired license has no number in front of its ">". At the start of a line the scheduler
 # takes a ">" for TPM's prompt and removes it, so the row arrives with or without it.
 _ROW_EXPIRED = re.compile(r"^(?:>\s+)?([A-Za-z0-9_.]{1,40})\s+([A-Z_]{3,30})\s+expired\b")
 _DEFAULT = re.compile(r"\bYour default account is ([A-Za-z0-9_]{1,16})\b")
 _UNCOVERED = re.compile(r"\bYou don't have a license for ([A-Za-z0-9_]{1,16})\b")
-_SLOT_ROW = re.compile(r"^(\d{1,12}): ([A-Z_]{3,30}) until ([0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9:]{5,8})Z?, assigned to (\S{1,40})$")
-_SLOT_OTHER = re.compile(r"^([A-Z_]{3,30}) until ([0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9:]{5,8})Z?: owned and managed by another account$")
+_SLOT_ROW = re.compile(r"^(\d{1,12}): ([A-Z_]{3,30}) until ([0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9:]{5,8})Z?, assigned to (\S{1,40})\Z")
+_SLOT_OTHER = re.compile(r"^([A-Z_]{3,30}) until ([0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9:]{5,8})Z?: owned and managed by another account\Z")
 _BUTTONS = re.compile(r"\s*\[?\s*\[?(?:EXTEND|RENEW)\]?\s*\]?\s*$")      # what can be clicked behind a license
 
 

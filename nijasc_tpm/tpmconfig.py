@@ -19,8 +19,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import json5
 from .fsutil import atomic_write
 
-IGN_RE = re.compile(r"^[A-Za-z0-9_]{2,16}$")
-DISCORD_ID_RE = re.compile(r"^\d{17,20}$")
+IGN_RE = re.compile(r"^[A-Za-z0-9_]{2,16}\Z")
+DISCORD_ID_RE = re.compile(r"^\d{17,20}\Z")
 
 _HEADER = (
     "// TPM settings. Edit with: nijasc-tpm config tpm\n"

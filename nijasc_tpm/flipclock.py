@@ -29,7 +29,7 @@ from .fsutil import atomic_write
 
 # Anchored like everything the scheduler reads from the console: a line of chat from
 # another player starts with that player's name and cannot produce this.
-_LINE = re.compile(r"^\[TPM\] Flipping ([A-Za-z0-9_]{1,16}) (on|off)$")
+_LINE = re.compile(r"^\[TPM\] Flipping ([A-Za-z0-9_]{1,16}) (on|off)\Z")
 
 KEEP = 90 * 86400.0         # spans older than this are forgotten
 MAX_SPANS = 20000

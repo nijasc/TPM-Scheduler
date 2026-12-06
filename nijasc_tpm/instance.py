@@ -70,7 +70,7 @@ STOPPED = "stopped"
 
 CRASH_LOOP_AT = 5           # consecutive failures before the loud alert
 SHIM = str(Path(__file__).with_name("_ptyshim.py"))
-_TPM_DATED_LOG = re.compile(r"^\d{1,2}-\d{1,2}-\d{2}_\d{1,2}-\d{2}(?:am|pm)\.log$")
+_TPM_DATED_LOG = re.compile(r"^\d{1,2}-\d{1,2}-\d{2}_\d{1,2}-\d{2}(?:am|pm)\.log\Z")
 _INPUT_UNSAFE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 # What every account takes from the scheduler: its settings, and the timings the

@@ -39,8 +39,8 @@ log = logging.getLogger("nijasc_tpm.tunnel")
 OFF, STARTING, RUNNING, ERROR = "off", "starting", "running", "error"
 
 _QUICK_URL = re.compile(r"https://[a-z0-9][a-z0-9-]{3,80}\.trycloudflare\.com")
-_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-_TOKEN = re.compile(r"^[A-Za-z0-9_\-+/=.]{40,4000}$")
+_UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
+_TOKEN = re.compile(r"^[A-Za-z0-9_\-+/=.]{40,4000}\Z")
 _LOGIN_URL = re.compile(r"https://dash\.cloudflare\.com/argotunnel\?\S+")
 
 
@@ -145,7 +145,7 @@ def render_config(tunnel_id: str, credentials: Path, hostname: str, port: int) -
     cloudflared refuses to open quick tunnels when ~/.cloudflared/config.yml exists)."""
     if not _UUID.match(tunnel_id):
         raise ValueError("invalid tunnel id")
-    if not re.match(r"^[a-z0-9.-]{4,253}$", hostname):
+    if not re.match(r"^[a-z0-9.-]{4,253}\Z", hostname):
         raise ValueError("invalid hostname")
     return (
         "# Written by nijasc-tpm. Changes are overwritten.\n"

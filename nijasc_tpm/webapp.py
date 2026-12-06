@@ -48,9 +48,9 @@ from .supervisor import Refused
 from .tunnel import load_secrets
 from .webhook import validate_webhook_url
 
-_SESSION_ID = re.compile(r"^[A-Za-z0-9-]{8,128}$")
+_SESSION_ID = re.compile(r"^[A-Za-z0-9-]{8,128}\Z")
 log = logging.getLogger("nijasc_tpm")
-_HOST = re.compile(r"^[A-Za-z0-9.-]{1,253}(?::[0-9]{1,5})?$")
+_HOST = re.compile(r"^[A-Za-z0-9.-]{1,253}(?::[0-9]{1,5})?\Z")
 
 
 def network_of(address: str) -> str:

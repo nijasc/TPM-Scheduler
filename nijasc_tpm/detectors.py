@@ -87,14 +87,14 @@ KICK_TOO_OLD = "too-old"
 # chat written by other players ("Name: text", "[Chat] Name: text"), and those
 # lines always start with the sender. Anchoring means nobody can fake a kick,
 # a crash or - worst of all - a Microsoft sign-in code by typing it in chat.
-_RE_LOGIN_ATTEMPT = re.compile(r"^Trying to log into ([A-Za-z0-9_]{1,16})$")
-_RE_LOGGED_IN = re.compile(r"^([A-Za-z0-9_]{1,16}) logged in!$")
-_RE_KICKED = re.compile(r"^\[TPM\] ([A-Za-z0-9_]{1,16}) kicked because (.*?)(?:\s*:\()?$")
+_RE_LOGIN_ATTEMPT = re.compile(r"^Trying to log into ([A-Za-z0-9_]{1,16})\Z")
+_RE_LOGGED_IN = re.compile(r"^([A-Za-z0-9_]{1,16}) logged in!\Z")
+_RE_KICKED = re.compile(r"^\[TPM\] ([A-Za-z0-9_]{1,16}) kicked because (.*?)(?:\s*:\()?\Z")
 _RE_MSA_CODE = re.compile(
     r"^To sign in, use a web browser to open the page https://(?:www\.)?microsoft\.com/\S*"
     r" and (?:use|enter) the code ([A-Z0-9]{6,12})(?: |\.|$)"
 )
-_RE_CRASH = re.compile(r"^There was an error:\s*(.*)$")
+_RE_CRASH = re.compile(r"^There was an error:\s*(.*)\Z")
 _RE_BANNED = re.compile(r"\bbann?ed\b|\bban\b|blacklist", re.IGNORECASE)
 _RE_OTHER_LOCATION = re.compile(r"another location|logged in from|logged into this account", re.IGNORECASE)
 

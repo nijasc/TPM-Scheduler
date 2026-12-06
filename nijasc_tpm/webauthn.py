@@ -37,10 +37,10 @@ from typing import Any, Dict, Optional, Tuple
 MAX_FIELD = 16 * 1024           # the longest thing a browser may send for one field, in bytes
 ALGORITHMS = (-7, -257)         # ES256, RS256: in the order they are asked for
 
-_B64 = re.compile(r"^[A-Za-z0-9_-]*$")
-_HOST = re.compile(r"^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$")
-_ORIGIN = re.compile(r"^(https?)://([^/:@\s\[\]]{1,253})(?::(\d{1,5}))?$")
-_NUMERIC = re.compile(r"^[0-9.]+$")
+_B64 = re.compile(r"^[A-Za-z0-9_-]*\Z")
+_HOST = re.compile(r"^(?=.{1,253}\Z)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\Z")
+_ORIGIN = re.compile(r"^(https?)://([^/:@\s\[\]]{1,253})(?::(\d{1,5}))?\Z")
+_NUMERIC = re.compile(r"^[0-9.]+\Z")
 
 
 class Refused(Exception):

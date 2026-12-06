@@ -19,9 +19,9 @@ from typing import Any, Deque, Dict, List, Optional, Sequence, Tuple
 
 from .fsutil import atomic_write
 
-_BOUGHT = re.compile(r"^You purchased (.+?) for ([\d,]{1,20}) coins!$")
-_SOLD = re.compile(r"^\[Auction\] (.+?) bought (.+?) for ([\d,]{1,20}) coins CLICK$")
-_SPEED = re.compile(r"^\[TPM\] Auction bought in (\d{1,6})ms$")
+_BOUGHT = re.compile(r"^You purchased (.+?) for ([\d,]{1,20}) coins!\Z")
+_SOLD = re.compile(r"^\[Auction\] (.+?) bought (.+?) for ([\d,]{1,20}) coins CLICK\Z")
+_SPEED = re.compile(r"^\[TPM\] Auction bought in (\d{1,6})ms\Z")
 # What the chat line does not say (MessageHandler.js, flipText):
 #     [TPM] Flip bought tag=HYPERION auction=<32 hex> price=900 target=1200 profit=250
 #     [TPM] Flip sold tag=HYPERION auction=<32 hex> price=1200 paid=900 real=264 held=5400 cuts=0 finder=SNIPER
@@ -30,15 +30,15 @@ _SPEED = re.compile(r"^\[TPM\] Auction bought in (\d{1,6})ms$")
 # sale earned after Hypixel's fees (TPM's Ledger.js works that out); held the seconds from
 # buying to selling. "collected" is a sale that happened while the bot was away: there is no
 # chat line for it, so this line is the sale.
-_FLIP = re.compile(r"^\[TPM\] Flip (bought|sold|collected)((?: [a-z]{1,12}=[A-Za-z0-9_:.%\-]{1,200}){1,12})$")
-_FLIP_FINDER = re.compile(r"^[A-Za-z0-9_]{1,24}$")
+_FLIP = re.compile(r"^\[TPM\] Flip (bought|sold|collected)((?: [a-z]{1,12}=[A-Za-z0-9_:.%\-]{1,200}){1,12})\Z")
+_FLIP_FINDER = re.compile(r"^[A-Za-z0-9_]{1,24}\Z")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
 PROFIT_DAYS = 30        # the dashboard's sums and the table per finder look this far back
-_FLIP_TAG = re.compile(r"^[A-Z0-9_:\-]{1,60}$")
-_FLIP_AUCTION = re.compile(r"^[0-9a-f]{32}$")
-_FLIP_NUMBER = re.compile(r"^-?\d{1,16}$")
+_FLIP_TAG = re.compile(r"^[A-Z0-9_:\-]{1,60}\Z")
+_FLIP_AUCTION = re.compile(r"^[0-9a-f]{32}\Z")
+_FLIP_NUMBER = re.compile(r"^-?\d{1,16}\Z")
 FLIP_WINDOW = 60.0  # seconds between the chat line and the details of the same flip
-_ACCOUNT_PREFIX = re.compile(r"^([A-Za-z0-9_]{1,16}): (.+)$")
+_ACCOUNT_PREFIX = re.compile(r"^([A-Za-z0-9_]{1,16}): (.+)\Z")
 _COFL_TIER = re.compile(r"You have (.+?) until (.+?)$")
 _COFL_FREE = "You use the FREE version of the flip finder"
 _COFL_CONNECTED = "[TPM] Started cofl connection!"

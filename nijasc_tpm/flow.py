@@ -24,11 +24,11 @@ WINDOW = 60                 # minutes that are added up
 KINDS = ("offered", "blocked", "bought", "lost", "busy", "away", "poor")
 
 # TPM, for every flip Coflnet sends (tpm/TPM-bot/CoflWs.js)
-_OFFERED = re.compile(r"^\[TPM\] [A-Za-z0-9_]{1,16} is trying to purchase .{1,200} for \S{1,20} \(target \S{1,20}\)$")
+_OFFERED = re.compile(r"^\[TPM\] [A-Za-z0-9_]{1,16} is trying to purchase .{1,200} for \S{1,20} \(target \S{1,20}\)\Z")
 # ... the bot was in a menu or in the middle of something: the flip waits, and is mostly gone by then
-_BUSY = re.compile(r"^\[TPM\] .{1,200} added to pipeline because .{1,200}!$")
+_BUSY = re.compile(r"^\[TPM\] .{1,200} added to pipeline because .{1,200}!\Z")
 # ... the bot was on its way to its island, or not ready yet
-_AWAY = re.compile(r"^\[TPM\] Can't open flips while .{1,40} :\($")
+_AWAY = re.compile(r"^\[TPM\] Can't open flips while .{1,40} :\(\Z")
 # ... the auction showed a potato: somebody had bought it already
 _POTATO = "[TPM] Potatoed :("
 # Coflnet, once a minute: how many flips the account's settings blocked. The words have changed
@@ -36,11 +36,11 @@ _POTATO = "[TPM] Potatoed :("
 # blocked 135 in the last minute"); the number is the first one in the line.
 _BLOCKED = re.compile(r"^\[Coflnet\]:\s+(?=.{0,160}\bblocked\b)(?=.{0,160}\bminute\b)\D{0,80}(\d{1,3}(?:,\d{3}){0,3}|\d{1,9})\b")
 # The game, to the account itself
-_BOUGHT = re.compile(r"^You purchased .{1,200} for [\d,]{1,20} coins!$")
+_BOUGHT = re.compile(r"^You purchased .{1,200} for [\d,]{1,20} coins!\Z")
 _LOST = ("This auction wasn't found!", "This auction is unavailable!", "This auction has expired!",
          "There was an error with the auction house!")
 _POOR = ("You don't have enough coins to afford this bid!", "You cannot afford this bid!")
-_ACCOUNT_PREFIX = re.compile(r"^([A-Za-z0-9_]{1,16}): (.+)$")
+_ACCOUNT_PREFIX = re.compile(r"^([A-Za-z0-9_]{1,16}): (.+)\Z")
 
 
 def kind_of(line: str, accounts: Sequence[str] = ()) -> Optional[Dict[str, int]]:

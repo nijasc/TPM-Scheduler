@@ -21,7 +21,7 @@ ORANGE = 0xE67E22
 RED = 0xED4245
 GREY = 0x99AAB5
 
-_IGN = re.compile(r"^[A-Za-z0-9_]{1,16}$")
+_IGN = re.compile(r"^[A-Za-z0-9_]{1,16}\Z")
 
 # Discord limits
 _TITLE = 256
@@ -332,7 +332,7 @@ def liquidation_finished(ctx: Context, reason: str, purse: int, before: Optional
 
 
 def dashboard(ctx: Context, *, url: str, temporary: bool) -> Message:
-    safe = url if re.match(r"^https://[A-Za-z0-9.-]{4,253}$", url) else ""
+    safe = url if re.match(r"^https://[A-Za-z0-9.-]{4,253}\Z", url) else ""
     text = "The web dashboard is reachable at\n**%s**" % (safe or "(address unavailable)")
     if temporary:
         text += "\n-# This is a temporary address: it changes whenever the tunnel restarts."

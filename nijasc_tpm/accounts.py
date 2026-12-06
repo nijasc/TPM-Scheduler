@@ -33,7 +33,7 @@ from .paths import RUNTIME_DIR_NAME, TPM_CONFIG_NAME, Paths
 MAIN = "main"                   # the account in the bot folder itself
 FOLDER = "accounts"
 MAX_ACCOUNTS = 16               # every account is a TPM process of a few hundred megabytes
-ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}\Z")
 
 # What a new account does not take over from the one it is modelled on: who it is, and
 # what belongs to that account alone (its Coflnet session, its own rotation timers).

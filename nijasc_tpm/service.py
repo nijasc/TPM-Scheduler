@@ -41,8 +41,8 @@ SYSTEM = "system"
 USER = "user"
 NONE = "none"
 
-_SAFE_PATH = re.compile(r"^/[A-Za-z0-9_./@+,:=-]*$")
-_SAFE_NAME = re.compile(r"^[a-z_][a-z0-9_-]{0,31}\$?$")
+_SAFE_PATH = re.compile(r"^/[A-Za-z0-9_./@+,:=-]*\Z")
+_SAFE_NAME = re.compile(r"^[a-z_][a-z0-9_-]{0,31}\$?\Z")
 
 
 class ServiceError(Exception):
@@ -149,7 +149,7 @@ def render_unit(kind: str, *, home: Path, command: List[str], user: str = "", gr
     for part in command:
         if part.startswith("/"):
             _check_path("The program path", part)
-        elif not re.match(r"^[A-Za-z0-9_.@+,:=-]+$", part):
+        elif not re.match(r"^[A-Za-z0-9_.@+,:=-]+\Z", part):
             raise ServiceError("unsupported character in command part '%s'" % part)
     exec_start = " ".join(command + ["run"])
 
@@ -270,7 +270,7 @@ def render_update_units(*, home: Path, command: List[str]) -> Tuple[str, str]:
     for part in command:
         if part.startswith("/"):
             _check_path("The program path", part)
-        elif not re.match(r"^[A-Za-z0-9_.@+,:=-]+$", part):
+        elif not re.match(r"^[A-Za-z0-9_.@+,:=-]+\Z", part):
             raise ServiceError("unsupported character in command part '%s'" % part)
     header = "# Written by `nijasc-tpm setup`. Changes here are overwritten by the next setup run."
     path_unit = "\n".join([
@@ -540,7 +540,7 @@ def remove_legacy() -> List[str]:
 
 def find_tpm_processes(exclude_dir: Optional[Path] = None) -> List[Tuple[int, str]]:
     """TPM programs running on this machine that we can see: (pid, program path)."""
-    pattern = re.compile(r"^(?:TPM-\d+(?:\.\d+)*-linux|TPM-loader-linux|TPM-rewrite-linux)$")
+    pattern = re.compile(r"^(?:TPM-\d+(?:\.\d+)*-linux|TPM-loader-linux|TPM-rewrite-linux)\Z")
     skip = os.path.realpath(str(exclude_dir)) if exclude_dir else None
     found: List[Tuple[int, str]] = []
     try:

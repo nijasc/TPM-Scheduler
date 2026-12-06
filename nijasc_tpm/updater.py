@@ -55,9 +55,9 @@ class Source:
 TPM = Source(TPM_REPO, "TPM-rewrite-linux", ENV_API, listing=True)
 TPM_UPSTREAM = Source(TPM_UPSTREAM_REPO, "TPM-rewrite-linux", ENV_UPSTREAM_API)
 
-BINARY_RE = re.compile(r"^TPM-(\d{1,6}(?:\.\d{1,6}){0,3})-linux$")
-_VERSION_RE = re.compile(r"^v?(\d{1,6}(?:\.\d{1,6}){0,3})$")
-_SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+BINARY_RE = re.compile(r"^TPM-(\d{1,6}(?:\.\d{1,6}){0,3})-linux\Z")
+_VERSION_RE = re.compile(r"^v?(\d{1,6}(?:\.\d{1,6}){0,3})\Z")
+_SHA256_RE = re.compile(r"^[0-9a-f]{64}\Z")
 
 MAX_SIZE = 2 * 1024 ** 3
 CHECK_INTERVAL = 10 * 60

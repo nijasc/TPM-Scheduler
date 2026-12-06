@@ -59,8 +59,8 @@ DIRECT, HELPER, MANUAL, CHECKOUT = "direct", "helper", "manual", "checkout"
 
 UpdateError = updater.UpdateError
 
-_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-_VERSION = re.compile(r"^\d{1,6}(?:\.\d{1,6}){0,3}$")
+_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}\Z")
+_VERSION = re.compile(r"^\d{1,6}(?:\.\d{1,6}){0,3}\Z")
 _LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 _COMMIT_REF = re.compile(r"\s*\(\s*[0-9a-f]{7,40}\s*\)")
 
