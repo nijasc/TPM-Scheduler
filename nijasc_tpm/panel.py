@@ -15,7 +15,7 @@ import json
 import re
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 VERSION = 1
 MAX_FILE = 2 * 1024 * 1024
@@ -138,6 +138,11 @@ def _auctions(raw: Any) -> Optional[Dict[str, Any]]:
         item["hold"] = _text(entry.get("hold"), 160)
         item["key"] = fingerprint({"uuid": item["uuid"]}) if item["status"] == "active" and item["uuid"] else ""
         items.append(item)
+    # One item is on the auction house once. TPM adds what it lists to the list it last read, so
+    # an item it took back and listed again can be there twice until the list is read anew: the
+    # later entry is the listing that exists.
+    latest = {item["uuid"]: index for index, item in enumerate(items) if item["uuid"]}
+    items = [item for index, item in enumerate(items) if not item["uuid"] or latest[item["uuid"]] == index]
     return {"at": _time(raw.get("at")), "items": items}
 
 
@@ -275,12 +280,53 @@ def read(saved_data: Path, name: str, now: Optional[float] = None) -> Optional[D
     return view
 
 
+def after_claim(price: int) -> int:
+    """What arrives in the purse when a sale of ``price`` is collected: from a million on, 1%
+    stays with Hypixel, but never so much that less than a million is left. (The same as
+    collected() in tpm/TPM-bot/Ledger.js.)"""
+    if price < 1_000_000:
+        return max(0, price)
+    return max(1_000_000, (price * 99 + 50) // 100)
+
+
+def _counted(view: Dict[str, Any]) -> Tuple[List[Tuple[str, str, int]], Set[str]]:
+    """Where the account's coins on the auction house are, with every item counted in one place.
+
+    Returns the auctions that count, each as (the item's id, "listed" / "sold" / "expired",
+    its coins), and the ids of inventory items that do not count as "bought, not listed yet".
+
+    TPM writes the inventory down every quarter of a minute and the list of auctions when it
+    opens the menu (and adds what it lists itself). Between two looks the same item can be in
+    both: listed a moment ago and still in the inventory as it was read before, or taken back
+    from the auction house and still in the list as it was last opened. The newer look is
+    believed, and the item counts once.
+    """
+    auctions = view.get("auctions") or {}
+    inventory = view.get("inventory") or {}
+    seen_list, seen_inventory = auctions.get("at") or 0, inventory.get("at") or 0
+    held = {item["uuid"] for item in inventory.get("items") or [] if item["uuid"]}
+    parts: List[Tuple[str, str, int]] = []
+    listed_since: Set[str] = set()
+    for item in auctions.get("items") or []:
+        price = item["price"] or 0
+        if item["status"] in ("sold", "ended"):
+            parts.append((item["uuid"], "sold", after_claim(price)))
+            continue
+        if item["uuid"] in held:
+            if max(seen_list, item["since"] or 0) < seen_inventory:
+                continue                            # it is back in the inventory: the list is the older look
+            listed_since.add(item["uuid"])          # it was listed since the inventory was read
+        parts.append((item["uuid"], "expired" if item["status"] == "expired" else "listed", price))
+    return parts, listed_since
+
+
 def totals(view: Dict[str, Any]) -> Dict[str, Any]:
     """What the account holds, in coins.
 
     purse      in the purse right now
     listed     asking prices of the auctions that are still running
-    sold       auctions that sold and wait to be collected
+    sold       auctions that sold and wait to be collected: what arrives when they are, which
+               is the price less Hypixel's 1% from a million on (after_claim)
     expired    asking prices of expired auctions (the items are still the account's)
     inventory  Coflnet's prices of the items in the inventory that can be sold (shown, not summed)
     total      where the account's coins are: the purse, everything on the auction house (what
@@ -301,21 +347,24 @@ def totals(view: Dict[str, Any]) -> Dict[str, Any]:
                is not known yet, the bid itself. That is what selling out would raise; the
                total counts the coins that were bid instead (bid_coins).
     """
-    auctions = (view.get("auctions") or {}).get("items") or []
     inventory = (view.get("inventory") or {}).get("items") or []
     bids = (view.get("bids") or {}).get("items") or []
+    parts, listed_since = _counted(view)
 
-    def of(status: str) -> int:
-        return sum(item["price"] or 0 for item in auctions if item["status"] == status)
+    def of(kind: str) -> int:
+        return sum(coins for _uuid, where, coins in parts if where == kind)
+
+    def count(kind: str) -> int:
+        return sum(1 for _uuid, where, _coins in parts if where == kind)
 
     result = {
         "purse": view.get("purse"),
-        "listed": of("active"),
-        "listed_count": sum(1 for item in auctions if item["status"] == "active"),
-        "sold": of("sold") + of("ended"),
-        "sold_count": sum(1 for item in auctions if item["status"] in ("sold", "ended")),
+        "listed": of("listed"),
+        "listed_count": count("listed"),
+        "sold": of("sold"),
+        "sold_count": count("sold"),
         "expired": of("expired"),
-        "expired_count": sum(1 for item in auctions if item["status"] == "expired"),
+        "expired_count": count("expired"),
         "inventory": sum(item["value"] or 0 for item in inventory if not item["keep"]),
         "inventory_count": sum(1 for item in inventory if not item["keep"]),
         # sellable items whose price has not been looked up yet: until then the sum is too low
@@ -325,8 +374,9 @@ def totals(view: Dict[str, Any]) -> Dict[str, Any]:
         "bids_count": len(bids),
         "bids_known": view.get("bids") is not None,
         "bid_coins": sum(item["price"] or 0 for item in bids if item["mine"] is not False),
-        "stock": sum(item["paid"] or 0 for item in inventory if item["bought"]) + (view.get("pending") or 0),
-        "stock_count": sum(1 for item in inventory if item["bought"]),
+        "stock": sum(item["paid"] or 0 for item in inventory if item["bought"] and item["uuid"] not in listed_since)
+        + (view.get("pending") or 0),
+        "stock_count": sum(1 for item in inventory if item["bought"] and item["uuid"] not in listed_since),
     }
     result["total"] = ((result["purse"] or 0) + result["listed"] + result["sold"] + result["expired"]
                        + result["bid_coins"] + result["stock"])
@@ -354,6 +404,17 @@ def merged(views: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
     """Several overview() results as one: every account of every one, and the sums over all."""
     found = [account for view in views for account in view["accounts"]]
     summed: Dict[str, Any] = {key: sum(account["totals"][key] for account in found) for key in SUMMED}
+    # Accounts that share a co-op each see the co-op's auctions in their own list. Such an
+    # auction is one auction: it counts for the first account that has it, not once per member.
+    seen: Set[str] = set()
+    for account in found:
+        for uuid, where, coins in _counted(account)[0]:
+            if uuid and uuid in seen:
+                summed[where] -= coins
+                summed[where + "_count"] -= 1
+                summed["total"] -= coins
+            elif uuid:
+                seen.add(uuid)
     purses = [account["purse"] for account in found if account["purse"] is not None]
     summed["purse"] = sum(purses) if purses else None
     summed["accounts"] = len(found)

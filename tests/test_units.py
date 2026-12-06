@@ -1219,6 +1219,70 @@ class PanelTests(unittest.TestCase):
     def tearDown(self):
         support.cleanup(self.home)
 
+    def test_what_waits_to_be_collected_counts_with_what_will_arrive(self):
+        # Hypixel keeps 1% of a sale of a million and more, never so much that less than a million is left
+        for price, arrives in [(0, 0), (500, 500), (999_999, 999_999), (1_000_000, 1_000_000), (1_010_101, 1_000_000), (1_010_102, 1_000_001),
+                               (1_250_000, 1_237_500), (60_000_000, 59_400_000), (1_234_567_891, 1_222_222_212), (-5, 0)]:
+            self.assertEqual(panel.after_claim(price), arrives, price)
+        sale = {"slot": 10, "kind": "diamond_sword", "name": "Hyperion", "color": "6", "count": 1, "tag": "HYPERION", "icon": "HYPERION",
+                "uuid": "aaaa1111-2222", "status": "sold", "price": 60_000_000, "bin": True, "ends": None, "buyer": "Someone"}
+        support.write_panel(self.paths, "Notch", at=self.now, purse=40_000_000, inventory={"at": self.now, "items": []},
+                            auctions={"at": self.now, "items": [sale, dict(sale, slot=11, uuid="bbbb1111-2222", price=900_000)]})
+        totals = panel.read(self.paths.saved_data, "Notch", self.now)["totals"]
+        self.assertEqual((totals["sold"], totals["sold_count"], totals["total"]), (59_400_000 + 900_000, 2, 40_000_000 + 59_400_000 + 900_000))
+        # ... which is the purse once it is collected: the total does not move
+        support.write_panel(self.paths, "Notch", at=self.now, purse=40_000_000 + 59_400_000 + 900_000,
+                            inventory={"at": self.now, "items": []}, auctions={"at": self.now, "items": []})
+        self.assertEqual(panel.read(self.paths.saved_data, "Notch", self.now)["totals"]["total"], totals["total"])
+
+    def test_an_item_is_in_one_place_and_counts_once(self):
+        uuid = "aaaa1111-2222-3333-4444-555566667777"
+        listing = {"slot": 10, "kind": "diamond_sword", "name": "Hyperion", "color": "6", "count": 1, "tag": "HYPERION", "icon": "HYPERION",
+                   "uuid": uuid, "status": "active", "price": 600_000_000, "bin": True, "ends": None, "buyer": ""}
+        in_bag = {"slot": 9, "kind": "diamond_sword", "name": "Hyperion", "color": "6", "count": 1, "tag": "HYPERION", "icon": "HYPERION",
+                  "uuid": uuid, "keep": "", "value": 590_000_000, "bought": True, "paid": 500_000_000}
+
+        def sums(auctions, inventory, when_list, when_bag):
+            support.write_panel(self.paths, "Notch", at=self.now, purse=100_000_000, auctions={"at": when_list, "items": auctions},
+                                inventory={"at": when_bag, "items": inventory})
+            view = panel.read(self.paths.saved_data, "Notch", self.now)
+            totals = view["totals"]
+            return view, (totals["listed"], totals["expired"], totals["stock"], totals["total"])
+
+        # expired and listed again before the list was read anew: the later entry is the listing there is
+        again = dict(listing, slot=-1, price=582_000_000)
+        view, found = sums([dict(listing, status="expired"), again], [], self.now - 600, self.now)
+        self.assertEqual(found, (582_000_000, 0, 0, 682_000_000))
+        self.assertEqual([(item["status"], item["price"]) for item in view["auctions"]["items"]], [("active", 582_000_000)])
+        # taken back from the auction house and seen in the inventory since: it counts as what it cost, not as listed too
+        _, found = sums([dict(listing, status="expired")], [in_bag], self.now - 600, self.now - 5)
+        self.assertEqual(found, (0, 0, 500_000_000, 600_000_000))
+        _, found = sums([listing], [in_bag], self.now - 600, self.now - 5)
+        self.assertEqual(found, (0, 0, 500_000_000, 600_000_000))
+        # listed a moment ago, and the inventory was read before that: it counts as listed, not as bought too
+        _, found = sums([dict(listing, since=self.now - 2)], [in_bag], self.now - 600, self.now - 5)
+        self.assertEqual(found, (600_000_000, 0, 0, 700_000_000))
+        _, found = sums([listing], [in_bag], self.now - 2, self.now - 5)                  # the menu itself was opened since
+        self.assertEqual(found, (600_000_000, 0, 0, 700_000_000))
+        # items without an id of their own cannot be told apart: they are left as they are
+        _, found = sums([dict(listing, uuid="")], [dict(in_bag, uuid="")], self.now - 600, self.now - 5)
+        self.assertEqual(found, (600_000_000, 0, 500_000_000, 1_200_000_000))
+
+    def test_an_auction_of_a_coop_counts_once_over_its_members(self):
+        shared = {"slot": 10, "kind": "diamond_sword", "name": "Hyperion", "color": "6", "count": 1, "tag": "HYPERION", "icon": "HYPERION",
+                  "uuid": "aaaa1111-2222-3333-4444-555566667777", "status": "active", "price": 500_000_000, "bin": True, "ends": None, "buyer": ""}
+        sold = dict(shared, slot=11, uuid="bbbb1111-2222-3333-4444-555566667777", status="sold", price=100_000_000)
+        own = dict(shared, slot=12, uuid="cccc1111-2222-3333-4444-555566667777", price=50_000_000)
+        for name, purse, auctions in (("Notch", 70_000_000, [shared, sold]), ("Steve", 50_000_000, [shared, sold, own])):
+            support.write_panel(self.paths, name, at=self.now, purse=purse, inventory={"at": self.now, "items": []},
+                                auctions={"at": self.now, "items": auctions})
+        both = panel.overview(self.paths.saved_data, ["Notch", "Steve"], self.now)
+        # each member sees the co-op's auctions; together they are 500M listed, 99M to collect, and Steve's own 50M
+        self.assertEqual([account["totals"]["total"] for account in both["accounts"]], [70_000_000 + 599_000_000, 50_000_000 + 649_000_000])
+        totals = both["totals"]
+        self.assertEqual((totals["listed"], totals["listed_count"], totals["sold"], totals["sold_count"]), (550_000_000, 2, 99_000_000, 1))
+        self.assertEqual(totals["total"], 120_000_000 + 550_000_000 + 99_000_000)
+
     def test_hold_and_what_the_account_bid_on(self):
         support.write_panel(self.paths, "Notch", at=self.now)
         view = panel.read(self.paths.saved_data, "Notch", self.now)
