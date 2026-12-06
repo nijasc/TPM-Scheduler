@@ -366,12 +366,63 @@ of them in the README.
 
 Effort S. No risk.
 
+## The leaderboard, further
+
+The Leaderboard tab ranks the best flips, the items and the accounts. What it could show next,
+from what is already counted or nearly so.
+
+### 37. The worst flips, next to the best
+
+The ten sales that lost most in the period, with item, finder and how long they lay. The best
+flips are pleasant to look at; the worst ones say what to block on Coflnet. A second list under
+the first, or one switch on its card ("Most profitable" / "Biggest losses").
+
+Effort S: the server keeps a second list of ten per day. No risk.
+
+### 38. Finders for the period that is chosen
+
+The Statistics page ranks the finders over 30 days and nothing else. With the period switch of
+the leaderboard (today, 7 days, 30 days, all time) the same table answers "which finder earned
+this week" and "which one lost since I changed the settings".
+
+Effort S. No risk.
+
+### 39. The hours that earn
+
+Profit by hour of the day, as one strip of 24 fields over the period chosen: when the bot earns
+and when it only pays fees. It is the number a planned restart, a pause at night or a second
+account in another time zone would be decided by.
+
+Effort M: sales are counted per day so far, not per hour. No risk.
+
+### 40. A new record, told on Discord
+
+A message when a flip beats the best one there ever was, or a day ends as the best day: item,
+profit, how long it took. Off by default; one line, no ping.
+
+Effort S. No risk.
+
+### 41. The best flips on the public report
+
+The public report shows sums and charts and no names. The five best flips of the period (item,
+profit, time to sell) fit that: an item's name gives away nothing about the account.
+
+Effort S. Risk: low; it is one more thing strangers can read, and has a switch of its own.
+
 ---
 
 ## Built from the last list
 
 For the record, what was on this list before and exists now:
 
+- **The leaderboard**: a tab of its own with the most profitable flips, the items flipped most
+  and the ones that earned most, the best day and the quickest flip, for today, a week, a month
+  or all time; with several accounts each one next to the others.
+- **A third reading of the new code for security**, and what it found fixed: a sign-in that was
+  under way while the password was changed kept its session, a passkey wrote itself back after
+  a new password removed it, anybody could push the owner's sign-in challenge out, the lock
+  file was committed from a job that runs other people's install scripts, and a piped
+  `update.sh` could be made to run an installer lying in the current folder.
 - **Why no flips arrive**: the Coflnet page counts what became of the last hour's flips (sent,
   blocked by your settings, bought, lost to somebody faster) and says what the numbers mean.
 - **Passkeys**: sign in with a fingerprint, a face or a security key; added with the password,
@@ -393,8 +444,8 @@ For the record, what was on this list before and exists now:
 - **Worth over time**: purse plus auctions as a line over 2, 30 or 90 days.
 - **Price cuts** for auctions that do not sell, by hand or on a schedule, with a floor.
 - **Menu recorder** (`/nt record`), and checks that run against the recordings.
-- Also: one command and one button that update everything, a five-place dashboard with a lean
-  Overview, the phone layout and the installable app.
+- Also: one command and one button that update everything, a dashboard of a few places with a
+  lean Overview, the phone layout and the installable app.
 - **Several accounts**, each a bot of its own, with all of them together on the Overview.
 - **Flipping time** to the second, and profit per hour of it, over the line of the worth.
 - **Screenshots**: what the bot has on its screen, every quarter of an hour and on a button.
