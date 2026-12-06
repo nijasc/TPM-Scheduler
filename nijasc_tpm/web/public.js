@@ -251,7 +251,7 @@
       card('Worth', 'Purse and auctions' + (several ? ' of all accounts together' : '') + ', from the start of the period to its end.', lineChart(data.line)),
       card('Flips per day', 'Bought and sold. Sales with a known cost earned ' + coins(totals.earned || 0) + ' coins in this period.',
         h('div', null, barChart(data.days), h('div', { class: 'legend' }, h('span', { class: 'key bought', text: 'Bought' }), h('span', { class: 'key sold', text: 'Sold' })))),
-      card(several ? 'Accounts' : 'Account', 'In the order of what they earned. Names and skins are not part of this page.',
+      card(several ? 'Accounts' : 'Account', several ? 'In the order of what they earned. Names and skins are not part of this page.' : 'Its name and skin are not part of this page.',
         h('div', { class: 'list' }, data.accounts.map(accountRow))),
       h('footer', { class: 'muted small report-foot', text: 'Coins are rounded. No account name, item or single flip is on this page or in a PDF made of it. Made with nijasc-tpm.' })]);
   }

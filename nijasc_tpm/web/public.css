@@ -25,7 +25,8 @@ body.public { background: hsl(var(--background)); }
 /* The bar is a box with nothing in it. It is drawn with a border, not a background: a
    printer leaves backgrounds out unless told otherwise, a border it always draws. */
 .redacted { display: inline-block; width: 112px; height: 0; border-top: 16px solid #000; border-radius: 2px; }
-:root[data-theme="dark"] .redacted { border-top-color: #000; outline: 1px solid hsl(var(--border)); }
+/* On a dark page a black bar cannot be seen: there the bar is light. On paper it is always black. */
+:root[data-theme="dark"] .redacted { border-top-color: hsl(var(--foreground) / 0.85); }
 .rank { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; font-weight: 700; white-space: nowrap; }
 .rank.vip { color: #1f9d3a; }
 .rank.mvp { color: #0f8fa8; }
