@@ -51,9 +51,10 @@ No `curl`? Use `wget -qO- https://raw.githubusercontent.com/nijasc/TPM-Scheduler
   and every line it prints are seen immediately. See [what it watches for](#what-it-watches-for).
 - **Discord alerts** that say what happened and what happens next, with times shown in your own
   time zone. The Microsoft sign-in code is posted too, so you can sign in from your phone.
-- **Web dashboard**: live status, flip statistics, TPM's console (read and type), what the bot
-  has on its screen, account and Coflnet management, all settings. Password protected,
-  reachable through Cloudflare Tunnel.
+- **Web dashboard**: live status, flip statistics, a [leaderboard](#the-leaderboard) of the best
+  flips, items and accounts, TPM's console (read and type), what the bot has on its screen,
+  account and Coflnet management, all settings. Password protected, reachable through
+  Cloudflare Tunnel.
 - **Sell out on a button**: the bots stop buying and turn what they hold into coins, until
   everything is sold or the purses hold an amount you name. See [liquidate](#liquidate).
 - **A report to show around**: what the bots earned as numbers and charts, on a page that needs
@@ -157,7 +158,7 @@ of a command says which one it is for: `nijasc-tpm --account Steve pause 2h`.
 
 Turn it on during setup or later with `nijasc-tpm web enable`.
 
-The top row has five places; what belongs together shares one of them and is reached through a
+The top row has six places; what belongs together shares one of them and is reached through a
 small row below it.
 
 - **Overview**: only what you look at every time. State, account and uptime with the buttons
@@ -184,6 +185,10 @@ small row below it.
     bot back. Four tiles (connection to Hypixel, Hypixel's server, this machine, Coflnet), each
     rated good, fair or slow with the bottleneck marked, and a chart per measure for the last
     two hours or the last day. See [what is measured](#what-the-network-tab-measures).
+- **Leaderboard**: the best of what was flipped, for today, a week, a month or all time. The
+  most profitable flips, the items flipped most and the ones that earned most, the best day,
+  and with several accounts each account next to the others. See
+  [the leaderboard](#the-leaderboard).
 - **Console**
   - *Console*: TPM's live output with colours, and a box to type commands.
   - *Screenshots*: what the bot has on its screen, kept every quarter of an hour and whenever
@@ -459,6 +464,36 @@ for every item it lists (`SavedData/ledger-<account>.json`), and when the item s
 - A sale that happened while the bot was offline is counted when the bot collects its coins on
   the next start.
 
+### The leaderboard
+
+The **Leaderboard** tab ranks what the bot flipped. It counts the same sales as the Profit card
+(items the bot bought and listed itself, with the profit [as above](#how-profit-is-counted)), and
+keeps of them what a ranking needs.
+
+- **The period** is chosen at the top: today, the last 7 or 30 days, or all time. Days are days
+  of the server's calendar, as everywhere else.
+- **Four figures:** the profit of the period with the number of sales and what one sale earned
+  on average; the share of sales that earned more than the item cost; how long an item took to
+  sell on average, with the quickest flip that made a profit; and the best day of the period
+  (for today, where there is only one day: the return, profit divided by what the items cost).
+- **Most profitable flips:** the ten sales that earned most, each with what the item cost, what
+  it sold for, how long it took and when, linked to its auction on Coflnet. A loss is never in
+  this list.
+- **Items:** the ten items that were flipped most often, or (one press) the ten that earned
+  most, with sales, profit, profit per sale and time to sell. One kind of item is one line,
+  whatever reforge or stars the single ones had.
+- **Accounts** (with more than one): every account over the same period, the one that earned
+  most first, with sales, profit, profit per sale and its share of sales with a profit. The
+  flips and items above are of all accounts together, or of the one chosen in the top bar.
+
+Counting starts with the first sale after the version that brought the leaderboard was
+installed (it begins with the sales that were still in the list of recent flips); where that is
+later than the period reaches back, the page says since when. For all time the ten best flips
+and up to 400 items are kept; for each of the last 30 days the ten best flips and up to 120
+items, so a week or a month is put together from its days. What a day came to is kept for two
+years, which is where the best day is found. Resetting the statistics starts the leaderboard
+over as well.
+
 ### What the Network tab measures
 
 | Measure | How | Says something about |
@@ -601,7 +636,7 @@ up after the first start with the TPM that comes with this version.
 
 | Reset | What goes | Afterwards |
 | --- | --- | --- |
-| Statistics | Flips bought and sold, profit, the finders, the list of recent flips | Counting starts again from now |
+| Statistics | Flips bought and sold, profit, the finders, the list of recent flips, the leaderboard | Counting starts again from now |
 | Worth and flipping time | The line of the worth, the flipping time, profit per hour | The next reading of purse and auction house is the new starting point |
 | Network measurements | What the Network tab shows | Measuring goes on |
 | Screenshots | Every picture in the library | The next one is taken as usual |
@@ -629,8 +664,8 @@ accounts Coflnet says it covers: that is decided on Coflnet's side.
 
 - *All accounts*: the Overview shows what they have together (purse, on auction, total), and
   every account in a row with its skin, its state, where it is in the game, what it is worth
-  and what it earned today, with buttons to pause or restart that one. Items and Statistics
-  show all accounts too.
+  and what it earned today, with buttons to pause or restart that one. Items, Statistics and
+  the Leaderboard show all accounts too.
 - *One account*: every page is about that account alone, as it always was.
 
 **Removing one:** *Settings > Accounts > Remove*, or `nijasc-tpm account remove NAME`. Its TPM is
@@ -826,7 +861,7 @@ logs/  SavedData/     written by TPM (SavedData/panel-<account>.json is what the
                       it bought and has not listed yet)
 .minecraft/           the saved Microsoft login (TPM runs with this folder as its home)
 .cloudflared/         tunnel credentials, when you use your own domain
-.nijasc-tpm/          control socket, logs, statistics, flipping time, screenshots (screens/),
+.nijasc-tpm/          control socket, logs, statistics, the leaderboard, flipping time, screenshots (screens/),
                       the liquidation that is running (liquidation.json), dashboard password
                       hash, cloudflared
 accounts/<name>/      every further account: a folder like this one for it alone (config.json5,
