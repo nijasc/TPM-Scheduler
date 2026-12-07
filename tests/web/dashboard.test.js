@@ -179,6 +179,7 @@ async function withDashboard(set, options, run) {
 // when it has drawn what the recorded data holds.
 const PAGES = [
     ['Overview', ['Purse', 'On auction', 'Total', 'Flipping time', 'Per hour', 'Inventory', 'Recent flips', 'Hyperion']],
+    ['Nodes', ['Add a node', 'Nodes cannot reach this server yet']],
     ['Items', ['Auction house', 'Relist expired', 'Collect sold (1)', 'Treecapitator', 'Sell regularly']],
     ['Liquidate', ['In the purse', 'Still to come', 'End value', 'Sell inventory', 'Stop at', 'Start selling out']],
     ['Statistics', ['Bought today', 'Profit', 'Flips per day', 'Worth over time']],
@@ -1387,4 +1388,55 @@ test('a report with nothing known yet, and no report at all', async () => {
     } finally {
         page.window.close();
     }
+});
+
+test('other servers: a node with its accounts, its sign-in code, its console and its buttons', async () => {
+    const made = { ok: true, code: 'ntj1-abc', command: 'curl -fsSL https://example/install.sh | sudo bash -s -- --join ntj1-abc', url: 'https://tpm.example.com', expires: 1800003600, name: 'vps-2' };
+    await withDashboard('two', { posts: { '/api/nodes': made } }, async (dashboard) => {
+        await dashboard.open('Nodes');
+        const node = ANSWERS.two['/api/nodes'].nodes[0];
+        for (const words of ['vps-chicago', 'Online', 'Nodes online', 'Notch', 'Steve', 'Microsoft sign-in needed for Steve', 'Add account']) dashboard.says(words, 'the nodes page');
+        const rows = () => Array.from(dashboard.document.querySelectorAll('.account-row'));
+        assert.strictEqual(rows().length, 2);
+        // pause the first account of the node: the command names the node and the account
+        rows()[0].querySelector('button[aria-label^="Pause"]').click();
+        await pause(40);
+        assert.deepStrictEqual(dashboard.posted().pop().body, { action: 'command', node: node.id, command: { action: 'pause', instance: node.instances[0].id } });
+        // its console: asked for, shown, typed into
+        rows()[0].querySelector('button[aria-label^="Console"]').click();
+        await pause(80);
+        assert.ok(dashboard.requests.some((request) => request.path === '/api/nodes/console'), 'the console was not asked for');
+        dashboard.says('Console of Notch on vps-chicago');
+        dashboard.says('ready for input');
+        const field = dashboard.document.querySelector('#node-console + form input');
+        field.value = '/stats';
+        field.closest('form').dispatchEvent(new dashboard.window.Event('submit', { cancelable: true }));
+        await pause(40);
+        assert.deepStrictEqual(dashboard.posted().pop().body, { action: 'command', node: node.id, command: { action: 'send', instance: node.instances[0].id, text: '/stats' } });
+        // the news of a moment later does not throw away what is being typed
+        field.value = 'half a comm';
+        dashboard.answers['/api/nodes'] = JSON.parse(JSON.stringify(ANSWERS.two['/api/nodes']));
+        dashboard.push('state', ANSWERS.two['/api/state']);
+        await pause(60);
+        assert.strictEqual(dashboard.document.querySelector('#node-console + form input').value, 'half a comm');
+        dashboard.check('the nodes page');
+    });
+    // a server nobody can reach yet: no join code, and why
+    await withDashboard('one', {}, async (dashboard) => {
+        await dashboard.open('Nodes');
+        dashboard.says('Nodes cannot reach this server yet');
+        assert.ok(dashboard.button('Add a node').disabled);
+    });
+    // a server that can be reached: the join code is made and shown as a command
+    const reachable = Object.assign({}, ANSWERS.one['/api/nodes'], { url: 'https://tpm.example.com', url_problem: '' });
+    await withDashboard('one', { answers: { '/api/nodes': reachable }, posts: { '/api/nodes': made } }, async (dashboard) => {
+        await dashboard.open('Nodes');
+        await dashboard.press('Add a node');
+        dashboard.document.querySelector('.dialog input').value = 'vps-2';
+        await dashboard.press('Make a join code', dashboard.document.querySelector('.dialog'));
+        await pause(60);
+        assert.deepStrictEqual(dashboard.posted().pop().body, { action: 'invite', name: 'vps-2' });
+        dashboard.says(made.command);
+        await dashboard.press('Done', dashboard.document.querySelector('.dialog'));
+    });
 });

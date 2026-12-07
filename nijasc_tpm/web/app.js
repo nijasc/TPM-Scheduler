@@ -201,6 +201,8 @@
     // Selling out: what the server says, and the plan as it is being put together on the page
     // (who takes part, whose inventory is sold, the amount to stop at as it was typed).
     liq: { data: null, at: 0, loading: false, choice: {}, amount: '' },
+    // other servers that report to this one, and the console of one of their accounts that is open
+    nodes: { data: null, at: 0, loading: false, error: '', console: null },
   };
   const now = () => Date.now() / 1000 + S.offset;
   const app = document.getElementById('app');
@@ -648,7 +650,7 @@
 
   /* Every page there is: id, name, icon. */
   const TABS = [
-    ['overview', 'Overview', 'grid'], ['items', 'Items', 'box'], ['liquidate', 'Liquidate', 'coins'], ['stats', 'Statistics', 'chart'], ['network', 'Network', 'activity'],
+    ['overview', 'Overview', 'grid'], ['nodes', 'Nodes', 'globe'], ['items', 'Items', 'box'], ['liquidate', 'Liquidate', 'coins'], ['stats', 'Statistics', 'chart'], ['network', 'Network', 'activity'],
     ['leaderboard', 'Leaderboard', 'trophy'], ['console', 'Console', 'terminal'],
     ['screens', 'Screenshots', 'image'],
     ['settings', 'Settings', 'sliders'], ['accounts', 'Accounts', 'user'], ['config', 'TPM config', 'file'], ['coflnet', 'Coflnet', 'coins'],
@@ -656,8 +658,8 @@
   ];
   /* What the row at the top shows: a page, or several pages that share one place there (the
      first one names it; the others are reached through the small row below it). */
-  const NAV = [['overview'], ['items', 'liquidate'], ['stats', 'network'], ['leaderboard'], ['console', 'screens'], ['settings', 'accounts', 'config', 'coflnet', 'danger']];
-  const SUB_NAMES = { stats: 'Flips', settings: 'General' };       // a page's name inside its group, where it differs
+  const NAV = [['overview', 'nodes'], ['items', 'liquidate'], ['stats', 'network'], ['leaderboard'], ['console', 'screens'], ['settings', 'accounts', 'config', 'coflnet', 'danger']];
+  const SUB_NAMES = { overview: 'This server', stats: 'Flips', settings: 'General' };       // a page's name inside its group, where it differs
   // On a phone the places share the bottom edge, six in a row: a long name stands there in short.
   const SHORT_NAMES = { stats: 'Stats', leaderboard: 'Leaders' };
 
@@ -701,7 +703,7 @@
     if (chosen && sub.scrollWidth > sub.clientWidth) sub.scrollLeft = Math.max(0, chosen.offsetLeft + chosen.offsetWidth - sub.clientWidth + 28);
     renderUpdateBanner(banner);
     S.forms = {};
-    ({ overview: mountOverview, items: mountItems, stats: mountStats, leaderboard: mountBoard, network: mountNetwork, console: mountConsole, screens: mountScreens, liquidate: mountLiquidate, accounts: mountAccounts, config: mountConfig, settings: mountSettings, coflnet: mountCoflnet, danger: mountDanger })[S.tab](view);
+    ({ overview: mountOverview, nodes: mountNodes, items: mountItems, stats: mountStats, leaderboard: mountBoard, network: mountNetwork, console: mountConsole, screens: mountScreens, liquidate: mountLiquidate, accounts: mountAccounts, config: mountConfig, settings: mountSettings, coflnet: mountCoflnet, danger: mountDanger })[S.tab](view);
   }
 
   /* The account switch follows what is chosen and how the accounts are doing. */
@@ -728,6 +730,7 @@
     if (view && S.tab === 'items' && Date.now() - S.items.at > 10000) loadItems();
     if (view && S.tab === 'leaderboard' && Date.now() - S.board.at > 30000) loadBoard();
     if (view && S.tab === 'screens' && Date.now() - S.screens.at > 60000) loadScreens();
+    if (view && S.tab === 'nodes') { if (Date.now() - S.nodes.at > 3000) loadNodes(); else mountNodes(view); }
     // while something is being sold the numbers move: every few seconds; otherwise now and then
     if (view && S.tab === 'liquidate' && Date.now() - S.liq.at > (S.data.liquidation && S.data.liquidation.state === 'running' ? 5000 : 20000)) loadLiquidation();
     const banner = document.getElementById('update-banner');
@@ -3485,6 +3488,238 @@
         footer: [h('a', { class: 'btn outline sm', href: 'https://sky.coflnet.com/flipper', target: '_blank', rel: 'noopener noreferrer' }, icon('external'), 'Flip settings on Coflnet'),
           h('a', { class: 'btn ghost sm', href: 'https://sky.coflnet.com/premium', target: '_blank', rel: 'noopener noreferrer' }, icon('external'), 'Premium')] }),
       h('div', { class: 'sticky-actions' }, button('Save and restart TPM', { icon: 'check', onclick: () => save(true) }), button('Save only', { variant: 'outline', onclick: () => save(false) })));
+  }
+
+  // -------------------------------------------------------------------- nodes
+  //
+  // Other servers that report to this one (nodes.py on the server). Each runs its own bots;
+  // this page shows them and passes on what is pressed. A press reaches a node within a
+  // moment; whether it worked comes back with the node's next report.
+
+  async function loadNodes() {
+    if (S.nodes.loading) return;
+    S.nodes.loading = true;
+    try {
+      S.nodes.data = await api('/api/nodes');
+      S.nodes.error = '';
+    } catch (error) {
+      S.nodes.error = error.message;
+    } finally {
+      S.nodes.loading = false;
+      S.nodes.at = Date.now();
+    }
+    const view = document.getElementById('view');
+    if (view && S.tab === 'nodes') mountNodes(view);
+    if (S.nodes.console) loadNodeConsole();
+  }
+
+  async function loadNodeConsole() {
+    const open = S.nodes.console;
+    if (!open) return;
+    let data = null;
+    try { data = await api('/api/nodes/console?node=' + encodeURIComponent(open.node) + '&instance=' + encodeURIComponent(open.instance)); } catch (_) { /* shown as it was */ }
+    if (!data || S.nodes.console !== open) return;
+    const box = document.getElementById('node-console');
+    if (!box) return;
+    const stuck = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+    fill(box, data.lines.length ? data.lines.map((line) => h('div', { text: line })) : h('div', { class: 'sys', text: 'Nothing printed yet.' }));
+    if (stuck) box.scrollTop = box.scrollHeight;
+  }
+
+  /* Ask a node to do something (see COMMANDS in nodes.py). */
+  function nodeCommand(node, command, message) {
+    return run(api('/api/nodes', { action: 'command', node: node.id, command }), message || 'Sent to ' + node.name + '.').then((done) => {
+      if (done) setTimeout(loadNodes, 1500);
+      return done;
+    });
+  }
+
+  async function inviteNode() {
+    const name = h('input', { class: 'input', placeholder: 'e.g. chicago-1 (optional)', maxLength: 32, spellcheck: false, 'aria-label': 'Name of the new node' });
+    if (!(await confirmDialog({ title: 'Add a node', confirm: 'Make a join code',
+      text: 'Another server becomes a node of this one: it runs bots of its own, and you see and steer them here. A fresh Linux VPS is all it needs.',
+      body: formRow('Name', 'How it is called here. Empty: its host name.', name) }))) return;
+    const made = await run(api('/api/nodes', { action: 'invite', name: name.value.trim() }));
+    if (!made) return;
+    loadNodes();
+    await confirmDialog({ title: 'Run this on the new server', confirm: 'Done', single: true,
+      body: h('div', { class: 'stack' },
+        h('p', { text: 'As root, or with sudo. It installs nijasc-tpm, joins this server and starts. Nothing else is asked.' }),
+        commandBox(made.command),
+        h('p', { class: 'muted small' }, 'The code works once, until ', h('span', { text: new Date(made.expires * 1000).toLocaleTimeString() }),
+          '. The node reports to ', h('span', { class: 'mono', text: made.url }), '. Add its Minecraft account on this page once it shows up.'),
+        h('p', { class: 'muted small' }, 'Already has nijasc-tpm? Run there: ', h('code', { class: 'mono', text: 'sudo nijasc-tpm node join ' + made.code }))) });
+  }
+
+  async function addNodeAccount(node) {
+    const name = h('input', { class: 'input', placeholder: 'Minecraft name', maxLength: 16, spellcheck: false, 'aria-label': 'Minecraft name' });
+    if (!(await confirmDialog({ title: 'Add an account on ' + node.name, confirm: 'Add',
+      text: 'Its TPM starts on that server and asks for a Microsoft sign-in once: the code appears here.',
+      body: formRow('Minecraft name', 'Capital letters matter.', name) }))) return;
+    const wanted = name.value.trim();
+    if (!IGN.test(wanted)) { toast('That is not a Minecraft name.', 'bad'); return; }
+    nodeCommand(node, { action: 'account-add', name: wanted }, 'Adding ' + wanted + ' on ' + node.name + '.');
+  }
+
+  function nodeRow(node, entry, live) {
+    const [label, kind, dot] = live ? (STATE_BADGES[entry.state] || [entry.state, '', true]) : ['Not reporting', 'outline', false];
+    const mine = { instance: entry.id };
+    const figure = (value, text, title) => h('div', { class: 'account-figure', title: title },
+      h('div', { class: 'strong tabular', text: value }), h('div', { class: 'muted small', text: text }));
+    const meta = h('span', { class: 'account-meta muted small' });
+    const parts = [];
+    const where = live ? whereabouts(entry) : null;
+    if (where) parts.push(where);
+    if (entry.state !== 'online' && entry.detail && !entry.login) parts.push(entry.detail);
+    if (entry.tpm_version) parts.push('TPM ' + entry.tpm_version);
+    if (live && entry.state === 'online' && entry.online_since) parts.push(h('span', null, 'online for ', h('span', { dataset: { since: entry.online_since }, text: fmt.dur(now() - entry.online_since) })));
+    parts.forEach((part, index) => { if (index) meta.append(' · '); meta.append(part); });
+    const notes = [];
+    if (live && entry.login && entry.login.code) {
+      notes.push(alertBox('warn', 'Microsoft sign-in needed for ' + entry.label,
+        h('div', null, h('div', null, 'Open ', h('a', { href: 'https://www.microsoft.com/link', target: '_blank', rel: 'noopener noreferrer', text: 'microsoft.com/link' }), ' and enter:'),
+          h('div', { class: 'signin-code mono', text: entry.login.code }))));
+    }
+    if (live && entry.cofl && entry.cofl.linked === false) {
+      const link = typeof entry.cofl.link === 'string' && entry.cofl.link.indexOf('https://sky.coflnet.com/') === 0 ? entry.cofl.link : '';
+      notes.push(alertBox('warn', 'Coflnet is not linked for ' + entry.label, 'It uses Coflnet\'s free flip finder until you sign in on Coflnet\'s page.',
+        link ? h('a', { class: 'btn sm', href: link, target: '_blank', rel: 'noopener noreferrer' }, icon('external'), 'Sign in to Coflnet') : null));
+    }
+    if (live && entry.halted_reason) notes.push(alertBox('bad', entry.label + ' is stopped and needs you', entry.halted_reason));
+    const open = S.nodes.console && S.nodes.console.node === node.id && S.nodes.console.instance === entry.id;
+    const actions = live ? h('div', { class: 'account-actions' },
+      entry.paused
+        ? button('', { variant: 'ghost icon-only sm', icon: 'play', label: 'Resume ' + entry.label, title: 'Resume', onclick: () => nodeCommand(node, Object.assign({ action: 'resume' }, mine), 'Resuming ' + entry.label) })
+        : button('', { variant: 'ghost icon-only sm', icon: 'pause', label: 'Pause ' + entry.label, title: 'Take it offline until you resume it', onclick: () => nodeCommand(node, Object.assign({ action: 'pause' }, mine), entry.label + ' is pausing') }),
+      button('', { variant: 'ghost icon-only sm', icon: 'refresh', label: 'Restart ' + entry.label, title: 'Restart its TPM', onclick: async () => {
+        if (await confirmDialog({ title: 'Restart ' + entry.label + ' now?', text: 'This account logs off and back on.', confirm: 'Restart' })) nodeCommand(node, Object.assign({ action: 'restart' }, mine), 'Restarting ' + entry.label);
+      } }),
+      button('', { variant: (open ? 'secondary' : 'ghost') + ' icon-only sm', icon: 'terminal', label: 'Console of ' + entry.label, title: 'Its console', onclick: () => {
+        S.nodes.console = open ? null : { node: node.id, instance: entry.id };
+        const view = document.getElementById('view');
+        if (view) mountNodes(view);
+        if (S.nodes.console) loadNodeConsole();
+      } }),
+      button('', { variant: 'ghost icon-only sm', icon: 'trash', label: 'Remove ' + entry.label, title: 'Remove this account from the node', onclick: async () => {
+        if (await confirmDialog({ title: 'Remove ' + entry.label + ' from ' + node.name + '?', destructive: true, confirm: 'Remove',
+          text: 'Its TPM is stopped and everything of it on that server is deleted: settings, saved login, statistics.' })) {
+          nodeCommand(node, Object.assign({ action: 'account-remove' }, mine), 'Removing ' + entry.label);
+        }
+      } })) : null;
+    const row = h('div', { class: 'list-item account-row' },
+      h('div', { class: 'account-open' }, face(entry, 'lg'),
+        h('span', { class: 'account-who' }, h('span', { class: 'account-name' }, h('span', { class: 'truncate', text: entry.label }), badge(label, kind, dot)), meta)),
+      figure(entry.money && entry.money.total !== null ? fmt.coins(entry.money.total) : '–', 'worth',
+        entry.money && entry.money.total !== null ? fmt.int(entry.money.total) + ' coins: the purse plus everything on the auction house' : 'Shown once the account has joined SkyBlock'),
+      figure(signedCoins(entry.profit.today), 'sales today', fmt.int(entry.profit.today) + ' coins earned by sales today'),
+      figure(signedCoins(entry.profit.week), '7 days', fmt.int(entry.profit.week) + ' coins earned by sales in the last 7 days'),
+      actions);
+    return notes.length ? h('div', { class: 'stack' }, [row].concat(notes)) : row;
+  }
+
+  /* The console of one account of a node: what it printed lately, and a line to type into it. */
+  function nodeConsoleCard(data) {
+    const open = S.nodes.console;
+    const node = open && (data.nodes || []).find((entry) => entry.id === open.node);
+    const entry = node && node.instances.find((row) => row.id === open.instance);
+    if (!node || !entry) return h('div', { hidden: true });
+    const input = h('input', { class: 'input', placeholder: 'Type a command for ' + entry.label, autocomplete: 'off', spellcheck: false, maxLength: 256, 'aria-label': 'Command' });
+    const form = h('form', { class: 'console-input', onsubmit: async (event) => {
+      event.preventDefault();
+      const text = input.value.trim();
+      if (!text) return;
+      input.value = '';
+      if (!(await nodeCommand(node, { action: 'send', instance: entry.id, text }, 'Sent.')) && !input.value) input.value = text;
+    } }, input, button('Send', { type: 'submit', icon: 'send' }));
+    return card('Console of ' + entry.label + ' on ' + node.name, 'What its TPM printed lately; it follows every few seconds. What you type goes to that TPM.',
+      h('div', null, h('div', { class: 'console mini', id: 'node-console', tabindex: '0', 'aria-label': 'Console of ' + entry.label }, h('div', { class: 'sys', text: 'Loading…' })), form),
+      { action: button('', { variant: 'ghost icon-only sm', icon: 'x', label: 'Close the console', title: 'Close', onclick: () => {
+        S.nodes.console = null;
+        const view = document.getElementById('view');
+        if (view) mountNodes(view);
+      } }) });
+  }
+
+  function nodeCard(node, ours) {
+    const live = node.online;
+    const entries = live ? node.instances : node.stale;
+    const head = [badge(live ? 'Online' : 'Not reporting', live ? 'ok' : 'warn', live ? 'pulse' : true)];
+    if (node.version && node.version !== ours) head.push(badge('nijasc-tpm ' + node.version, 'outline'));
+    const meta = [node.host || '?'];
+    if (!live && node.seen) meta.push(h('span', null, 'last report ', h('span', { dataset: { since: node.seen }, text: fmt.dur(now() - node.seen) }), ' ago'));
+    const line = h('p', { class: 'muted small' });
+    meta.forEach((part, index) => { if (index) line.append(' · '); line.append(part); });
+    const results = (node.results || []).slice(0, 4).map((result) => h('div', { class: 'muted small' },
+      badge(result.ok ? 'done' : 'failed', result.ok ? 'ok' : 'bad'), ' ', result.action + (result.name ? ' ' + result.name : ''),
+      result.error ? ': ' + result.error : ''));
+    const waiting = (node.pending || []).length ? h('p', { class: 'muted small', text: fmt.plural(node.pending.length, 'command') + ' on the way' }) : null;
+    const body = h('div', { class: 'stack' }, line,
+      entries.length ? h('div', { class: 'list' }, entries.map((entry) => nodeRow(node, entry, live)))
+        : h('div', { class: 'empty', text: live ? 'No account on this node yet. Add one: it starts there right away.' : 'Nothing is known of its accounts since this server started.' }),
+      waiting, results.length ? h('div', { class: 'stack' }, results) : null);
+    const remove = button('', { variant: 'ghost icon-only sm', icon: 'trash', label: 'Remove the node ' + node.name, title: 'Remove this node', onclick: async () => {
+      if (await confirmDialog({ title: 'Remove the node ' + node.name + '?', destructive: true, confirm: 'Remove node',
+        text: 'It can no longer report here, and nothing pressed here reaches it. Its bots keep running on that server. To add it again, make a new join code.' })) {
+        if (await run(api('/api/nodes', { action: 'remove', node: node.id }), 'Removed ' + node.name + '.')) loadNodes();
+      }
+    } });
+    const actions = h('div', { class: 'row' },
+      live ? button('Add account', { variant: 'outline sm', icon: 'plus', onclick: () => addNodeAccount(node) }) : null,
+      live && node.version && node.version !== ours ? button('Update', { variant: 'ghost sm', icon: 'download', title: 'Install the newest nijasc-tpm on that server', onclick: async () => {
+        if (await confirmDialog({ title: 'Update nijasc-tpm on ' + node.name + '?', text: 'Its scheduler and bots restart; they are offline for about a minute.', confirm: 'Update' })) {
+          nodeCommand(node, { action: 'self-update' }, 'Updating ' + node.name + '.');
+        }
+      } }) : null,
+      remove);
+    return h('section', { class: 'card' },
+      h('div', { class: 'card-header' }, h('div', { class: 'titles' }, h('h3', { class: 'card-title' }, node.name, ' ', head)), actions),
+      h('div', { class: 'card-content' }, body));
+  }
+
+  function mountNodes(view) {
+    if (view.dataset.kind !== 'nodes') { fill(view); view.dataset.kind = 'nodes'; }
+    const own = (S.data.status && S.data.status.node) || { role: 'standalone' };
+    if (own.role === 'node') {
+      keyed(view, 'self', [own], () => card('This server is a node', 'It reports to another server, its main, which shows its accounts and can steer them.',
+        h('div', { class: 'stack' },
+          formRow('Main', 'Where its accounts are shown.', h('span', { class: 'mono', text: own.main })),
+          formRow('Name there', null, h('span', { text: own.name || '?' })),
+          formRow('State', own.error || null, badge({ connected: 'Reporting', connecting: 'Connecting', error: 'Cannot reach the main', refused: 'The main no longer knows it' }[own.state] || own.state,
+            own.state === 'connected' ? 'ok' : own.state === 'refused' ? 'bad' : 'warn', own.state === 'connected' ? 'pulse' : true)))));
+      return;
+    }
+    const data = S.nodes.data;
+    if (!data) {
+      if (!S.nodes.loading) loadNodes();
+      keyed(view, 'loading', [S.nodes.error], () => (S.nodes.error ? h('div', { class: 'empty' }, h('p', { text: S.nodes.error }), button('Try again', { variant: 'outline sm', icon: 'refresh', onclick: loadNodes }))
+        : h('div', { class: 'empty', text: 'Loading…' })));
+      return;
+    }
+    const nodes = data.nodes || [];
+    const online = nodes.filter((node) => node.online);
+    const rows = online.flatMap((node) => node.instances);
+    keyed(view, 'head', [data.url, data.url_problem, data.invites, nodes.length, online.length, rows.map((row) => [row.state, row.money && row.money.total, row.profit.today])], () => {
+      const add = button('Add a node', { icon: 'plus', disabled: !data.url, title: data.url ? 'Make a join code for another server' : data.url_problem, onclick: inviteNode });
+      const intro = card('Nodes', 'Other servers that report to this one, for example one VPS per account. Each runs its own bots; here you see them and steer them. A node needs no domain and no open port: it calls this server.',
+        h('div', { class: 'stack' },
+          data.url ? formRow('Nodes reach this server at', null, h('span', { class: 'mono', text: data.url })) : alertBox('warn', 'Nodes cannot reach this server yet', data.url_problem),
+          data.invites.length ? h('div', { class: 'row' }, h('span', { class: 'muted small', text: fmt.plural(data.invites.length, 'join code') + ' waiting to be used' }),
+            button('Throw away', { variant: 'ghost sm', onclick: async () => { if (await run(api('/api/nodes', { action: 'cancel-invites' }), 'The join codes no longer work.')) loadNodes(); } })) : null),
+        { action: add });
+      if (!nodes.length) return intro;
+      const worth = rows.reduce((sum, row) => sum + (row.money && row.money.total ? row.money.total : 0), 0);
+      const today = rows.reduce((sum, row) => sum + (row.profit.today || 0), 0);
+      return h('div', { class: 'stack' }, intro, h('div', { class: 'grid cols-3' },
+        statTile('Nodes online', 'globe', online.length + ' of ' + nodes.length, fmt.plural(rows.length, 'account') + ' on them'),
+        statTile('Worth on nodes', 'wallet', fmt.coins(worth), 'Purses plus auctions of their accounts', fmt.int(worth) + ' coins'),
+        statTile('Sales today on nodes', 'coins', signedCoins(today), 'What sales of their accounts earned today', fmt.int(today) + ' coins')));
+    });
+    const openConsole = S.nodes.console && online.some((node) => node.id === S.nodes.console.node && node.instances.some((row) => row.id === S.nodes.console.instance));
+    keyed(view, 'console', openConsole ? [S.nodes.console] : null, () => nodeConsoleCard(data));
+    // what changes all the time (when a node last called) is not part of what redraws the list
+    keyed(view, 'nodes', [nodes.map((node) => [node.id, node.name, node.host, node.version, node.online, node.online ? node.instances : node.stale, node.online ? 0 : Math.floor((node.seen || 0) / 60),
+      (node.pending || []).length, node.results]), S.nodes.console, data.version], () => h('div', { class: 'stack' }, nodes.map((node) => nodeCard(node, data.version))));
+    if (openConsole && !document.querySelector('#node-console div:not(.sys)')) loadNodeConsole();
   }
 
   // --------------------------------------------------------------- TPM config

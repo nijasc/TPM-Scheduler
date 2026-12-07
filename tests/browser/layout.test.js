@@ -259,7 +259,7 @@ function states(set, change) {
     return out;
 }
 
-const TABS = ['overview', 'items', 'liquidate', 'stats', 'network', 'leaderboard', 'console', 'screens', 'settings', 'accounts', 'config', 'coflnet', 'danger'];
+const TABS = ['overview', 'nodes', 'items', 'liquidate', 'stats', 'network', 'leaderboard', 'console', 'screens', 'settings', 'accounts', 'config', 'coflnet', 'danger'];
 
 test('every page of the dashboard, with one account', async () => {
     const script = fs.readFileSync(path.join(WEB, 'app.js'), 'utf8');
