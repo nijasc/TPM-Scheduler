@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.27.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.26.0...v2.27.0) (2026-12-07)
+
+
+### Features
+
+* **dashboard:** a Nodes page beside the Overview ([e0945f6](https://github.com/nijasc/TPM-Scheduler/commit/e0945f602001097f473876dabb43b5ec1c2767cd))
+* **nodes:** several servers, one main, and nodes set up with one command ([943b78c](https://github.com/nijasc/TPM-Scheduler/commit/943b78cb7b5511da8654a65a1a3d7603f3f27d85))
+
 ## [2.26.0](https://github.com/nijasc/TPM-Scheduler/compare/v2.25.0...v2.26.0) (2026-12-06)
 
 
