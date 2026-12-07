@@ -352,6 +352,19 @@ def dashboard(ctx: Context, *, url: str, temporary: bool) -> Message:
     return Message(_embed(ctx, "🌐 Dashboard", text, BLURPLE, thumbnail=False))
 
 
+def node_silent(ctx: Context, *, name: str, since: Optional[float]) -> Message:
+    text = "The node %s has stopped reporting to this server" % inline(name)
+    text += " (last heard of %s)." % relative(since) if since else "."
+    text += ("\nIts bots may well go on flipping: only the dashboard has lost sight of them. "
+             "If the server is down, so are they.")
+    return Message(_embed(ctx, "📡 A node is not reporting", text, ORANGE, thumbnail=False), ping=True)
+
+
+def node_back(ctx: Context, *, name: str) -> Message:
+    text = "The node %s reports to this server again." % inline(name)
+    return Message(_embed(ctx, "📡 Node is back", text, GREEN, thumbnail=False))
+
+
 def test(ctx: Context) -> Message:
     text = "Notifications from **%s** will show up here." % APP_NAME
     if ctx.igns:

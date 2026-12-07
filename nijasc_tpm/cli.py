@@ -41,6 +41,7 @@ commands:
   config              show settings; `config set KEY VALUE`, `config edit`, `config tpm`
   web                 the web dashboard: `web enable`, `web password`, `web tunnel`
   account             the accounts: `account add NAME`, `account remove NAME` (each is a bot of its own)
+  node                several servers: `node invite` (on the main), `node join CODE`, `node remove NAME`
   update              look for a new TPM version now
   test-webhook        send a test message to Discord
   doctor              check that everything is in order
@@ -96,6 +97,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-download", action="store_true", help="do not download TPM now")
     p.add_argument("--no-wait", action="store_true", help="do not wait for the first login")
     p.add_argument("--force", action="store_true", help="continue on unsupported machines")
+    p.add_argument("--join", metavar="CODE", help="make this server a node of the main the join code is from "
+                                                  "(implies --yes; accounts are then added on the main's dashboard)")
+    p.add_argument("--node-name", metavar="NAME", help="with --join: what this node is called (default: the host name)")
 
     p = sub.add_parser("run", help="run in the foreground (what the service does)")
     p.add_argument("--no-echo", action="store_true", help="do not print TPM's output")
@@ -139,6 +143,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name", nargs="?", help="Minecraft name of the account")
     p.add_argument("--like", metavar="NAME", help="`account add`: start with the TPM settings of this account "
                                                   "(default: the first one; 'none' for TPM's own)")
+    p.add_argument("-y", "--yes", action="store_true", help="do not ask")
+
+    p = sub.add_parser("node", help="several servers: a main and the nodes that report to it")
+    p.add_argument("action", nargs="?", choices=["status", "invite", "join", "remove", "leave"], default="status")
+    p.add_argument("target", nargs="?", help="the join code for `node join`, the node for `node remove`")
+    p.add_argument("--name", metavar="NAME", help="`invite`/`join`: what the new node is called (default: its host name)")
+    p.add_argument("--url", metavar="URL", help="`invite`: the address nodes reach this server at "
+                                                "(default: the setting node_url, else the dashboard's domain)")
+    p.add_argument("--cancel", action="store_true", help="`invite`: throw away the join codes that wait")
+    p.add_argument("--json", action="store_true", help="`status`: machine-readable output")
     p.add_argument("-y", "--yes", action="store_true", help="do not ask")
 
     p = sub.add_parser("update", help="look for a new TPM version")
@@ -253,7 +267,11 @@ def cmd_setup(args: argparse.Namespace, ui: UI) -> int:
     options.tunnel_hostname = args.tunnel_hostname
     options.tunnel_token = args.tunnel_token
     options.web_password = args.web_password
-    ui.assume_yes = args.yes
+    options.join = args.join
+    options.node_name = args.node_name
+    if args.join:
+        options.yes = True
+    ui.assume_yes = options.yes
     return Wizard(options, ui).run()
 
 
@@ -837,6 +855,116 @@ def cmd_account(args: argparse.Namespace, paths: Paths, ui: UI) -> int:
     return 0
 
 
+def cmd_node(args: argparse.Namespace, paths: Paths, ui: UI) -> int:
+    """`node`: one server as the main of others, or as a node of a main (see nodes.py)."""
+    from . import nodes
+
+    _require_home(paths)
+    ui.assume_yes = ui.assume_yes or args.yes
+    action = args.action
+
+    if action == "join":
+        if not args.target:
+            raise CliError("Usage: %s node join CODE   (the code comes from the main: Overview > Nodes > Add a node, "
+                           "or `%s node invite` there)" % (APP_NAME, APP_NAME))
+        try:
+            link = nodes.join(paths, args.target, args.name or "")
+        except nodes.NodeError as exc:
+            raise CliError("Could not join: %s." % exc) from None
+        ui.ok("This server is now the node %s of %s" % (ui.style(link["name"] or link["id"], "bold"), link["url"]))
+        try:
+            running = control.status(paths) is not None
+        except control.ControlError:
+            running = False
+        ui.note("It reports to the main within seconds." if running else
+                "It reports to the main once the scheduler runs: %s start" % APP_NAME)
+        ui.note("Add its accounts on the main's dashboard: Overview > Nodes.")
+        return 0
+
+    if action == "leave":
+        if nodes.load_link(paths) is None and not nodes.link_path(paths).exists():
+            raise CliError("This server is no node of any main.")
+        if not ui.assume_yes and not ui.confirm("Stop reporting to the main? Its dashboard loses sight of this server.", False):
+            ui.write("Nothing was changed.")
+            return 0
+        main = nodes.leave(paths)
+        ui.ok("This server no longer reports to %s" % (main or "its main"))
+        return 0
+
+    if action == "invite":
+        if args.cancel:
+            reply = control.request(paths, "node-cancel-invites")
+            ui.ok("Threw away %d join code%s" % (reply["cancelled"], "" if reply["cancelled"] == 1 else "s"))
+            return 0
+        reply = control.request(paths, "node-invite", name=args.name or "", url=args.url or "")
+        ui.heading("Join code for a new node")
+        ui.write("  Run this on the new server (a fresh Linux VPS is fine):")
+        ui.blank()
+        ui.write("  " + ui.style(reply["command"], "bold"))
+        ui.blank()
+        ui.note("Good once, until %s. The node reports to %s.\n"
+                "On a server that has nijasc-tpm already: %s node join %s"
+                % (time.strftime("%H:%M", time.localtime(reply["expires"])), reply["url"], APP_NAME, reply["code"]))
+        return 0
+
+    if action == "remove":
+        if not args.target:
+            raise CliError("Usage: %s node remove NAME" % APP_NAME)
+        if not ui.assume_yes and not ui.confirm("Remove the node %s? It can no longer report here; its bots keep running." % args.target, False):
+            ui.write("Nothing was changed.")
+            return 0
+        reply = control.request(paths, "node-remove", node=args.target)
+        ui.ok("Removed the node %s" % reply["name"])
+        ui.note("On that server, `%s node leave` forgets the main as well." % APP_NAME)
+        return 0
+
+    # status
+    try:
+        view = control.request(paths, "node-status")
+    except control.NotRunning:
+        link = nodes.load_link(paths)
+        if args.json:
+            print(json.dumps({"running": False, "main": link["url"] if link else ""}))
+            return 0
+        if link is not None:
+            ui.write("This server is the node %s of %s (the scheduler is not running)." % (link.get("name") or link["id"], link["url"]))
+        else:
+            ui.write("The scheduler is not running.")
+        return 0
+    if args.json:
+        print(json.dumps(view, indent=2))
+        return 0
+    agent = view.get("agent") or {}
+    if agent.get("state", "off") != "off":
+        ui.heading("This server is a node")
+        ui.write("  Main:   %s" % agent["main"])
+        ui.write("  Name:   %s" % (agent.get("name") or "?"))
+        state = {"connected": ui.style("reporting", "green"), "connecting": "connecting…",
+                 "error": ui.style("cannot reach the main", "yellow"),
+                 "refused": ui.style("the main does not know this node any more", "red")}.get(agent["state"], agent["state"])
+        ui.write("  State:  %s%s" % (state, " (%s)" % agent["error"] if agent.get("error") else ""))
+        if agent.get("last_ok"):
+            ui.write("  Last report: %s" % _clock(agent["last_ok"]))
+        return 0
+    if not view["nodes"] and not view["invites"]:
+        ui.write("This server has no nodes and reports to no main.")
+        ui.note("Make it the main of more servers: %s node invite   ·   join a main: %s node join CODE" % (APP_NAME, APP_NAME))
+        if view.get("url_problem"):
+            ui.note(view["url_problem"])
+        return 0
+    ui.heading("Nodes of this server")
+    for node in view["nodes"]:
+        state = ui.style("online", "green") if node["online"] else ui.style("not reporting", "yellow")
+        accounts_here = ", ".join(row["label"] for row in node["instances"]) or "no accounts"
+        ui.write("  %s  %s  %s  %s" % (ui.style(node["name"].ljust(16), "bold"), state, (node["host"] or "?").ljust(16), accounts_here))
+    for invite in view["invites"]:
+        ui.write("  %s  join code waiting until %s" % (ui.style((invite["name"] or "(any name)").ljust(16), "dim"),
+                                                       time.strftime("%H:%M", time.localtime(invite["expires"]))))
+    ui.blank()
+    ui.note("Add one: %s node invite   ·   remove one: %s node remove NAME" % (APP_NAME, APP_NAME))
+    return 0
+
+
 def cmd_update(args: argparse.Namespace, paths: Paths, ui: UI) -> int:
     _require_home(paths)
     current, _ = settings_mod.load(paths.settings)
@@ -1298,7 +1426,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "run": cmd_run, "start": cmd_start, "stop": cmd_stop, "restart": cmd_restart,
             "status": cmd_status, "pause": cmd_pause, "resume": cmd_resume, "console": cmd_console,
             "send": cmd_send, "logs": cmd_logs, "config": cmd_config, "web": cmd_web,
-            "account": cmd_account, "update": cmd_update, "test-webhook": cmd_test_webhook, "doctor": cmd_doctor,
+            "account": cmd_account, "node": cmd_node, "update": cmd_update, "test-webhook": cmd_test_webhook, "doctor": cmd_doctor,
             "uninstall": cmd_uninstall,
         }
         return handlers[command](args, paths, ui)

@@ -109,6 +109,9 @@ SPECS: "OrderedDict[str, Spec]" = OrderedDict(
             choices=("off", "quick", "domain", "token"), web=False)),
         ("tunnel_hostname", Spec("", "hostname",
             "Public address of the dashboard when it is served on your own domain.", web=False)),
+        ("node_url", Spec("", "node_url",
+            "Address other servers (nodes) reach this one at, when it is the main. Empty = the "
+            "dashboard's own domain. http:// only to an address of a private network.", web=False)),
     ]
 )
 
@@ -187,6 +190,15 @@ def normalize(key: str, value: Any) -> Any:
         if not text.startswith("https://") or any(c.isspace() for c in text) or len(text) > 500:
             raise SettingError("%s: expected an https:// address" % key)
         return text
+    if kind == "node_url":
+        if not text:
+            return ""
+        from .nodes import NodeError, check_main_url
+
+        try:
+            return check_main_url(text)
+        except NodeError as exc:
+            raise SettingError("%s: %s" % (key, exc)) from None
     if kind == "name":
         if not text:
             return spec.default

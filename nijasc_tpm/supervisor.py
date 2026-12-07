@@ -27,7 +27,7 @@ import time
 from typing import Any, Awaitable, Dict, List, Optional, Set, Tuple
 
 from . import APP_NAME, REPO_URL, __version__, accounts, control, detectors, liquidate, messages, netstat, panel, sdnotify
-from . import selfupdate, tpmconfig, updater
+from . import nodes, selfupdate, tpmconfig, updater
 from .instance import (CRASH_LOOP_AT, HALTED, INIT, LOGIN, ONLINE, PAUSED, STARTING, STOPPED, STOPPING,  # noqa: F401
                        UPDATING, WAITING, Instance, Refused, RunEnd, _PrivateRotatingFileHandler)
 from .paths import Paths
@@ -136,6 +136,10 @@ class Supervisor:
         for instance in self.instances.values():
             instance._force_update = fetch_newest
 
+        # Several servers (nodes.py): what this one knows as a main, and what it does as a node.
+        self.hub = nodes.Hub(self)
+        self.agent = nodes.Agent(self)
+
     def __getattr__(self, name: str) -> Any:
         # Only reached for what the scheduler itself does not have: everything about a TPM
         # process lives in its Instance. With one account, the usual case, there is exactly
@@ -234,9 +238,23 @@ class Supervisor:
             },
             "tunnel": self.tunnel_status(),
             "update": dict(self.update),
+            "node": self.node_status(),
             "instances": instances,
         })
         return status
+
+    def node_status(self) -> Dict[str, Any]:
+        """Whether this server is a main (and of how many nodes), a node (and of which main),
+        or neither."""
+        agent = self.agent.status()
+        if agent["state"] != "off":
+            return {"role": "node", "main": agent["main"], "name": agent["name"], "state": agent["state"],
+                    "error": agent["error"], "last_ok": agent["last_ok"]}
+        data = self.hub.load()
+        if data["nodes"] or data["invites"]:
+            online = sum(1 for entry in self.hub.view()["nodes"] if entry["online"])
+            return {"role": "main", "nodes": len(data["nodes"]), "online": online, "invites": len(data["invites"])}
+        return {"role": "standalone"}
 
     # ------------------------------------------------------------------
     # used by the dashboard and the control channel
@@ -771,6 +789,8 @@ class Supervisor:
             tunnel_task = self._loop.create_task(self._tunnel.run())
             self._keep(self._self_update_loop())
             self._keep(self._liquidation_loop())
+            self._keep(self.hub.watch())
+            self._keep(self.agent.run())
             await self._apply_web()
             if self.echo and sys.stdin is not None and sys.stdin.isatty():
                 with contextlib.suppress(Exception):
@@ -1004,6 +1024,23 @@ class Supervisor:
                 self._load_config()
                 await self._apply_web()
                 reply({"ok": True, "web": self.status()["web"], "tunnel": self.tunnel_status()})
+            elif cmd == "node-status":
+                view = self.hub.view()
+                view["agent"] = self.agent.status()
+                reply(dict(view, ok=True))
+            elif cmd == "node-invite":
+                try:
+                    reply(dict(self.hub.invite(request.get("name") or "", request.get("url") or ""), ok=True))
+                except nodes.Refused as exc:
+                    reply({"ok": False, "error": str(exc)})
+            elif cmd == "node-cancel-invites":
+                reply({"ok": True, "cancelled": self.hub.cancel_invites()})
+            elif cmd == "node-remove":
+                ident = self.hub.find(request.get("node"))
+                if ident is None:
+                    reply({"ok": False, "error": "there is no node '%s'" % str(request.get("node"))[:40]})
+                else:
+                    reply({"ok": True, "name": self.hub.remove(ident)})
             elif cmd == "stop":
                 self._request_shutdown("stop command")
                 reply({"ok": True})

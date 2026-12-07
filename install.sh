@@ -18,6 +18,8 @@
 #   --no-setup     install only, do not start the guided setup
 #   --upgrade      update an existing install and restart it (used by self-update)
 #   --ref NAME     branch or tag to install instead of the newest release, e.g. main
+#   --join CODE    make this server a node of another one (the code comes from the main's
+#                  dashboard: Overview > Nodes > Add a node). Asks nothing.
 #   anything else  is passed on to `nijasc-tpm setup` (e.g. --web, --yes --ign Name)
 
 set -euo pipefail
@@ -117,7 +119,7 @@ main() {
 }
 
 usage() {
-  sed -n '2,21p' "${SELF:-/dev/null}" 2>/dev/null | sed 's/^# \{0,1\}//' || true
+  sed -n '2,23p' "${SELF:-/dev/null}" 2>/dev/null | sed 's/^# \{0,1\}//' || true
 }
 
 setup_colours() {
@@ -137,7 +139,7 @@ die() { printf '\n%serror:%s %s\n' "$RED" "$RESET" "$*" >&2; exit 1; }
 wants_no_questions() {
   local arg
   for arg in ${SETUP_ARGS[@]+"${SETUP_ARGS[@]}"}; do
-    case "$arg" in -y|--yes) return 0 ;; esac
+    case "$arg" in -y|--yes|--join|--join=*) return 0 ;; esac
   done
   return 1
 }

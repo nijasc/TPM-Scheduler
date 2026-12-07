@@ -345,6 +345,10 @@ class Instance:
             pass
 
     def _notify(self, message: messages.Message, **kwargs: Any) -> None:
+        # A node without a webhook of its own has the main post its messages (nodes.py).
+        agent = getattr(self.sup, "agent", None)
+        if agent is not None and agent.relay(self, message, kwargs):
+            return
         if self._notifier is not None:
             self._notifier.send(message, **kwargs)
 

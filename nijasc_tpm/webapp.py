@@ -40,7 +40,7 @@ from typing import Any, AsyncIterator, Deque, Dict, List, Optional, Tuple, Union
 
 from . import REPO_URL, TPM_SOURCE_URL, __version__, flipclock, json5, panel, settings as settings_mod, stats as stats_mod
 from . import leaderboard as leaderboard_mod, licenses, liquidate, menus as menus_mod, report, tpmconfig, webauthn, worth as worth_mod
-from . import tunnel as tunnel_mod
+from . import nodes as nodes_mod, tunnel as tunnel_mod
 from .fsutil import atomic_write, mask_webhook
 from .httpd import LOOPBACK, BadRequest, EventStream, Request, Response
 from .instance import DATA_KINDS
@@ -425,6 +425,10 @@ class WebApp:
             return self._static("public.html", "text/html; charset=utf-8")
         if not path.startswith("/api/"):
             return Response(404, "not found")
+        # Other servers of this owner (nodes.py): they sign in with a secret of their own,
+        # never with a cookie, and are never a browser.
+        if path.startswith("/api/node/"):
+            return await self._node_request(request)
 
         if request.method == "POST" and not self._same_origin_json(request):
             return Response.json({"error": "Cross-site requests are not allowed."}, 403, no_store)
@@ -497,6 +501,14 @@ class WebApp:
                 return Response.json(self._screens_view(self._pick(wanted)), headers=no_store)
             if path == "/api/passkeys":
                 return Response.json(self._passkeys_view(), headers=no_store)
+            if path == "/api/nodes":
+                return Response.json(self.sup.hub.view(), headers=no_store)
+            if path == "/api/nodes/console":
+                try:
+                    lines = self.sup.hub.console(str(request.query.get("node", "")), str(request.query.get("instance", "")))
+                except nodes_mod.Refused as exc:
+                    raise BadRequest(exc.status, str(exc)) from None
+                return Response.json({"lines": lines}, headers=no_store)
             if path == "/api/menus":
                 return Response.json(self._pick(wanted).menus_view(), headers=no_store)
             if path == "/api/menus.zip":
@@ -518,6 +530,8 @@ class WebApp:
             body = self._body(request)
             if path == "/api/accounts":
                 return Response.json(await self._change_accounts(body), headers=no_store)
+            if path == "/api/nodes":
+                return Response.json(self._nodes(body), headers=no_store)
             if path in ("/api/passkey/add", "/api/passkey/remove"):
                 return self._passkey_change(request, body, path.rsplit("/", 1)[1])
             if path == "/api/screens":
@@ -1487,6 +1501,55 @@ class WebApp:
             except Refused as exc:
                 raise BadRequest(409, str(exc)) from None
             return {"ok": True, "instances": self._instances()}
+        raise BadRequest(400, "Unknown action.")
+
+    # -- other servers (nodes.py) ------------------------------------------
+
+    async def _node_request(self, request: Request) -> Response:
+        """What a node asks of this server, the main: to join, to report, to leave."""
+        no_store = [("Cache-Control", "no-store")]
+        # A browser always says where a request comes from; a node never does. So no page
+        # anywhere can make a visitor's browser talk to these.
+        if request.method != "POST" or "origin" in request.headers or "sec-fetch-site" in request.headers \
+                or "cookie" in request.headers:
+            return Response.json({"error": "Not found."}, 404, no_store)
+        kind = request.headers.get("content-type", "").split(";")[0].strip().lower()
+        if kind != "application/json":
+            return Response.json({"error": "Send JSON."}, 415, no_store)
+        hub = self.sup.hub
+        visitor = self._visitor(request)
+        try:
+            body = self._body(request)
+            if request.path == "/api/node/join":
+                return Response.json(hub.join(body, visitor), headers=no_store)
+            if request.path in ("/api/node/sync", "/api/node/leave"):
+                ident, record = hub.authenticate(request.headers.get("authorization", ""), visitor)
+                if request.path == "/api/node/leave":
+                    hub.leave(ident)
+                    return Response.json({"ok": True}, headers=no_store)
+                return Response.json(await hub.sync(ident, record, body), headers=no_store)
+        except nodes_mod.Refused as exc:
+            return Response.json({"error": str(exc)}, exc.status, no_store)
+        return Response.json({"error": "Not found."}, 404, no_store)
+
+    def _nodes(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        """The dashboard's buttons for other servers: a join code, a command for a node, a node removed."""
+        hub = self.sup.hub
+        action = body.get("action")
+        try:
+            if action == "invite":
+                return dict(hub.invite(body.get("name") or ""), ok=True)
+            if action == "cancel-invites":
+                return {"ok": True, "cancelled": hub.cancel_invites()}
+            node = hub.find(body.get("node"))
+            if node is None:
+                raise BadRequest(404, "There is no such node.")
+            if action == "remove":
+                return {"ok": True, "name": hub.remove(node)}
+            if action == "command":
+                return {"ok": True, "id": hub.command(node, body.get("command"))}
+        except nodes_mod.Refused as exc:
+            raise BadRequest(exc.status, str(exc)) from None
         raise BadRequest(400, "Unknown action.")
 
     # -- updates of nijasc-tpm itself --------------------------------------

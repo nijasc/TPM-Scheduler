@@ -12,6 +12,7 @@ removed fails here, with the command that writes the file anew:
     NIJASC_TPM_WRITE_FIXTURES=1 python3 -m unittest tests.test_dashboard_fixtures
 """
 
+import asyncio
 import json
 import os
 import sys
@@ -23,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import support  # noqa: E402
 from support import wait_for  # noqa: E402
 
-from nijasc_tpm import __version__, selfupdate, supervisor as sup_mod  # noqa: E402
+from nijasc_tpm import __version__, nodes, selfupdate, supervisor as sup_mod  # noqa: E402
 from test_web import WebBase  # noqa: E402
 
 FIXTURES = Path(__file__).resolve().parent / "web" / "fixtures.json"
@@ -167,7 +168,7 @@ class FixtureSet:
 
 ONE_ACCOUNT = ("/api/session", "/api/state", "/api/items", "/api/worth", "/api/flipping", "/api/screens", "/api/network", "/api/settings",
                "/api/tunnel", "/api/account", "/api/tpm-config", "/api/update", "/api/public", "/api/liquidation", "/api/passkeys",
-               "/api/menus", "/api/leaderboard")
+               "/api/menus", "/api/leaderboard", "/api/nodes")
 
 
 class OneAccount(FixtureSet, WebBase):
@@ -201,6 +202,24 @@ class TwoAccounts(FixtureSet, WebBase):
         first, second = self.sup.instances.values()
         await self.flipping(first, self.paths, "Notch")
         await wait_for(lambda: second.state == sup_mod.LOGIN and second.login, 15, "Steve's sign-in code")
+        # This server is a main as well: one node reports to it, with accounts like its own.
+        ident = await self.node_reports(nodes.rows(self.sup), "vps-chicago")
+        self.extra = {"/api/nodes/console": "/api/nodes/console?node=%s&instance=main" % ident}
+
+    async def node_reports(self, rows, name):
+        """A node joins over HTTP and reports once, as nodes.Agent does (see test_nodes.py)."""
+        made = self.sup.hub.invite(name, "http://127.0.0.1:%d" % self.port)
+        url, secret = nodes.read_code(made["code"])
+        loop = asyncio.get_running_loop()
+        status, joined = await loop.run_in_executor(None, nodes.post, url + "/api/node/join",
+                                                    {"invite": secret, "host": name, "version": __version__, "protocol": nodes.PROTOCOL})
+        self.assertEqual(status, 200, joined)
+        body = {"protocol": nodes.PROTOCOL, "version": __version__, "host": name, "instances": rows,
+                "lines": {"main": ["[TPM] Flipping Notch on", "> ready for input"]}, "results": [], "alerts": []}
+        status, answer = await loop.run_in_executor(None, nodes.post, url + "/api/node/sync", body,
+                                                    "%s.%s" % (joined["id"], joined["secret"]))
+        self.assertEqual(status, 200, answer)
+        return joined["id"]
 
 
 class NoAccountYet(FixtureSet, WebBase):

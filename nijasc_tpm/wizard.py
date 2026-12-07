@@ -68,6 +68,9 @@ class Options:
         self.tunnel_hostname: Optional[str] = None
         self.tunnel_token: Optional[str] = None
         self.web_password: Optional[str] = None
+        # several servers (nodes.py): join the main a code is from, as a node called this
+        self.join: Optional[str] = None
+        self.node_name: Optional[str] = None
 
 
 def _test_mode() -> bool:
@@ -194,6 +197,9 @@ class Wizard:
         self._prepare_owner_and_home()
         self._handle_old_installs()
 
+        if o.join:
+            return self._run_join()
+
         web_first = o.web_first
         if not web_first and not o.yes and not o.igns and not self._already_configured():
             ui.blank()
@@ -262,6 +268,52 @@ class Wizard:
                 from . import webcli
 
                 webcli.show_password(ui, self.new_web_password)
+        return 0
+
+    def _run_join(self) -> int:
+        """A node of another server (nodes.py): join the main, install the service, and leave
+        everything else to the main's dashboard. With --ign, its first account is set up too."""
+        from . import nodes
+
+        ui, o = self.ui, self.o
+        self.total = 4 if o.igns else 3
+        ui.step(2, self.total, "Joining the main server")
+        try:
+            url, _ = nodes.read_code(o.join)
+        except nodes.NodeError as exc:
+            raise SetupError("--join: %s." % str(exc)) from None
+        with self._as_owner():
+            link = nodes.load_link(self.paths)
+            if link is not None and link["url"] == url:
+                ui.ok("This server is already the node %s of %s" % (link.get("name") or link["id"], url))
+            else:
+                try:
+                    link = nodes.join(self.paths, o.join, o.node_name or "")
+                except nodes.NodeError as exc:
+                    raise SetupError("Could not join the main: %s." % exc) from None
+                ui.ok("Joined %s as the node %s" % (url, ui.style(link.get("name") or link["id"], "bold")))
+            if not self.paths.settings.exists():
+                values = settings_mod.Settings().to_dict()
+                values.update(self.legacy_settings)
+                settings_mod.save(self.paths.settings, values)
+        step = 3
+        if o.igns:
+            ui.step(step, self.total, "Minecraft account")
+            self._configure_tpm()
+            self._download()
+            step += 1
+        ui.step(step, self.total, "Background service")
+        started = self._install_service()
+        ui.blank()
+        if started:
+            ui.write(ui.style("  This server is now a node.", "green", "bold"))
+            ui.note("Its accounts, consoles and sign-in codes are on the main's dashboard: Overview > Nodes.\n"
+                    "%s" % ("Add its first Minecraft account there (Add account)." if not o.igns else
+                            "The Microsoft sign-in code for its account appears there in a moment."))
+            ui.note("Alerts go out through the main's Discord webhook unless this server has one of its own.")
+        else:
+            ui.write(ui.style("  Joined, but nothing is running yet.", "yellow", "bold"))
+            ui.note("Start it with: nijasc-tpm start")
         return 0
 
     def _already_configured(self) -> bool:

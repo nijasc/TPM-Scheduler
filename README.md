@@ -29,6 +29,7 @@ No `curl`? Use `wget -qO- https://raw.githubusercontent.com/nijasc/TPM-Scheduler
 - [Everyday commands](#everyday-commands)
 - [Web dashboard](#web-dashboard)
 - [Several accounts](#several-accounts)
+- [Several servers](#several-servers)
 - [What it watches for](#what-it-watches-for)
 - [Discord messages](#discord-messages)
 - [Settings](#settings)
@@ -65,6 +66,10 @@ No `curl`? Use `wget -qO- https://raw.githubusercontent.com/nijasc/TPM-Scheduler
   all of them together. See [several accounts](#several-accounts).
   A fresh install is finished in the browser with a step-by-step wizard: Minecraft account,
   Discord, start, Microsoft sign-in, Coflnet link.
+- **Several servers, one dashboard**: one server is the main, others are nodes (for example one
+  small VPS per account). A new node is set up with one command that the dashboard writes for
+  you; its accounts, consoles and sign-in codes then show on the main. See
+  [several servers](#several-servers).
 - **Updates itself.** New versions of nijasc-tpm are announced on the dashboard with their
   changelog and installed with one click (or `nijasc-tpm self-update`), checksum-verified.
 - **A sandboxed service.** Installed as root, TPM runs as its own unprivileged user that can only
@@ -144,6 +149,7 @@ Run the setup again whenever you like. It keeps what is there and only asks abou
 | `nijasc-tpm config` | Show all settings. `config set KEY VALUE`, `config edit`, `config tpm` (TPM's own file) |
 | `nijasc-tpm web` | Dashboard address and state. `web enable`, `web disable`, `web password`, `web tunnel` |
 | `nijasc-tpm account` | The accounts. `account add NAME`, `account remove NAME`; see [several accounts](#several-accounts) |
+| `nijasc-tpm node` | Several servers. `node invite` (on the main), `node join CODE`, `node remove NAME`, `node leave`; see [several servers](#several-servers) |
 | `nijasc-tpm update` | Look for a new TPM version now |
 | `nijasc-tpm test-webhook` | Send a test message to Discord |
 | `nijasc-tpm doctor` | Check that everything is in order |
@@ -727,6 +733,58 @@ has a second button, *Sign in with a passkey*.
 Nothing is installed for it: the signatures (ECDSA P-256 and RSA, which covers phones, computers
 and security keys) are checked by nijasc-tpm itself, and its tests check that against OpenSSL.
 
+## Several servers
+
+One server can show and steer the bots of others. It is then the **main**; the others are its
+**nodes**. Every node is a whole nijasc-tpm of its own: it runs its own accounts, restarts them,
+watches them and keeps their statistics, and goes on doing so when the main is down. What the
+main adds is one place to look at all of them.
+
+**Adding a node.** On the main's dashboard: *Overview > Nodes > Add a node*. It writes a command
+to run on the new server, for example a fresh VPS:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/nijasc/TPM-Scheduler/main/install.sh | sudo bash -s -- --join ntj1-…
+```
+
+That installs nijasc-tpm, joins the main and starts the service; nothing is asked. Add
+`--ign Name` to set up its Minecraft account right away, or add it afterwards on the main
+(*Add account* on the node's card). The Microsoft sign-in code then shows on the main, and on
+the main's Discord. The same from the main's command line: `nijasc-tpm node invite`. A server
+that has nijasc-tpm already joins with `nijasc-tpm node join CODE`.
+
+**What the main shows** under *Overview > Nodes*: every node, whether it reports, its host and
+version, and each of its accounts with its state, worth and sales, its sign-in code or Coflnet
+link when one is needed, and buttons to pause, resume, restart, open its console, type into it,
+remove it, and update nijasc-tpm on that node. A node that stops reporting is marked, and
+posted to Discord after three minutes; so is its return.
+
+**Discord.** A node with no webhook of its own has the main post its messages, with the main's
+webhook. Give a node a webhook (`nijasc-tpm config set webhook_url …` there) and it posts by itself.
+
+**What a node needs.** Nothing but a way out to the main. The node calls the main, never the other
+way round, so a node opens no port and needs no domain. The main needs an address the nodes can
+reach:
+
+| The main is reached through | Nodes use |
+| --- | --- |
+| The tunnel on your own domain (*My own domain* or *Tunnel token*) | `https://tpm.example.com`, by itself |
+| A private network (WireGuard, Tailscale, a provider's private LAN) | `nijasc-tpm config set node_url http://10.0.0.2:8717` and `web_bind 0.0.0.0` on the main |
+
+A quick tunnel link does not do: it changes whenever the tunnel restarts, and the nodes would
+lose the main. Plain `http://` is only accepted to an address of a private network.
+
+**Removing one.** *Remove* on its card, or `nijasc-tpm node remove NAME` on the main. Its bots keep
+running; it just can no longer report. On the node, `nijasc-tpm node leave` forgets the main
+(and tells it, if it can).
+
+**How they talk.** A node sends one request every few seconds: what its accounts do, its console
+lines since the last one, the answers to what it was asked and the Discord messages it passes
+on. The main holds the request for up to five seconds and answers as soon as it has something
+for that node, so a press on the dashboard reaches a node within a moment. Joining trades a
+join code (one use, one hour, kept on the main only as a hash) for a secret of the node's own
+(also kept on the main only as a hash). See [security](#security) for what each side may do.
+
 ## What it watches for
 
 TPM only says what is going on through what it prints, so nijasc-tpm reads every line.
@@ -840,9 +898,10 @@ Times are written like `30s`, `5m`, `1h`, `1h30m`, or `off`.
 | `command` | empty | Advanced: run this shell command instead of the managed TPM program |
 | `web_enabled`, `web_port`, `web_bind` | `false`, `8717`, `127.0.0.1` | The dashboard |
 | `tunnel`, `tunnel_hostname` | `off`, empty | Cloudflare Tunnel: `off`, `quick`, `domain` or `token` |
+| `node_url` | empty | On a main: the address nodes reach it at. Empty = the dashboard's own domain. `http://` only to a private network. See [several servers](#several-servers) |
 
-`command` and the dashboard's own switch, port and address can only be changed on the command
-line, never from the browser. The tunnel has its own form in the dashboard (Settings). TPM's own
+`command`, `node_url` and the dashboard's own switch, port and address can only be changed on the
+command line, never from the browser. The tunnel has its own form in the dashboard (Settings). TPM's own
 settings (delays, relisting, skip, …) live in `config.json5`: edit them in the dashboard or with
 `nijasc-tpm config tpm`.
 
@@ -901,7 +960,8 @@ logs/  SavedData/     written by TPM (SavedData/panel-<account>.json is what the
 .cloudflared/         tunnel credentials, when you use your own domain
 .nijasc-tpm/          control socket, logs, statistics, the leaderboard, flipping time, screenshots (screens/),
                       the liquidation that is running (liquidation.json), dashboard password
-                      hash, cloudflared
+                      hash, cloudflared; on a main its nodes (nodes.json: names and hashes of
+                      their secrets), on a node its main (node.json: its address and its secret)
 accounts/<name>/      every further account: a folder like this one for it alone (config.json5,
                       logs/, SavedData/, .minecraft/, .nijasc-tpm/ with its console log and
                       statistics, and a link to the TPM program)
@@ -988,6 +1048,19 @@ the old service. What changed:
 - **Releases** are built by jobs that cannot write to the repository or to a release, because
   building runs the install scripts of TPM's dependencies. The jobs that publish run none of
   that code. See the top of [`release.yml`](.github/workflows/release.yml).
+- **Several servers.** A node calls its main and never the other way round, so a node opens no
+  port. Join codes are good once and for an hour; the main keeps them, and the secret every node
+  gets for itself, only as hashes, compared in constant time. Wrong codes and secrets lock that
+  address out for ten minutes, without touching the dashboard's own sign-in lock. Secrets travel
+  only over HTTPS, or plain HTTP to an address of a private network, and a node follows no
+  redirect. The endpoints for nodes answer no browser (a request that says where it comes from,
+  or carries a cookie, is refused), and a node's secret opens nothing of the dashboard. What a
+  node reports is rebuilt on the main into short texts and numbers (links only to Microsoft's
+  sign-in and to Coflnet), so a node that was taken over can show wrong figures and nothing else.
+  The main can ask a node for a short list of things (pause, resume, restart, a TPM update, a
+  console line, an account added or removed, the newest official nijasc-tpm) and nothing that
+  runs a program of anybody's choosing or moves a secret; the node checks each again. Whoever
+  has the main's dashboard password can steer every node, as they can every account.
 - **Discord messages** cannot be abused to ping people or plant links: game text is only shown
   inside code blocks and mentions are restricted to your own ID.
 - **The installer** downloads from this repository over HTTPS, checks a release against its
